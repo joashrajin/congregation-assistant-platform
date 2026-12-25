@@ -5,14 +5,19 @@ import {
   buildCanonicalRequest,
   canonicalJsonEncode,
   computeInboxVersion,
+  computeSameWeekConflictToken,
   defaultPlanForParticipant,
+  deriveInboxVersionToken,
   formatMobileDateTime,
   generateMobileToken,
+  hashInboxVersionToken,
   hashMobileSecret,
+  roleLabelForRole,
   sha256Hex,
   validateCanonicalP256PublicKey,
   verifyMobileSignature,
 } from "../sp/lib/mobile-auth";
+import { createHmac } from "node:crypto";
 
 function makeP256KeyPair() {
   return generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -106,12 +111,27 @@ describe("mobile-auth protocol helpers", () => {
     }
   });
 
-  it("separates HMAC secrets by purpose and computes inbox version", () => {
+  it("separates HMAC secrets with NUL matching legacy WP Crypto::token_hash", () => {
     const key = randomBytes(32);
     const raw = generateMobileToken();
     const a = hashMobileSecret("mobile.access", raw, key);
+    const expectedWp = createHmac("sha256", key).update(`mobile.access\0${raw}`, "utf8").digest("hex");
+    expect(a).toBe(expectedWp);
+
     const r = hashMobileSecret("mobile.refresh", raw, key);
     expect(a).not.toBe(r);
+
+    const vt = deriveInboxVersionToken("dev-123", key);
+    expect(vt).toMatch(/^[0-9a-f]{64}$/);
+    expect(deriveInboxVersionToken("dev-123", key)).toBe(vt);
+    expect(hashInboxVersionToken(vt, key)).toBe(
+      createHmac("sha256", key).update(`mobile.inbox-check\0${vt}`, "utf8").digest("hex"),
+    );
+
+    const c1 = computeSameWeekConflictToken("w1", "p1", "u1", "rv1", key);
+    const c2 = computeSameWeekConflictToken("w1", "p1", "u1", "rv2", key);
+    expect(c1).toMatch(/^[0-9a-f]{64}$/);
+    expect(c1).not.toBe(c2);
 
     const v1 = computeInboxVersion([{ notificationUid: "n1", readAt: null }]);
     const v2 = computeInboxVersion([{ notificationUid: "n1", readAt: "2026-12-25T10:00:00.000Z" }]);
@@ -119,8 +139,11 @@ describe("mobile-auth protocol helpers", () => {
     expect(v1).not.toBe(v2);
   });
 
-  it("formats UTC datetimes and plans scopes matching existing fixtures", () => {
+  it("formats UTC datetimes, role labels, and scopes matching existing fixtures", () => {
     expect(formatMobileDateTime(new Date("2026-11-15T12:15:00.000Z"))).toBe("2026-11-15 12:15:00");
+    expect(roleLabelForRole("chairman")).toBe("Chairman");
+    expect(roleLabelForRole("assistant")).toBe("Assistant");
+    expect(roleLabelForRole("assignee")).toBe("Assigned");
     expect(defaultPlanForParticipant("publisher", "android")).toEqual({
       mode: "participant",
       scopes: ["schedule:read", "assignments:self"],

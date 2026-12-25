@@ -21,17 +21,24 @@ The platform separates onboarding from congregation data:
 3. Opening `/verify?token=...` renders a confirmation button; submitting the form runs the `verifyApplicationEmail` POST mutation so automated GET prefetchers cannot consume the token. Upon match and expiry check, the token hash is cleared and status moves from `pending_verification` to `pending_review`.
 4. An administrator reviews verified applications at `/admin/applications`, can resend verification tokens for unverified requests, approves or declines applications via `reviewApplication`, and records Space provisioning metadata (`status`, `spaceId`, `siteUrl`, `publicSigningKey`) via `recordCongregationProvisioning`.
 
+## Application modes (`CLM_APP_MODE`)
+
+`sp/lib/app-mode.ts` reads static `process.env.CLM_APP_MODE`:
+- **`platform` (default):** Enables the onboarding portal (`/apply`, `/verify`, `/admin/applications`, `/self-host`) and onboarding mutations alongside `/workspace/**`.
+- **`congregation`:** Disables onboarding pages (`notFound()`) and onboarding mutations (`404`), displays the congregation's name on `/`, and routes top/bottom navigation directly to `/workspace`, `/workspace/schedule`, `/workspace/devices`, and `/account`.
+
 ## Native `/clm-mobile/v1` wire compatibility
 
-- Pairing (`POST /clm-mobile/v1/pair`) accepts contract version `2` with a 43-char pairing code and canonical P-256 SPKI public key (trailing bytes rejected via re-export comparison).
-- Authenticated routes (`GET /me`, `POST /token/refresh`, `POST /disconnect`, `POST /privacy-notice/acknowledgement`, `GET /schedule`, `GET /inbox`, `POST /inbox/read-all`, `POST /inbox/{id}/read`) verify `CLM-MOBILE-V1` 8-line canonical request signatures with `ECDSA-SHA256`, ±300s timestamp skew check, replay protection via `mobile_request_nonces`, and keyed HMAC-SHA256 token digests (`CLM_TOKEN_KEY`).
-- Background inbox polling (`POST /clm-mobile/v1/inbox/version`) uses a separate opaque token digest (`mobile.inbox_version`).
+- Pairing (`POST /clm-mobile/v1/pair`) accepts contract version `2` with a 43-char pairing code and canonical P-256 SPKI public key (trailing bytes rejected via re-export comparison). `/workspace/devices` renders a scannable pure-TypeScript ISO/IEC 18004 QR Code SVG (`sp/lib/qr-svg.ts`, Byte mode, Level M, Versions 1–14) with manual fallback details collapsed below.
+- Authenticated routes (`GET /me`, `POST /token/refresh`, `POST /disconnect`, `POST /privacy-notice/acknowledgement`, `GET /assignments`, `GET /schedule`, `GET /parts/{id}/candidates`, `PUT /assignment-slots`, `GET /devices`, `POST /devices/{id}/revoke`, `GET /inbox`, `POST /inbox/read-all`, `POST /inbox/{id}/read`) verify `CLM-MOBILE-V1` 8-line canonical request signatures with `ECDSA-SHA256`, ±300s timestamp skew check, replay protection via `mobile_request_nonces`, and keyed HMAC-SHA256 token digests (`CLM_TOKEN_KEY`).
+- Interactive swapping on `PUT /clm-mobile/v1/assignment-slots` requires `schedule:swap` + admin mode, enforces optimistic concurrency against `expectedParticipantId`/`expectedAssignmentId`, requires a constant-time-verified `sameWeekConflictToken` (`mobile.same-week-conflict`) when assigning a duplicate same-week slot, rotates `meeting_weeks.rowVersion`, creates privacy-safe `mobile_notifications`, and logs `mobile.slot_swapped` to `audit_events`.
+- Background inbox polling (`POST /clm-mobile/v1/inbox/version`) derives deterministic tokens (`mobile.inbox-check-token`) and hashes them under `mobile.inbox-check`, matching the legacy WordPress plugin.
 
 ## Cryptographic design (`sp/lib/crypto.ts` & `sp/lib/mobile-auth.ts`)
 
 - **Keys:** `CLM_DATA_KEY` and `CLM_TOKEN_KEY`, each 32 bytes (64-char hex or base64), read strictly from `process.env`, trimmed, checked for equality via `timingSafeEqual`, and rejected if missing, malformed, or identical.
 - **Envelope encryption:** `HKDF-SHA256` derives a 32-byte subkey per `(keyId, purpose)` with salt `clm-platform:<keyId>` and info `<purpose>`. `AES-256-GCM` encrypts with a fresh 12-byte random IV and additional authenticated data `v1|<keyId>|<purpose>|<recordId>`.
-- **Opaque tokens:** Generated with `randomBytes(32).toString("base64url")` (43 chars). Stored only as domain-separated HMAC-SHA256 hex digests keyed by `CLM_TOKEN_KEY` and compared in constant time.
+- **Opaque tokens & legacy parity:** Generated with `randomBytes(32).toString("base64url")` (43 chars). Stored only as domain-separated HMAC-SHA256 hex digests (`purpose + "\0" + rawSecret`) keyed by `CLM_TOKEN_KEY` and compared in constant time, matching legacy WordPress `Crypto::token_hash`.
 
 ## Dual-target self-hosting parity
 

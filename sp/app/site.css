@@ -741,6 +741,36 @@ p {
   margin: 0.4rem 0;
 }
 
+.qr-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.65rem;
+  padding: 0.75rem;
+  margin: 0.75rem 0;
+  max-width: 100%;
+}
+
+.qr-frame img {
+  display: block;
+  width: min(280px, 100%);
+  height: auto;
+}
+
+.qr-details {
+  margin-top: 0.75rem;
+}
+
+.qr-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
 code,
 pre {
   font-family: var(--font-mono);

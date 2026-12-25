@@ -7,9 +7,10 @@ import {
   MOBILE_NEVER_EXPIRES_ISO,
   MOBILE_TOKEN_PATTERN,
   PAIRING_CONTRACT_VERSION,
+  deriveInboxVersionToken,
   formatMobileDateTime,
-  generateInboxVersionToken,
   generateMobileToken,
+  hashInboxVersionToken,
   hashMobileSecret,
   parseMobileDateTimeMs,
   parseScopesJson,
@@ -100,8 +101,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const accessEndIso = accessEndDate.toISOString();
   const accessToken = generateMobileToken();
   const refreshToken = generateMobileToken();
-  const inboxVersionToken = generateInboxVersionToken();
   const deviceUid = randomUUID() as string;
+  const inboxVersionToken = deriveInboxVersionToken(deviceUid, keys.tokenKey);
   const scopes = parseScopesJson(grant.scopesJson);
 
   await db.system.mobile_pairing_grants.update(grant.id, { consumedAt: nowIso });
@@ -122,7 +123,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     accessExpiresAt: accessEndIso,
     refreshTokenHash: hashMobileSecret("mobile.refresh", refreshToken, keys.tokenKey),
     refreshExpiresAt: MOBILE_NEVER_EXPIRES_ISO,
-    inboxVersionTokenHash: hashMobileSecret("mobile.inbox_version", inboxVersionToken, keys.tokenKey),
+    inboxVersionTokenHash: hashInboxVersionToken(inboxVersionToken, keys.tokenKey),
     lastSeenAt: nowIso,
     createdAt: nowIso,
   });

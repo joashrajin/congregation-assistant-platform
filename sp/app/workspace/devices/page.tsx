@@ -75,10 +75,29 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
             For <strong>{pairState.result.participantName}</strong> ({pairState.result.clientType} ·{" "}
             {pairState.result.mode}). Expires {pairState.result.expiresAt}.
           </p>
-          <p className="eyebrow-note">43-character pairing code:</p>
-          <div className="mono-box">{pairState.result.pairingCode}</div>
-          <p className="eyebrow-note">QR payload JSON (contract v2):</p>
-          <div className="mono-box">{pairState.result.qrPayload}</div>
+          {pairState.result.qrDataUri !== "" ? (
+            <div className="qr-frame">
+              <img
+                src={pairState.result.qrDataUri}
+                width={280}
+                height={280}
+                alt="Scan this pairing QR code with the Congregation Assistant Android app"
+              />
+            </div>
+          ) : (
+            <p className="eyebrow-note">
+              Enter the server address and 43-character code below in the iPhone / iPad web app.
+            </p>
+          )}
+          <details className="qr-details">
+            <summary>Manual setup details (code &amp; JSON payload)</summary>
+            <p className="eyebrow-note">Server address:</p>
+            <div className="mono-box">{pairState.result.serverUrl}</div>
+            <p className="eyebrow-note">43-character pairing code:</p>
+            <div className="mono-box">{pairState.result.pairingCode}</div>
+            <p className="eyebrow-note">QR payload JSON (contract v2):</p>
+            <div className="mono-box">{pairState.result.qrPayload}</div>
+          </details>
         </section>
       )}
       {pairState.error && (

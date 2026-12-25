@@ -35,5 +35,7 @@ Do not add a top-level `"build"` script to `package.json`: Spacefast's publish d
 ## Mobile-first & `/clm-mobile/v1` compatibility
 
 - Keep every day-to-day workflow thumb-first (44–48px touch targets, stacked cards instead of wide tables, no `wp-admin` required). Territory KMZ polygon splitting is the expected desktop-assisted exception.
-- Preserve exact `/clm-mobile/v1` wire compatibility (canonical `CLM-MOBILE-V1` request signing, canonical P-256 SPKI verification, `clm_`-prefixed errors, `9999-12-31 23:59:59` refresh expiry) so the existing Android and iPhone/iPad apps stay usable against this backend.
+- Preserve exact `/clm-mobile/v1` wire compatibility (canonical `CLM-MOBILE-V1` request signing, canonical P-256 SPKI verification, `purpose + "\0" + rawSecret` HMAC separator matching legacy `Crypto::token_hash`, deterministic `mobile.inbox-check-token` / `mobile.inbox-check`, `clm_`-prefixed errors, `9999-12-31 23:59:59` refresh expiry) so existing Android and iPhone/iPad apps stay usable against this backend.
+- Keep `sp/lib/qr-svg.ts` dependency-free pure TypeScript so both Spacefast and PHP 8 WordPress builds emit scannable QR pairing SVGs.
+- Respect `CLM_APP_MODE` (`platform` default vs `congregation`) across onboarding pages, mutations, navigation, and `/`.
 - Space `spc_f31f21d13c8d4a7097aa2114761311d5` is connected to GitHub push-to-deploy on `main`; push commits to `origin/main` rather than running `sf publish` directly.

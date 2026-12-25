@@ -1,5 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { computeInboxVersion } from "../../../../lib/mobile-auth";
+import { computeInboxVersion, deriveInboxVersionToken } from "../../../../lib/mobile-auth";
 import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../lib/mobile-http";
 
 export const access = "anyone";
@@ -56,5 +56,6 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     items,
     unreadCount,
     version: computeInboxVersion(versionInput),
+    versionToken: deriveInboxVersionToken(device.deviceUid, device.tokenKey),
   });
 }

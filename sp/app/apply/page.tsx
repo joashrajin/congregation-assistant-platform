@@ -1,5 +1,6 @@
-import { useFormState } from "spacepress/app";
+import { notFound, useFormState } from "spacepress/app";
 import { submitApplication } from "../../actions";
+import { isPlatformMode } from "../../lib/app-mode";
 import { AGREEMENT_VERSION } from "../../lib/validation";
 
 export const metadata = {
@@ -9,6 +10,9 @@ export const metadata = {
 };
 
 export default function ApplyPage() {
+  if (!isPlatformMode()) {
+    notFound();
+  }
   const state = useFormState(submitApplication);
   const v = state.values;
   const nameErr = state.error ? state.error.fields.congregationName : undefined;

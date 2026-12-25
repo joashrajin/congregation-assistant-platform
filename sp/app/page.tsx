@@ -1,4 +1,5 @@
 import { Link, type PageProps } from "spacepress/app";
+import { isPlatformMode } from "../lib/app-mode";
 
 export const metadata = {
   title: "Congregation Assistant Platform",
@@ -7,8 +8,59 @@ export const metadata = {
   canonical: "/",
 };
 
-export default function Home({ user }: PageProps) {
+export default async function Home({ user, db }: PageProps) {
   const isAdmin = user?.role === "admin";
+  const platformMode = isPlatformMode();
+
+  if (!platformMode) {
+    let congregationTitle = "Congregation Assistant";
+    if (isAdmin) {
+      const rows = await db.workspace_settings.list({
+        where: { singletonKey: "default" },
+        limit: 1,
+      });
+      const settings = rows[0];
+      if (settings && settings.congregationName.trim() !== "") {
+        congregationTitle = settings.congregationName;
+      }
+    }
+
+    return (
+      <>
+        <section className="hero">
+          <p className="eyebrow-note">Congregation workspace · /clm-mobile/v1 compatible</p>
+          <h1>{congregationTitle}</h1>
+          <p className="lead">
+            Manage people, meeting schedules, notifications, and paired Android or iPhone/iPad apps
+            for this congregation from your phone.
+          </p>
+          <div className="actions">
+            <Link className="button button-full" href="/workspace">
+              Open workspace
+            </Link>
+            <Link className="button button-secondary button-full" href="/workspace/schedule">
+              Meeting schedule
+            </Link>
+            <Link className="button button-secondary button-full" href="/workspace/devices">
+              Mobile devices
+            </Link>
+            <Link className="button button-secondary button-full" href="/account">
+              Account
+            </Link>
+          </div>
+        </section>
+
+        <section className="section">
+          <h2>Connected mobile apps</h2>
+          <p>
+            This workspace serves the canonical <code>CLM-MOBILE-V1</code> P-256 signed API at{" "}
+            <code>/clm-mobile/v1</code>, including pairing v2 with scannable QR codes, live
+            schedule slots, and personal inbox alerts.
+          </p>
+        </section>
+      </>
+    );
+  }
 
   return (
     <>

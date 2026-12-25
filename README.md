@@ -4,14 +4,13 @@ Open-source multi-congregation platform and onboarding portal for **Congregation
 
 This repository runs on **Spacefast** for managed multi-congregation hosting (each approved congregation isolated in its own Space and database) and compiles to standard **PHP 8 WordPress plugins** (`npx spacepress build`) so any single congregation can self-host on WordPress.
 
-## Milestone 1 scope
+## Current scope (Milestones 1–3)
 
-- Public landing page (`/`) explaining the onboarding-by-request workflow and single-congregation self-hosting option.
-- Coordinator / Secretary onboarding application form (`/apply`) with slug reservation checks, coordinator verification details when a Secretary applies, explicit operator/privacy agreement acceptance (`2026-12-v1`), and rate-limited server-side validation.
-- Email ownership verification (`/verify`) using keyed HMAC-SHA256 token digests (`CLM_TOKEN_KEY`) with 24-hour expiry and POST confirmation so link prefetchers cannot consume tokens.
-- Operator review queue (`/admin/applications`, restricted to `admin`) with key/crypto readiness status, application approval/decline actions, congregation directory metadata, and privacy-safe audit logs.
-- Envelope encryption module (`sp/lib/crypto.ts`) implementing `AES-256-GCM` with `HKDF-SHA256` key derivation and context-bound AAD (`v1|<keyId>|<purpose>|<recordId>`), fail-closed when server keys are missing or non-distinct.
-- Single-congregation WordPress self-hosting guide (`/self-host`).
+- **Control plane (`CLM_APP_MODE=platform`, default):** Public onboarding landing page (`/`), Coordinator / Secretary application form (`/apply`), POST-confirmed email verification (`/verify`), operator review queue (`/admin/applications`), and WordPress self-hosting guide (`/self-host`).
+- **Congregation mode (`CLM_APP_MODE=congregation`):** Disables onboarding pages/mutations (`404`) and turns `/` and the mobile navigation directly into the congregation's workspace (`Workspace`, `Schedule`, `Devices`, `Account`).
+- **Mobile-first workspace:** People & settings (`/workspace`), meeting week scheduling (`/workspace/schedule`), and device pairing with scannable pure-TS ISO/IEC 18004 QR SVG codes (`/workspace/devices`).
+- **Native `/clm-mobile/v1` API parity:** Canonical `CLM-MOBILE-V1` P-256 ECDSA-signed endpoints supporting pairing v2, token refresh, disconnect, privacy notice acknowledgement, personal assignments (`GET /assignments`), interactive admin schedules (`GET /schedule`), candidate lookups with same-week conflict tokens (`GET /parts/{id}/candidates`), slot swaps (`PUT /assignment-slots`), connected device list/revoke (`GET /devices`, `POST /devices/{id}/revoke`), and inbox polling (`GET /inbox`, `POST /inbox/read-all`, `POST /inbox/{id}/read`, `POST /inbox/version`).
+- **Legacy WordPress hash parity:** Domain-separated HMAC-SHA256 digests use the legacy `purpose + "\0" + raw_secret` separator and deterministic `mobile.inbox-check-token` / `mobile.inbox-check` derivation to support seamless migrations.
 
 ## Environment variables
 
@@ -20,7 +19,8 @@ Set two distinct 32-byte random keys (64-character hex or 44-character base64) i
 | Variable | Purpose |
 | --- | --- |
 | `CLM_DATA_KEY` | Master key for `AES-256-GCM` + `HKDF-SHA256` envelope encryption of sensitive records. |
-| `CLM_TOKEN_KEY` | Separate key for HMAC-SHA256 digests of opaque verification and session tokens. |
+| `CLM_TOKEN_KEY` | Separate key for HMAC-SHA256 digests of opaque verification, pairing, and session tokens. |
+| `CLM_APP_MODE` | Optional mode switch: `platform` (default onboarding control plane + workspace) or `congregation` (isolated congregation workspace only). |
 
 Both keys must be present and distinct. The platform fails closed (never falls back to WordPress salts, database rows, or default values).
 
@@ -35,7 +35,7 @@ openssl rand -hex 32   # use a second, distinct value for CLM_TOKEN_KEY
 
 ```bash
 npm install
-npm test            # Vitest unit tests for crypto and validation modules
+npm test            # Vitest unit tests (crypto, validation, mobile-auth, app-mode, QR decode via jsqr)
 npm run typecheck   # TypeScript type check
 npm run check       # SpacePress compiler check
 npm run wp:build    # Compile standalone PHP 8 WordPress plugins to sp/dist/
@@ -49,9 +49,7 @@ npm run sf:check    # Spacefast deployment check
 
 ## Roadmap
 
-- **Milestone 2:** Automated Space provisioning webhook/worker after approval, operator written-agreement tracking, and domain/TLS onboarding status.
-- **Milestone 3:** Congregation Workspace schema (core publishers, meetings, assignments, territories) compiled for both Spacefast and self-hosted WordPress.
-- **Milestone 4:** `/wp-json/clm-mobile/v1/*` contract compatibility bridge with the native Android app and PWA fixtures.
+- **Next:** Automated Space provisioning after approval, additional congregation modules (support roster, service schedule, public talks, field service, attendance), and optional WordPress migration exporter/importer.
 
 ## License
 

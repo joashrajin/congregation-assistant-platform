@@ -1,6 +1,7 @@
 import { f } from "spacepress";
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { Link, notFound, useFormState, type PageProps } from "spacepress/app";
 import { verifyApplicationEmail } from "../../actions";
+import { isPlatformMode } from "../../lib/app-mode";
 
 export const metadata = {
   title: "Verify application email",
@@ -13,6 +14,9 @@ export const search = {
 };
 
 export default function VerifyPage({ search: query }: PageProps<"verify", { token?: string }>) {
+  if (!isPlatformMode()) {
+    notFound();
+  }
   const state = useFormState(verifyApplicationEmail);
   const prefilled = (query.token ?? state.values.token ?? "").trim();
 

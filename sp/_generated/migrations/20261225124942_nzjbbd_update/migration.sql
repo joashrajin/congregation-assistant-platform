@@ -1,0 +1,1 @@
+-- Forward-only schema metadata migration (20261225124942_nzjbbd_update); no SQL DDL required.

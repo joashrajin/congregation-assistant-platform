@@ -1,6 +1,7 @@
 import { mutation, query } from "spacepress";
 import { HttpError } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
+import { isPlatformMode } from "./lib/app-mode";
 import {
   constantTimeEqualHex,
   generateOpaqueToken,
@@ -42,6 +43,9 @@ export const submitApplication = mutation(
     rateLimit: "5/min",
   },
   async ({ db, mail }, input: SubmitApplicationInput) => {
+    if (!isPlatformMode()) {
+      throw new HttpError(404, "not_found", "Onboarding portal is disabled in congregation mode.");
+    }
     const validated = validateApplicationSubmission({
       congregationName: input.congregationName,
       requestedSlug: input.requestedSlug,
@@ -174,6 +178,9 @@ export const verifyApplicationEmail = mutation(
     rateLimit: "10/min",
   },
   async ({ db }, { token }: VerifyEmailInput) => {
+    if (!isPlatformMode()) {
+      throw new HttpError(404, "not_found", "Onboarding portal is disabled in congregation mode.");
+    }
     const trimmed = token.trim();
     if (trimmed === "") {
       throw new HttpError(400, "invalid_token", "Enter the verification token from your email.", "/token");
@@ -243,6 +250,9 @@ export const reviewApplication = mutation(
     rateLimit: "30/min",
   },
   async ({ db, user }, { applicationId, decision, decisionNote }: ReviewApplicationInput) => {
+    if (!isPlatformMode()) {
+      throw new HttpError(404, "not_found", "Onboarding portal is disabled in congregation mode.");
+    }
     if (!user) {
       throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     }
@@ -353,6 +363,9 @@ export const resendApplicationVerification = mutation(
     rateLimit: "10/min",
   },
   async ({ db, mail, user }, { applicationId }: ResendVerificationInput) => {
+    if (!isPlatformMode()) {
+      throw new HttpError(404, "not_found", "Onboarding portal is disabled in congregation mode.");
+    }
     if (!user) {
       throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     }
@@ -435,6 +448,9 @@ export const recordCongregationProvisioning = mutation(
     rateLimit: "30/min",
   },
   async ({ db, user }, input: RecordProvisioningInput) => {
+    if (!isPlatformMode()) {
+      throw new HttpError(404, "not_found", "Onboarding portal is disabled in congregation mode.");
+    }
     if (!user) {
       throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     }

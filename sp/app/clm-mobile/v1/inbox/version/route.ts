@@ -1,6 +1,6 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { readConfiguredKeys } from "../../../../../lib/crypto";
-import { computeInboxVersion, hashMobileSecret } from "../../../../../lib/mobile-auth";
+import { computeInboxVersion, hashInboxVersionToken } from "../../../../../lib/mobile-auth";
 import { mobileError, mobileJson, parseJsonObject } from "../../../../../lib/mobile-http";
 
 export const access = "anyone";
@@ -20,7 +20,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(401, "invalid_token", "Invalid inbox version token.");
   }
 
-  const tokenHash = hashMobileSecret("mobile.inbox_version", token, keys.tokenKey);
+  const tokenHash = hashInboxVersionToken(token, keys.tokenKey);
   const devices = await db.system.mobile_devices.list({
     where: { inboxVersionTokenHash: tokenHash },
     limit: 1,

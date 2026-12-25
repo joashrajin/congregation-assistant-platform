@@ -11,6 +11,7 @@ import {
   hashMobileSecret,
   isValidIsoDate,
 } from "./lib/mobile-auth";
+import { renderQrDataUri } from "./lib/qr-svg";
 import { normalizeAndValidateTimezone } from "./lib/validation";
 
 export interface SaveWorkspaceSettingsInput {
@@ -574,6 +575,8 @@ export const createMobilePairingCode = mutation(
       clientType,
     });
 
+    const qrDataUri = clientType === "android" ? renderQrDataUri(qrPayload, 280) : "";
+
     return {
       ok: true,
       grantUid: grant.grantUid,
@@ -583,6 +586,7 @@ export const createMobilePairingCode = mutation(
       participantName: participant.displayName,
       serverUrl,
       qrPayload,
+      qrDataUri,
       expiresAt: expiresIso,
     };
   },

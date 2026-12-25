@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "20261225124942_nzjbbd_update",
+  "ops": [
+    {
+      "op": "updateTableMeta",
+      "table": "participants",
+      "meta": {
+        "addQueried": [
+          "participantUid"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "meeting_parts",
+      "meta": {
+        "addQueried": [
+          "partUid",
+          "weekId"
+        ]
+      }
+    }
+  ]
+}

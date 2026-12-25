@@ -198,7 +198,42 @@ export function hashMobileSecret(
   rawSecret: string,
   tokenKeyOverride?: Buffer,
 ): string {
-  return hashOpaqueToken(`${purpose}:${rawSecret}`, tokenKeyOverride);
+  return hashOpaqueToken(`${purpose}\0${rawSecret}`, tokenKeyOverride);
+}
+
+export function deriveInboxVersionToken(
+  deviceUid: string,
+  tokenKeyOverride?: Buffer,
+): string {
+  return hashMobileSecret("mobile.inbox-check-token", deviceUid, tokenKeyOverride);
+}
+
+export function hashInboxVersionToken(
+  rawVersionToken: string,
+  tokenKeyOverride?: Buffer,
+): string {
+  return hashMobileSecret("mobile.inbox-check", rawVersionToken, tokenKeyOverride);
+}
+
+export function computeSameWeekConflictToken(
+  weekUid: string,
+  partUid: string,
+  participantUid: string,
+  rowVersion: string,
+  tokenKeyOverride?: Buffer,
+): string {
+  return hashMobileSecret(
+    "mobile.same-week-conflict",
+    `${weekUid}\0${partUid}\0${participantUid}\0${rowVersion}`,
+    tokenKeyOverride,
+  );
+}
+
+export function roleLabelForRole(role: string): string {
+  if (role === "chairman") return "Chairman";
+  if (role === "assistant") return "Assistant";
+  if (role === "assignee") return "Assigned";
+  return role;
 }
 
 export function generateMobileToken(): string {

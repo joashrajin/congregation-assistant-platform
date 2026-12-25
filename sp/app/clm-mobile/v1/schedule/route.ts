@@ -58,12 +58,29 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return null;
   };
 
+  const canSwap = device.mode === "admin" && device.scopes.includes("schedule:swap");
+
   const weeksOut: unknown[] = [];
   for (let i = 0; i < allWeeks.length; i += 1) {
     const week = allWeeks[i];
     if (!week) continue;
     if (week.meetingDate < fromDate || week.meetingDate > toDate) {
       continue;
+    }
+
+    const weekEditable = canSwap && !week.cancelled && !week.archived;
+    const weekClearable = canSwap && !week.archived;
+    let weekReasonCode: string | null = null;
+    let weekReason: string | null = null;
+    if (!canSwap) {
+      weekReasonCode = "device_read_only";
+      weekReason = "This connected device has view-only access to meeting assignments.";
+    } else if (week.archived) {
+      weekReasonCode = "week_archived";
+      weekReason = "This meeting week is archived and cannot be edited.";
+    } else if (week.cancelled) {
+      weekReasonCode = "week_cancelled";
+      weekReason = "This meeting week is cancelled.";
     }
 
     const partsOut: unknown[] = [];
@@ -79,47 +96,64 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       }[] = [];
       const assignmentSlots: unknown[] = [];
 
+      const primaryRole = part.partType === "chairman" ? "chairman" : "assignee";
       const primary =
         part.assignedParticipantId !== null
           ? lookupParticipant(part.assignedParticipantId)
           : null;
+      let primaryEntry: {
+        id: string;
+        role: string;
+        participantId: string;
+        displayName: string;
+      } | null = null;
       if (primary) {
         const entry = {
           id: `${part.partUid}-primary`,
-          role: part.partType === "chairman" ? "chairman" : "assignee",
+          role: primaryRole,
           participantId: primary.uid,
           displayName: primary.name,
         };
+        primaryEntry = entry;
         assignments.push(entry);
-        assignmentSlots.push({
-          role: entry.role,
-          assignment: entry,
-          canChange: false,
-          canClear: false,
-          actionReasonCode: "device_read_only",
-          actionReason: "This connected device has view-only access to meeting assignments.",
-        });
       }
+      assignmentSlots.push({
+        role: primaryRole,
+        assignment: primaryEntry,
+        canChange: weekEditable,
+        canClear: weekClearable && primaryEntry !== null,
+        actionReasonCode: weekEditable ? null : weekReasonCode,
+        actionReason: weekEditable ? null : weekReason,
+      });
 
       const assistant =
         part.assistantParticipantId !== null
           ? lookupParticipant(part.assistantParticipantId)
           : null;
+      let assistantEntry: {
+        id: string;
+        role: string;
+        participantId: string;
+        displayName: string;
+      } | null = null;
       if (assistant) {
-        const assistantEntry = {
+        const entry = {
           id: `${part.partUid}-assistant`,
           role: "assistant",
           participantId: assistant.uid,
           displayName: assistant.name,
         };
-        assignments.push(assistantEntry);
+        assistantEntry = entry;
+        assignments.push(entry);
+      }
+      if (part.requiresAssistant || assistantEntry !== null) {
         assignmentSlots.push({
           role: "assistant",
           assignment: assistantEntry,
-          canChange: false,
-          canClear: false,
-          actionReasonCode: "device_read_only",
-          actionReason: "This connected device has view-only access to meeting assignments.",
+          canChange: weekEditable,
+          canClear: weekClearable && assistantEntry !== null,
+          actionReasonCode: weekEditable ? null : weekReasonCode,
+          actionReason: weekEditable ? null : weekReason,
         });
       }
 
@@ -152,11 +186,11 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       rescheduled: week.rescheduled,
       scheduleMonth: week.scheduleMonth,
       archived: week.archived,
-      readOnly: true,
-      canEdit: false,
-      canClear: false,
-      actionReasonCode: "device_read_only",
-      actionReason: "This connected device has view-only access to meeting assignments.",
+      readOnly: !canSwap,
+      canEdit: weekEditable,
+      canClear: weekClearable,
+      actionReasonCode: weekReasonCode,
+      actionReason: weekReason,
       rowVersion: week.rowVersion,
       parts: partsOut,
     });

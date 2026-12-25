@@ -1,9 +1,10 @@
-import { useFormState, type PageProps } from "spacepress/app";
+import { notFound, useFormState, type PageProps } from "spacepress/app";
 import {
   recordCongregationProvisioning,
   resendApplicationVerification,
   reviewApplication,
 } from "../../../actions";
+import { isPlatformMode } from "../../../lib/app-mode";
 import { runCryptoSelfTest } from "../../../lib/crypto";
 
 export const access = "admin";
@@ -15,6 +16,9 @@ export const metadata = {
 };
 
 export default async function AdminApplicationsPage({ db }: PageProps) {
+  if (!isPlatformMode()) {
+    notFound();
+  }
   const reviewState = useFormState(reviewApplication);
   const resendState = useFormState(resendApplicationVerification);
   const provState = useFormState(recordCongregationProvisioning);
