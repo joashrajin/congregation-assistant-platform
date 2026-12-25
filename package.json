@@ -6,7 +6,7 @@
   "license": "GPL-2.0-or-later",
   "scripts": {
     "check": "spacepress check",
-    "build": "spacepress build",
+    "wp:build": "spacepress build",
     "sf:check": "sf check --api-url https://api.spacefast.com",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

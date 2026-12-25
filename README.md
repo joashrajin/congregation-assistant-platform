@@ -38,14 +38,14 @@ npm install
 npm test            # Vitest unit tests for crypto and validation modules
 npm run typecheck   # TypeScript type check
 npm run check       # SpacePress compiler check
-npm run build       # Compile standalone PHP 8 WordPress plugins to sp/dist/
+npm run wp:build    # Compile standalone PHP 8 WordPress plugins to sp/dist/
 npm run sf:check    # Spacefast deployment check
 ```
 
 ## Dual-target deployment
 
 - **Spacefast:** Push to a GitHub-connected Space or run `npx sf publish --space <id> --wait --api-url https://api.spacefast.com`.
-- **Self-hosted WordPress:** Run `npm run build` and deploy the generated plugins in `sp/dist/wp-content/plugins/` (WordPress 7.2+, PHP 8.5+, MySQL 8.0+ / MariaDB 10.11+ / SQLite 3.37+).
+- **Self-hosted WordPress:** Run `npm run wp:build` and deploy the generated plugins in `sp/dist/wp-content/plugins/` (WordPress 7.2+, PHP 8.5+, MySQL 8.0+ / MariaDB 10.11+ / SQLite 3.37+).
 
 ## Roadmap
 

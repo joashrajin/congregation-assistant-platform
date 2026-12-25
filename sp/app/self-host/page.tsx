@@ -37,7 +37,7 @@ export default function SelfHostPage() {
         <pre>
           <code>{`npm install
 npm run check
-npm run build`}</code>
+npm run wp:build`}</code>
         </pre>
         <p>
           Deploy the generated plugin directories from <code>sp/dist/wp-content/plugins/</code>{" "}

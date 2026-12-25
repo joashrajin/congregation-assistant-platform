@@ -22,4 +22,4 @@ The platform separates onboarding from congregation data:
 
 ## Dual-target self-hosting parity
 
-Core logic relies strictly on SpacePress APIs and the compiled `node:crypto` subset (`createCipheriv`, `createDecipheriv`, `createHmac`, `hkdfSync`, `randomBytes`, `timingSafeEqual`) with no Spacefast-only JS Worker dependencies. Running `npm run build` outputs standard PHP 8 WordPress plugins into `sp/dist/wp-content/plugins/`.
+Core logic relies strictly on SpacePress APIs and the compiled `node:crypto` subset (`createCipheriv`, `createDecipheriv`, `createHmac`, `hkdfSync`, `randomBytes`, `timingSafeEqual`) with no Spacefast-only JS Worker dependencies. Running `npm run wp:build` outputs standard PHP 8 WordPress plugins into `sp/dist/wp-content/plugins/`.

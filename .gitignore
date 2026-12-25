@@ -14,3 +14,8 @@ sp/_generated/*
 .env.*
 *.log
 coverage/
+.spacefast/state.json
+/.spacefast-*
+.spacefast/.spacefast-*
+.spacefast/.space-link-*.tmp
+spacefast.generated.ts
