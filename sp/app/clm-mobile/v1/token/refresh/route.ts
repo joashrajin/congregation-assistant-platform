@@ -19,7 +19,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     query: request.query,
     body: request.body,
     db,
-    requiredScopes: ["schedule:read", "session:self"],
+    requiredScopes: [],
     isRefresh: true,
   });
   const device = auth.device;

@@ -11,7 +11,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     query: request.query,
     body: request.body,
     db,
-    requiredScopes: ["schedule:read", "session:self"],
+    requiredScopes: [],
   });
   const device = auth.device;
   if (!auth.ok || !device) {
@@ -32,5 +32,5 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     createdAt: nowIso,
   });
 
-  return mobileJson(200, { disconnected: true });
+  return mobileJson(200, { success: true });
 }

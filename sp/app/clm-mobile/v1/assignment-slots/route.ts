@@ -222,16 +222,19 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       rowVersion: newRowVersion,
     });
 
+    const occurrenceDate = part.section === "weekend" ? week.weekendDate : week.meetingDate;
+    const category = part.section === "weekend" ? "weekend_part" : "midweek_part";
+
     if (currentParticipantRowId !== null) {
       await db.system.mobile_notifications.create({
         notificationUid: `ntf_${randomBytes(12).toString("hex")}`,
         participantId: currentParticipantRowId,
         kind: "assignment_removed",
-        category: "assignment",
+        category,
         title: "Assignment updated",
-        body: `Your ${role} role for "${part.title}" on ${week.meetingDate} was reassigned.`,
+        body: `Your ${role} role for "${part.title}" on ${occurrenceDate} was reassigned.`,
         targetTab: "assignments",
-        occurrenceDate: week.meetingDate,
+        occurrenceDate,
       });
     }
     if (targetParticipantRowId !== null) {
@@ -239,11 +242,11 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         notificationUid: `ntf_${randomBytes(12).toString("hex")}`,
         participantId: targetParticipantRowId,
         kind: "assignment_assigned",
-        category: "assignment",
+        category,
         title: "New assignment",
-        body: `You were assigned as ${role} for "${part.title}" on ${week.meetingDate}.`,
+        body: `You were assigned as ${role} for "${part.title}" on ${occurrenceDate}.`,
         targetTab: "assignments",
-        occurrenceDate: week.meetingDate,
+        occurrenceDate,
       });
     }
 

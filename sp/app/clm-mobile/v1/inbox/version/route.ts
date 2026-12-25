@@ -1,23 +1,29 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { readConfiguredKeys } from "../../../../../lib/crypto";
-import { computeInboxVersion, hashInboxVersionToken } from "../../../../../lib/mobile-auth";
-import { mobileError, mobileJson, parseJsonObject } from "../../../../../lib/mobile-http";
+import {
+  computeInboxVersion,
+  hashInboxVersionToken,
+  parseMobileDateTimeMs,
+} from "../../../../../lib/mobile-auth";
+import { mobileJson, parseJsonObject } from "../../../../../lib/mobile-http";
+
+const INBOX_VERSION_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 
 export const access = "anyone";
 
 export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
   const keys = readConfiguredKeys();
   if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
-    return mobileError(503, "mobile_unavailable", "Mobile authentication keys are not configured.");
+    return mobileJson(200, { version: "" });
   }
 
   const body = parseJsonObject(request.body);
   if (!body) {
-    return mobileError(400, "invalid_request", "Expected a JSON object body.");
+    return mobileJson(200, { version: "" });
   }
   const token = typeof body.token === "string" ? body.token.trim() : "";
-  if (token.length < 16 || token.length > 256) {
-    return mobileError(401, "invalid_token", "Invalid inbox version token.");
+  if (!INBOX_VERSION_TOKEN_PATTERN.test(token)) {
+    return mobileJson(200, { version: "" });
   }
 
   const tokenHash = hashInboxVersionToken(token, keys.tokenKey);
@@ -27,7 +33,12 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   });
   const device = devices[0];
   if (!device || device.revokedAt) {
-    return mobileError(401, "invalid_token", "Invalid inbox version token.");
+    return mobileJson(200, { version: "" });
+  }
+
+  const refreshExpiryMs = parseMobileDateTimeMs(device.refreshExpiresAt);
+  if (!Number.isFinite(refreshExpiryMs) || refreshExpiryMs <= Date.now()) {
+    return mobileJson(200, { version: "" });
   }
 
   const rows = await db.system.mobile_notifications.list({

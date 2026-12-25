@@ -29,6 +29,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     mode: string;
     scopes: string[];
     participant: { participantId: string; displayName: string };
+    accessExpiresAt: string;
+    refreshExpiresAt: string;
+    isAdministrator: boolean;
     privacyNotice?: { revision: number; text: string; buttonLabel: string };
   } = {
     deviceId: device.deviceUid,
@@ -38,6 +41,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       participantId: device.participantUid,
       displayName: device.participantDisplayName,
     },
+    accessExpiresAt: device.accessExpiresAt,
+    refreshExpiresAt: device.refreshExpiresAt,
+    isAdministrator: device.mode === "admin",
   };
 
   if (

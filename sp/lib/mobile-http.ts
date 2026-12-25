@@ -1,8 +1,13 @@
 import type { Db, RouteResponse } from "spacepress/server";
 import { constantTimeEqualHex, readConfiguredKeys } from "./crypto";
 import {
+  MOBILE_NEVER_EXPIRES,
+  MOBILE_NEVER_EXPIRES_ISO,
   MOBILE_TIMESTAMP_SKEW_SEC,
   buildCanonicalRequest,
+  computeInboxVersion,
+  deriveInboxVersionToken,
+  formatMobileDateTime,
   hashMobileSecret,
   parseMobileDateTimeMs,
   parseScopesJson,
@@ -89,6 +94,8 @@ export interface AuthenticatedMobileDevice {
   mode: "participant" | "admin";
   platform: "android" | "web";
   scopes: string[];
+  accessExpiresAt: string;
+  refreshExpiresAt: string;
   tokenKey: Buffer;
 }
 
@@ -271,6 +278,22 @@ export async function authenticateMobileRequest(params: {
   const modeValue: "participant" | "admin" = device.mode === "admin" ? "admin" : "participant";
   const platformValue: "android" | "web" = device.platform === "web" ? "web" : "android";
 
+  const accessExpMs = parseMobileDateTimeMs(device.accessExpiresAt);
+  const accessExpiresAt = Number.isFinite(accessExpMs)
+    ? formatMobileDateTime(new Date(accessExpMs))
+    : device.accessExpiresAt;
+
+  let refreshExpiresAt = MOBILE_NEVER_EXPIRES;
+  if (
+    device.refreshExpiresAt !== MOBILE_NEVER_EXPIRES_ISO &&
+    device.refreshExpiresAt !== MOBILE_NEVER_EXPIRES
+  ) {
+    const refreshExpMs = parseMobileDateTimeMs(device.refreshExpiresAt);
+    refreshExpiresAt = Number.isFinite(refreshExpMs)
+      ? formatMobileDateTime(new Date(refreshExpMs))
+      : device.refreshExpiresAt;
+  }
+
   return {
     ok: true,
     device: {
@@ -283,8 +306,60 @@ export async function authenticateMobileRequest(params: {
       mode: modeValue,
       platform: platformValue,
       scopes,
+      accessExpiresAt,
+      refreshExpiresAt,
       tokenKey: keys.tokenKey,
     },
     error: null,
+  };
+}
+
+export async function buildInboxFeedPayload(
+  db: Db,
+  device: AuthenticatedMobileDevice,
+): Promise<{
+  items: unknown[];
+  unreadCount: number;
+  version: string;
+  versionToken: string;
+}> {
+  const rows = await db.system.mobile_notifications.list({
+    where: { participantId: device.participantRowId },
+    orderBy: { createdAt: "desc" },
+    limit: 50,
+  });
+
+  const items: unknown[] = [];
+  const versionInput: { notificationUid: string; readAt: string | null }[] = [];
+  let unreadCount = 0;
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row) continue;
+    if (!row.readAt) {
+      unreadCount += 1;
+    }
+    versionInput.push({ notificationUid: row.notificationUid, readAt: row.readAt });
+    items.push({
+      id: row.notificationUid,
+      kind: row.kind,
+      category: row.category,
+      title: row.title,
+      body: row.body,
+      targetTab: row.targetTab,
+      occurrenceDate: row.occurrenceDate,
+      previousDate: null,
+      month: null,
+      year: null,
+      createdAt: row.createdAt,
+      readAt: row.readAt,
+    });
+  }
+
+  return {
+    items,
+    unreadCount,
+    version: computeInboxVersion(versionInput),
+    versionToken: deriveInboxVersionToken(device.deviceUid, device.tokenKey),
   };
 }

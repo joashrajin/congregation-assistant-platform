@@ -1,5 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../../lib/mobile-http";
+import {
+  authenticateMobileRequest,
+  buildInboxFeedPayload,
+  mobileError,
+  mobileJson,
+} from "../../../../../lib/mobile-http";
 
 export const access = "anyone";
 
@@ -24,14 +29,13 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   });
 
   const nowIso = new Date().toISOString();
-  let markedCount = 0;
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
     if (row && !row.readAt) {
       await db.system.mobile_notifications.update(row.id, { readAt: nowIso });
-      markedCount += 1;
     }
   }
 
-  return mobileJson(200, { ok: true, markedCount });
+  const feed = await buildInboxFeedPayload(db, device);
+  return mobileJson(200, feed);
 }

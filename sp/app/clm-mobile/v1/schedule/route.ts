@@ -28,8 +28,12 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       ? toParam
       : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-  if (!isValidIsoDate(fromDate) || !isValidIsoDate(toDate)) {
-    return mobileError(400, "invalid_date_range", "from and to must be YYYY-MM-DD dates.");
+  if (!isValidIsoDate(fromDate) || !isValidIsoDate(toDate) || fromDate > toDate) {
+    return mobileError(
+      400,
+      "invalid_date_range",
+      "from and to must be valid YYYY-MM-DD dates with from <= to.",
+    );
   }
 
   const [settingsRows, allWeeks, allParts, allParticipants] = await Promise.all([

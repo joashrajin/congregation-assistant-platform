@@ -1,6 +1,7 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
   authenticateMobileRequest,
+  buildInboxFeedPayload,
   mobileError,
   mobileJson,
 } from "../../../../../../lib/mobile-http";
@@ -44,5 +45,6 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     });
   }
 
-  return mobileJson(200, { ok: true, id: notificationUid });
+  const feed = await buildInboxFeedPayload(db, device);
+  return mobileJson(200, feed);
 }
