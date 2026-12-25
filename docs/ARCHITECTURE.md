@@ -1,25 +1,38 @@
 # Architecture
 
+## Mobile-first design & zero `wp-admin`
+
+Every routine congregation and operator task runs inside the SpacePress app UI itself (no WordPress `wp-admin` required) using a phone-first layout that matches the existing **Congregation Assistant** Android and iPhone/iPad apps (`#0e4c8a` / `#9cccf8` palette, sticky top bar, fixed mobile bottom navigation bar, 44–48px touch targets, stacked cards instead of horizontal tables, and standalone PWA manifest/icons).
+
+- **Phone-first (daily work):** Operator onboarding queue, provisioning tracking, people management, meeting week scheduling & assignment notifications, pairing codes, connected devices, and existing Android / iPhone/iPad client workflows.
+- **Desktop-assisted (occasional authoring):** Territory KMZ/KML polygon splitting and boundary drawing, plus bulk initial CSV imports.
+
 ## Control plane vs congregation instances
 
 The platform separates onboarding from congregation data:
 
-1. **Control plane (this app):** Public onboarding portal (`/`, `/apply`, `/verify`, `/self-host`) and operator review queue (`/admin/applications`). Stores only onboarding applications, non-PII congregation directory metadata (`slug`, `name`, `country`, `timezone`, `status`, `spaceId`, `siteUrl`, `publicSigningKey`), and privacy-safe `audit_events`. No publisher records, meeting assignments, or congregation notes live here.
-2. **Congregation Spaces (Milestone 2+):** Each approved congregation receives its own isolated Space and database (on Spacefast) or runs the compiled plugin bundle on its own WordPress site (self-hosted).
+1. **Control plane (this app):** Public onboarding portal (`/`, `/apply`, `/verify`, `/self-host`) and operator review queue (`/admin/applications`). Stores onboarding applications, non-PII congregation directory metadata (`slug`, `name`, `country`, `timezone`, `status`, `spaceId`, `siteUrl`, `publicSigningKey`), and privacy-safe `audit_events`.
+2. **Congregation workspace & `/clm-mobile/v1` backend:** Phone-first admin screens (`/workspace`, `/workspace/schedule`, `/workspace/devices`) plus native P-256 ECDSA-signed `/clm-mobile/v1/*` endpoints so the existing Android app (`PairingPayloadParser.kt` accepts `https://<site>/clm-mobile/v1`) and iPhone/iPad PWA keep their exact shape while running on the upgraded backend.
 
 ## Onboarding and approval flow
 
 1. A Coordinator or Secretary submits `/apply` with congregation details, role, contact email, optional verification notes, and acceptance of operator terms (`2026-12-v1`). When a Secretary applies, the Coordinator's name and email are also required.
 2. `submitApplication` validates inputs, checks slug availability across `congregations` and active `congregation_applications`, generates a 32-byte random token, stores only `HMAC-SHA256(CLM_TOKEN_KEY, token)` with a 24-hour expiry, records an `audit_events` entry without PII, and emails a verification link to the applicant.
 3. Opening `/verify?token=...` renders a confirmation button; submitting the form runs the `verifyApplicationEmail` POST mutation so automated GET prefetchers cannot consume the token. Upon match and expiry check, the token hash is cleared and status moves from `pending_verification` to `pending_review`.
-4. An administrator reviews verified applications at `/admin/applications` and approves or declines them via `reviewApplication`. Approval creates a `congregations` directory record with status `provisioning` and logs an `audit_events` entry.
+4. An administrator reviews verified applications at `/admin/applications`, can resend verification tokens for unverified requests, approves or declines applications via `reviewApplication`, and records Space provisioning metadata (`status`, `spaceId`, `siteUrl`, `publicSigningKey`) via `recordCongregationProvisioning`.
 
-## Cryptographic design (`sp/lib/crypto.ts`)
+## Native `/clm-mobile/v1` wire compatibility
+
+- Pairing (`POST /clm-mobile/v1/pair`) accepts contract version `2` with a 43-char pairing code and canonical P-256 SPKI public key (trailing bytes rejected via re-export comparison).
+- Authenticated routes (`GET /me`, `POST /token/refresh`, `POST /disconnect`, `POST /privacy-notice/acknowledgement`, `GET /schedule`, `GET /inbox`, `POST /inbox/read-all`, `POST /inbox/{id}/read`) verify `CLM-MOBILE-V1` 8-line canonical request signatures with `ECDSA-SHA256`, ±300s timestamp skew check, replay protection via `mobile_request_nonces`, and keyed HMAC-SHA256 token digests (`CLM_TOKEN_KEY`).
+- Background inbox polling (`POST /clm-mobile/v1/inbox/version`) uses a separate opaque token digest (`mobile.inbox_version`).
+
+## Cryptographic design (`sp/lib/crypto.ts` & `sp/lib/mobile-auth.ts`)
 
 - **Keys:** `CLM_DATA_KEY` and `CLM_TOKEN_KEY`, each 32 bytes (64-char hex or base64), read strictly from `process.env`, trimmed, checked for equality via `timingSafeEqual`, and rejected if missing, malformed, or identical.
-- **Envelope encryption:** `HKDF-SHA256` derives a 32-byte subkey per `(keyId, purpose)` with salt `clm-platform:<keyId>` and info `<purpose>`. `AES-256-GCM` encrypts with a fresh 12-byte random IV and additional authenticated data `v1|<keyId>|<purpose>|<recordId>`. Format: `v1:<keyId>:<ivB64>:<tagB64>:<ctB64>`.
-- **Opaque tokens:** Generated with `randomBytes(32).toString("base64url")`. Stored only as HMAC-SHA256 hex digests keyed by `CLM_TOKEN_KEY` and compared in constant time.
+- **Envelope encryption:** `HKDF-SHA256` derives a 32-byte subkey per `(keyId, purpose)` with salt `clm-platform:<keyId>` and info `<purpose>`. `AES-256-GCM` encrypts with a fresh 12-byte random IV and additional authenticated data `v1|<keyId>|<purpose>|<recordId>`.
+- **Opaque tokens:** Generated with `randomBytes(32).toString("base64url")` (43 chars). Stored only as domain-separated HMAC-SHA256 hex digests keyed by `CLM_TOKEN_KEY` and compared in constant time.
 
 ## Dual-target self-hosting parity
 
-Core logic relies strictly on SpacePress APIs and the compiled `node:crypto` subset (`createCipheriv`, `createDecipheriv`, `createHmac`, `hkdfSync`, `randomBytes`, `timingSafeEqual`) with no Spacefast-only JS Worker dependencies. Running `npm run wp:build` outputs standard PHP 8 WordPress plugins into `sp/dist/wp-content/plugins/`.
+Core logic relies strictly on SpacePress APIs and the compiled `node:crypto` subset (`createCipheriv`, `createDecipheriv`, `createHash`, `createHmac`, `createPublicKey`, `createVerify`, `hkdfSync`, `randomBytes`, `randomUUID`, `timingSafeEqual`) with no Spacefast-only JS Worker dependencies. Running `npm run wp:build` outputs standard PHP 8 WordPress plugins into `sp/dist/wp-content/plugins/`.

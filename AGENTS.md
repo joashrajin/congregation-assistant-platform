@@ -26,7 +26,14 @@ Do not add a top-level `"build"` script to `package.json`: Spacefast's publish d
 ## Security and privacy invariants
 
 - `CLM_DATA_KEY` and `CLM_TOKEN_KEY` must be independent 32-byte keys provided via runtime environment variables. Fail closed if missing, invalid, or identical.
-- Never store raw verification tokens; store only HMAC-SHA256 digests produced with `CLM_TOKEN_KEY`.
+- Never store raw verification tokens, pairing codes, access/refresh tokens, or inbox version tokens; store only domain-separated HMAC-SHA256 digests produced with `CLM_TOKEN_KEY`.
 - Never write emails, personal names, secrets, or tokens into `audit_events` summaries or logs.
 - Keep verification endpoints as POST mutations (not GET mutations) so email link prefetchers cannot consume tokens.
-- Keep `/verify` and `/admin/applications` marked `noindex`.
+- Keep `/verify`, `/admin/applications`, and `/workspace/**` marked `noindex`.
+- Never edit or delete existing folders under `sp/_generated/migrations/`; schema changes must be forward-only.
+
+## Mobile-first & `/clm-mobile/v1` compatibility
+
+- Keep every day-to-day workflow thumb-first (44–48px touch targets, stacked cards instead of wide tables, no `wp-admin` required). Territory KMZ polygon splitting is the expected desktop-assisted exception.
+- Preserve exact `/clm-mobile/v1` wire compatibility (canonical `CLM-MOBILE-V1` request signing, canonical P-256 SPKI verification, `clm_`-prefixed errors, `9999-12-31 23:59:59` refresh expiry) so the existing Android and iPhone/iPad apps stay usable against this backend.
+- Space `spc_f31f21d13c8d4a7097aa2114761311d5` is connected to GitHub push-to-deploy on `main`; push commits to `origin/main` rather than running `sf publish` directly.

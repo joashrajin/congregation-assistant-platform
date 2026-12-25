@@ -1,91 +1,100 @@
-import { Link } from "spacepress/app";
+import { Link, type PageProps } from "spacepress/app";
 
 export const metadata = {
   title: "Congregation Assistant Platform",
   description:
-    "Request an isolated hosted workspace for your congregation or self-host Congregation Assistant on WordPress.",
+    "Mobile-first congregation platform keeping the Android and iPhone/iPad app shape with isolated databases and /clm-mobile/v1 compatibility.",
   canonical: "/",
 };
 
-export default function Home() {
+export default function Home({ user }: PageProps) {
+  const isAdmin = user?.role === "admin";
+
   return (
     <>
       <section className="hero">
-        <p className="eyebrow-note">Open-source platform · Milestone 1 onboarding portal</p>
-        <h1>Separate workspaces for every congregation.</h1>
+        <p className="eyebrow-note">Open-source · Mobile-first · /clm-mobile/v1 compatible</p>
+        <h1>Phone-first tools, separate congregation databases.</h1>
         <p className="lead">
-          Congregation Assistant gives each approved congregation its own database and access
-          boundary. Coordinators or Secretaries can request a hosted instance below, or any
-          congregation can self-host the compiled plugin on WordPress.
+          Manage onboarding, people, meeting schedules, and paired devices directly from your phone
+          — keeping the familiar Congregation Assistant Android and iPhone/iPad apps while
+          upgrading the backend underneath.
         </p>
         <div className="actions">
-          <Link className="button" href="/apply">
-            Request a congregation workspace
+          {isAdmin ? (
+            <Link className="button button-full" href="/workspace">
+              Open workspace
+            </Link>
+          ) : (
+            <Link className="button button-full" href="/apply">
+              Request a congregation workspace
+            </Link>
+          )}
+          <Link className="button button-secondary button-full" href="/self-host">
+            Self-host on WordPress
           </Link>
-          <Link className="button button-secondary" href="/self-host">
-            Read the self-hosting guide
-          </Link>
+        </div>
+      </section>
+
+      <section className="section">
+        <h2>Keep your existing mobile apps</h2>
+        <p>
+          This platform implements the canonical <code>CLM-MOBILE-V1</code> P-256 signed API at{" "}
+          <code>/clm-mobile/v1</code>, including pairing v2, token rotation, privacy notice
+          acknowledgement, contract v2 schedules, and personal inbox polling.
+        </p>
+      </section>
+
+      <section className="section">
+        <h2>Built for phones first</h2>
+        <div className="spec-grid">
+          <div className="spec-item">
+            <h3>No laptop needed daily</h3>
+            <p>
+              Approving applications, adding people, scheduling meetings, sending inbox alerts, and
+              pairing phones all work in a thumb-first layout with zero <code>wp-admin</code>.
+            </p>
+          </div>
+          <div className="spec-item">
+            <h3>Desktop where it helps</h3>
+            <p>
+              Only occasional authoring tasks like splitting KMZ territory polygons or bulk imports
+              benefit from a larger screen.
+            </p>
+          </div>
+          <div className="spec-item">
+            <h3>Isolated per congregation</h3>
+            <p>
+              Each approved congregation gets its own Space and database, or compiles to standalone
+              PHP 8 WordPress plugins for self-hosting.
+            </p>
+          </div>
+          <div className="spec-item">
+            <h3>Fail-closed security</h3>
+            <p>
+              Distinct <code>CLM_DATA_KEY</code> and <code>CLM_TOKEN_KEY</code> secrets guard
+              <code>AES-256-GCM</code> envelopes and domain-separated HMAC token digests.
+            </p>
+          </div>
         </div>
       </section>
 
       <section className="section">
         <h2>How onboarding works</h2>
-        <p>
-          Hosted workspaces are provisioned only after identity verification and manual operator
-          review.
-        </p>
         <ol className="steps-list">
           <li>
-            <strong>Submit an application.</strong> The Coordinator or Secretary fills in
-            congregation details, requests a slug, and accepts the operator privacy terms. When a
-            Secretary applies, Coordinator contact details are required.
+            <strong>Apply online.</strong> A Coordinator or Secretary requests a slug and accepts
+            privacy terms.
           </li>
           <li>
-            <strong>Verify email ownership.</strong> We send a one-use link that expires after 24
-            hours. Only a keyed HMAC-SHA256 digest of that token is stored on the server.
+            <strong>Verify email.</strong> Confirming the 24-hour link moves the request into the
+            mobile review queue.
           </li>
           <li>
-            <strong>Review and provisioning.</strong> After review approval, the platform reserves
-            your slug and queues an isolated congregation Space and database (automated provisioning
-            arrives in Milestone 2).
+            <strong>Approve &amp; provision.</strong> Approved requests reserve the slug and track
+            isolated Space provisioning details.
           </li>
         </ol>
-      </section>
-
-      <section className="section">
-        <h2>Built for isolation and self-hosting</h2>
-        <div className="spec-grid">
-          <div className="spec-item">
-            <h3>No shared publisher database</h3>
-            <p>
-              This control plane stores only onboarding requests, directory metadata, and
-              privacy-safe audit events. Publisher records stay inside each congregation’s own
-              instance.
-            </p>
-          </div>
-          <div className="spec-item">
-            <h3>Envelope encryption ready</h3>
-            <p>
-              Sensitive payloads use <code>AES-256-GCM</code> with <code>HKDF-SHA256</code>{" "}
-              per-purpose keys and context-bound AAD. Operations fail closed when runtime keys are
-              missing or identical.
-            </p>
-          </div>
-          <div className="spec-item">
-            <h3>Compiles to WordPress plugins</h3>
-            <p>
-              The same SpacePress codebase deploys to Spacefast and compiles to standard PHP 8
-              WordPress plugins, keeping single-congregation self-hosting first-class.
-            </p>
-          </div>
-          <div className="spec-item">
-            <h3>Audit logs without personal data</h3>
-            <p>
-              Operational events record action names, target IDs, and outcomes without writing
-              emails, personal names, or tokens into log summaries.
-            </p>
-          </div>
-        </div>
       </section>
     </>
   );

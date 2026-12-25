@@ -342,3 +342,172 @@ export const reviewApplication = mutation(
 export const getPlatformHealth = query({ access: "admin" }, () => {
   return runCryptoSelfTest();
 });
+
+export interface ResendVerificationInput {
+  applicationId: number;
+}
+
+export const resendApplicationVerification = mutation(
+  {
+    access: "admin",
+    rateLimit: "10/min",
+  },
+  async ({ db, mail, user }, { applicationId }: ResendVerificationInput) => {
+    if (!user) {
+      throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    }
+
+    const parsedId = Number(applicationId);
+    if (!Number.isInteger(parsedId) || parsedId < 1) {
+      throw new HttpError(422, "invalid_input", "Invalid application reference.");
+    }
+
+    const application = await db.system.congregation_applications.get(parsedId);
+    if (!application) {
+      throw new HttpError(404, "not_found", "Application not found.");
+    }
+    if (application.status !== "pending_verification") {
+      throw new HttpError(
+        409,
+        "invalid_state",
+        "Only applications awaiting email verification can receive a new link.",
+      );
+    }
+
+    const keys = readConfiguredKeys();
+    if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+      throw new HttpError(
+        503,
+        "verification_unavailable",
+        "Server signing keys are not configured.",
+      );
+    }
+
+    const rawToken = generateOpaqueToken();
+    const tokenHash = hashOpaqueToken(rawToken, keys.tokenKey);
+    const nowIso = new Date().toISOString();
+    const expiresIso = new Date(Date.now() + VERIFY_TOKEN_TTL_MS).toISOString();
+
+    await db.system.congregation_applications.update(application.id, {
+      verifyTokenHash: tokenHash,
+      verifyTokenExpiresAt: expiresIso,
+    });
+
+    await db.system.audit_events.create({
+      action: "application.verification_resent",
+      targetType: "congregation_application",
+      targetId: application.id,
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: "Fresh email verification token issued and queued for delivery.",
+      createdAt: nowIso,
+    });
+
+    const verifyBase = String(home_url("/verify/"));
+    const verifyUrl = `${verifyBase}?token=${encodeURIComponent(rawToken)}`;
+
+    await mail.send({
+      to: application.applicantEmail,
+      subject: "Verify your Congregation Assistant application",
+      text: [
+        "Here is a new link to verify your Congregation Assistant application.",
+        "",
+        "Open the link below within 24 hours and select Confirm verification:",
+        verifyUrl,
+      ].join("\n"),
+    });
+
+    return { ok: true, applicationId: application.id };
+  },
+);
+
+export interface RecordProvisioningInput {
+  congregationId: number;
+  status: "provisioning" | "active" | "suspended";
+  spaceId?: string;
+  siteUrl?: string;
+  publicSigningKey?: string;
+}
+
+export const recordCongregationProvisioning = mutation(
+  {
+    access: "admin",
+    rateLimit: "30/min",
+  },
+  async ({ db, user }, input: RecordProvisioningInput) => {
+    if (!user) {
+      throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    }
+
+    const parsedId = Number(input.congregationId);
+    if (!Number.isInteger(parsedId) || parsedId < 1) {
+      throw new HttpError(422, "invalid_input", "Invalid congregation reference.");
+    }
+
+    const statusRaw = input.status;
+    if (statusRaw !== "provisioning" && statusRaw !== "active" && statusRaw !== "suspended") {
+      throw new HttpError(422, "invalid_input", "Choose provisioning, active, or suspended.");
+    }
+
+    const congregation = await db.system.congregations.get(parsedId);
+    if (!congregation) {
+      throw new HttpError(404, "not_found", "Congregation not found.");
+    }
+
+    const spaceId = (input.spaceId ?? "").trim();
+    if (spaceId !== "" && !/^[A-Za-z0-9_-]{3,64}$/.test(spaceId)) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Use a valid Space ID (3 to 64 letters, numbers, hyphens, or underscores).",
+        "/spaceId",
+      );
+    }
+
+    const siteUrl = (input.siteUrl ?? "").trim();
+    if (siteUrl !== "" && (!siteUrl.startsWith("https://") || siteUrl.length > 255)) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Site URL must start with https:// and stay under 255 characters.",
+        "/siteUrl",
+      );
+    }
+
+    const publicSigningKey = (input.publicSigningKey ?? "").trim();
+    if (publicSigningKey.length > 512) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Keep the public signing key under 512 characters.",
+        "/publicSigningKey",
+      );
+    }
+
+    await db.system.congregations.update(congregation.id, {
+      status: statusRaw,
+      spaceId: spaceId === "" ? null : spaceId,
+      siteUrl: siteUrl === "" ? null : siteUrl,
+      publicSigningKey: publicSigningKey === "" ? null : publicSigningKey,
+    });
+
+    if (congregation.applicationId) {
+      await db.system.congregation_applications.update(congregation.applicationId, {
+        provisionedSpaceId: spaceId === "" ? null : spaceId,
+        provisionedSiteUrl: siteUrl === "" ? null : siteUrl,
+      });
+    }
+
+    await db.system.audit_events.create({
+      action: "congregation.provisioning_updated",
+      targetType: "congregation",
+      targetId: congregation.id,
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Congregation provisioning status updated to ${statusRaw}.`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return { ok: true, congregationId: congregation.id, status: statusRaw };
+  },
+);

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">Congregation Assistant</title>
+  <!-- Drawn by bin/make-web-app-icons.mjs from the Android launcher icon. -->
+  <rect width="512" height="512" rx="112" fill="#0E4C8A"/>
+  <rect x="112.64" y="138.24" width="286.72" height="250.88" rx="25.6" fill="#FFFFFF"/>
+  <rect x="112.64" y="194.56" width="286.72" height="56.32" fill="#9CCCF8"/>
+  <rect x="174.08" y="102.4" width="30.72" height="71.68" fill="#0E4C8A"/>
+  <rect x="307.2" y="102.4" width="30.72" height="71.68" fill="#0E4C8A"/>
+  <rect x="168.96" y="286.72" width="61.44" height="35.84" fill="#0E4C8A"/>
+  <rect x="271.36" y="286.72" width="71.68" height="35.84" fill="#0E4C8A"/>
+</svg>
