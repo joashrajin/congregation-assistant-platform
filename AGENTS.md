@@ -1,0 +1,30 @@
+# Repository guide for agents
+
+This repository holds **Congregation Assistant Platform**, built with **SpacePress** (`^1.0.1`) so the same TypeScript codebase deploys to **Spacefast** and compiles cleanly to standard **PHP 8 WordPress plugins** for single-congregation self-hosting.
+
+## Dual-target requirement
+
+Every change must pass all five local checks before commit:
+
+1. `npm test` (Vitest unit tests)
+2. `npm run typecheck` (`tsc --noEmit`)
+3. `npm run check` (`spacepress check`)
+4. `npm run build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/`)
+5. `npm run sf:check` (`sf check --api-url https://api.spacefast.com` — verifies Spacefast deployment readiness)
+
+## SpacePress compiler rules
+
+- Read runtime secrets in handlers and server libs ONLY via static `process.env.NAME` (never `env("...")`, never dynamic `process.env[key]`, never WordPress salts like `AUTH_KEY`).
+- Declare explicit element types on empty arrays (`const items: string[] = []`). Avoid `items.push(...more)`; use `[...items, ...more]` or a loop.
+- Always check `db.<kind>.get(...)` for null/undefined before reading properties.
+- Derive actor identity strictly from `ctx.user` inside mutations/queries; never trust client-supplied user IDs.
+- Use `db.system.<kind>.*` only inside validated/authorized mutations, never in unauthenticated queries.
+- Never edit files inside `sp/_generated/` by hand. Commit `sp/_generated/migrations/` and `sp/_generated/wp-plugins.lock.json`. Do NOT commit `sp/dist/`, `.spacefast/`, `.spacepress/`, `.sp/`, `node_modules/`, or `.env*`.
+
+## Security and privacy invariants
+
+- `CLM_DATA_KEY` and `CLM_TOKEN_KEY` must be independent 32-byte keys provided via runtime environment variables. Fail closed if missing, invalid, or identical.
+- Never store raw verification tokens; store only HMAC-SHA256 digests produced with `CLM_TOKEN_KEY`.
+- Never write emails, personal names, secrets, or tokens into `audit_events` summaries or logs.
+- Keep verification endpoints as POST mutations (not GET mutations) so email link prefetchers cannot consume tokens.
+- Keep `/verify` and `/admin/applications` marked `noindex`.

@@ -1,0 +1,77 @@
+import { Link } from "spacepress/app";
+
+export const metadata = {
+  title: "Self-hosting on WordPress",
+  description:
+    "How a single congregation can compile and self-host Congregation Assistant Platform on WordPress.",
+};
+
+export default function SelfHostPage() {
+  return (
+    <>
+      <h1>Self-hosting on WordPress</h1>
+      <p className="lead">
+        Congregations that prefer to manage their own server do not need a hosted Spacefast
+        account. The same SpacePress codebase compiles to standard PHP 8 WordPress plugins.
+      </p>
+
+      <section className="section">
+        <h2>Server requirements</h2>
+        <ul className="steps-list">
+          <li>WordPress 7.2 or newer with HTTPS and pretty permalinks enabled</li>
+          <li>
+            PHP 8.5 or newer with <code>zip</code>, <code>openssl</code>, <code>mbstring</code>, and{" "}
+            <code>ctype</code> extensions
+          </li>
+          <li>MySQL 8.0+, MariaDB 10.11+, or SQLite 3.37+ (InnoDB and utf8mb4 for MySQL/MariaDB)</li>
+          <li>
+            Two distinct 32-byte server environment variables: <code>CLM_DATA_KEY</code> and{" "}
+            <code>CLM_TOKEN_KEY</code>
+          </li>
+        </ul>
+      </section>
+
+      <section className="section">
+        <h2>Build the compiled plugins</h2>
+        <p>Clone the repository, install dependencies, and compile the standalone plugin bundle:</p>
+        <pre>
+          <code>{`npm install
+npm run check
+npm run build`}</code>
+        </pre>
+        <p>
+          Deploy the generated plugin directories from <code>sp/dist/wp-content/plugins/</code>{" "}
+          into your WordPress site’s <code>wp-content/plugins/</code> directory and activate them
+          via <code>wp plugin activate</code> with <code>--context=cli</code>.
+        </p>
+      </section>
+
+      <section className="section">
+        <h2>Generate runtime encryption keys</h2>
+        <p>
+          Generate two separate 32-byte random keys and provide them outside the database via your
+          server environment or hosting panel. The platform refuses to accept applications or run
+          encryption when keys are missing, malformed, or identical.
+        </p>
+        <pre>
+          <code>{`openssl rand -hex 32   # CLM_DATA_KEY
+openssl rand -hex 32   # CLM_TOKEN_KEY`}</code>
+        </pre>
+      </section>
+
+      <section className="section">
+        <h2>Need the existing congregation plugin?</h2>
+        <p>
+          While the SpacePress platform is built out across milestones, single congregations
+          running today continue using the existing WordPress plugin and paired Android app. When
+          you are ready for a hosted workspace instead, apply through the portal.
+        </p>
+        <div className="actions">
+          <Link className="button" href="/apply">
+            Apply for a hosted workspace
+          </Link>
+        </div>
+      </section>
+    </>
+  );
+}

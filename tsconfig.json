@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "spacepress",
+    "types": ["node"]
+  },
+  "include": [
+    "spacepress.config.ts",
+    "sp/**/*.ts",
+    "sp/**/*.tsx",
+    "sp/_generated/*.d.ts",
+    "sp/_generated/types/**/*.d.ts",
+    "tests/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "sp/dist",
+    "sp/_generated/client"
+  ]
+}
