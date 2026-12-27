@@ -1,0 +1,241 @@
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  decryptAndValidateMigrationBundle,
+  encryptMigrationBundle,
+  summarizeMigrationBundle,
+  type MigrationBundleV1,
+} from "../sp/lib/migration-bundle";
+
+function makeCanonicalP256SpkiB64(): string {
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  return Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString("base64");
+}
+
+function makeSampleBundle(overrides?: Partial<MigrationBundleV1>): MigrationBundleV1 {
+  const spki = makeCanonicalP256SpkiB64();
+  const base: MigrationBundleV1 = {
+    schemaVersion: 1,
+    exportedAt: "2026-12-25T12:00:00.000Z",
+    sourceSite: {
+      congregationName: "Central Congregation",
+      timezone: "Africa/Johannesburg",
+      midweekMeetingDay: "thursday",
+      weekendMeetingDay: "sunday",
+      publicTalkLabel: "Public talk",
+      privacyNoticeEnabled: true,
+      privacyNoticeRevision: 2,
+      privacyNoticeText: "Congregation privacy notice text.",
+      privacyNoticeButtonLabel: "I understand",
+    },
+    participants: [
+      {
+        participantUid: "part_person_01",
+        displayName: "Chris Coordinator",
+        groupLabel: "Group 1",
+        roleKind: "coordinator",
+        active: true,
+        privacyNoticeRevisionAck: 2,
+      },
+    ],
+    meetingWeeks: [
+      {
+        weekUid: "week_2027_01_04",
+        weekDate: "JANUARY 4",
+        bibleReading: "Genesis 1-3",
+        meetingDate: "2027-01-07",
+        weekendDate: "2027-01-10",
+        scheduleMonth: "2027-01",
+        cancelled: false,
+        circuitVisit: false,
+        rescheduled: false,
+        archived: false,
+        rowVersion: "0123456789abcdef",
+      },
+    ],
+    meetingParts: [
+      {
+        partUid: "mpart_open_01",
+        weekUid: "week_2027_01_04",
+        section: "treasures",
+        partNumber: 1,
+        title: "Opening Comments",
+        duration: 1,
+        partType: "openingComments",
+        requiresAssistant: false,
+        assignedParticipantUid: "part_person_01",
+        assistantParticipantUid: null,
+      },
+    ],
+    mobileDevices: [
+      {
+        deviceUid: "device_pixel_01",
+        participantUid: "part_person_01",
+        mode: "admin",
+        platform: "android",
+        deviceName: "Pixel 8",
+        appVersion: "0.69.0",
+        publicKeySpkiB64: spki,
+        scopes: ["schedule:read", "assignments:self"],
+        accessTokenHash: "a".repeat(64),
+        accessExpiresAt: "2026-12-25 12:15:00",
+        refreshTokenHash: "b".repeat(64),
+        refreshExpiresAt: "9999-12-31 23:59:59",
+        inboxVersionTokenHash: "c".repeat(64),
+        lastSeenAt: "2026-12-25 11:55:00",
+      },
+    ],
+    deferredModules: [
+      { module: "web_push_subscriptions", count: 14 },
+      { module: "field_service_reports", count: 320 },
+    ],
+  };
+  return { ...base, ...(overrides ?? {}) };
+}
+
+describe("clm-migration-v1 encrypted bundle", () => {
+  it("round-trips with bare hex, hex:-prefixed, and base64:-prefixed transfer keys", () => {
+    const rawKey = randomBytes(32);
+    const bundle = makeSampleBundle();
+    const sealed = encryptMigrationBundle(bundle, rawKey.toString("hex"));
+
+    const envelope = JSON.parse(sealed) as Record<string, unknown>;
+    expect(envelope.format).toBe("clm-migration-v1");
+    expect(envelope.alg).toBe("A256GCM");
+    expect(envelope.kdf).toBe("hkdf-sha256");
+    expect(sealed).not.toContain("Chris Coordinator");
+
+    const openedHex = decryptAndValidateMigrationBundle(sealed, `hex:${rawKey.toString("hex")}`);
+    const openedB64 = decryptAndValidateMigrationBundle(
+      sealed,
+      `base64:${rawKey.toString("base64")}`,
+    );
+
+    expect(openedHex.sourceSite.congregationName).toBe("Central Congregation");
+    expect(openedHex.mobileDevices[0]?.refreshExpiresAt).toBe("9999-12-31T23:59:59.000Z");
+    expect(openedB64.participants).toHaveLength(1);
+    expect(summarizeMigrationBundle(openedHex)).toEqual({
+      congregationName: "Central Congregation",
+      exportedAt: "2026-12-25T12:00:00.000Z",
+      participantCount: 1,
+      weekCount: 1,
+      partCount: 1,
+      deviceCount: 1,
+      deferredModules: [
+        { module: "web_push_subscriptions", count: 14 },
+        { module: "field_service_reports", count: 320 },
+      ],
+    });
+  });
+
+  it("rejects wrong transfer key, tampered ciphertext/tag, and unsupported format", () => {
+    const key = randomBytes(32).toString("hex");
+    const wrongKey = randomBytes(32).toString("hex");
+    const sealed = encryptMigrationBundle(makeSampleBundle(), key);
+
+    expect(() => decryptAndValidateMigrationBundle(sealed, wrongKey)).toThrow(/decrypt/i);
+
+    const env = JSON.parse(sealed) as Record<string, string>;
+    const badTag = Buffer.from(env.tag, "base64url");
+    badTag[0] ^= 0xff;
+    expect(() =>
+      decryptAndValidateMigrationBundle(
+        JSON.stringify({ ...env, tag: badTag.toString("base64url") }),
+        key,
+      ),
+    ).toThrow(/decrypt/i);
+
+    const badCt = Buffer.from(env.ct, "base64url");
+    badCt[0] ^= 0x01;
+    expect(() =>
+      decryptAndValidateMigrationBundle(
+        JSON.stringify({ ...env, ct: badCt.toString("base64url") }),
+        key,
+      ),
+    ).toThrow(/decrypt/i);
+
+    expect(() =>
+      decryptAndValidateMigrationBundle(
+        JSON.stringify({ ...env, format: "other-v1" }),
+        key,
+      ),
+    ).toThrow(/format/i);
+  });
+
+  it("rejects non-canonical P-256 public keys and invalid token hashes", () => {
+    const key = randomBytes(32).toString("hex");
+    const goodBundle = makeSampleBundle();
+    const badKeyBundle: MigrationBundleV1 = {
+      ...goodBundle,
+      mobileDevices: [
+        {
+          ...goodBundle.mobileDevices[0]!,
+          publicKeySpkiB64: Buffer.alloc(91, 7).toString("base64"),
+        },
+      ],
+    };
+    const sealedBadKey = encryptMigrationBundle(badKeyBundle, key);
+    expect(() => decryptAndValidateMigrationBundle(sealedBadKey, key)).toThrow(/P-256/i);
+
+    const badHashBundle: MigrationBundleV1 = {
+      ...goodBundle,
+      mobileDevices: [
+        {
+          ...goodBundle.mobileDevices[0]!,
+          accessTokenHash: "not-hex",
+        },
+      ],
+    };
+    const sealedBadHash = encryptMigrationBundle(badHashBundle, key);
+    expect(() => decryptAndValidateMigrationBundle(sealedBadHash, key)).toThrow(/length/i);
+
+    const nonHex64Bundle: MigrationBundleV1 = {
+      ...goodBundle,
+      mobileDevices: [
+        {
+          ...goodBundle.mobileDevices[0]!,
+          accessTokenHash: "g".repeat(64),
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(nonHex64Bundle, key), key),
+    ).toThrow(/hex/i);
+  });
+
+  it("rejects dangling weekUid and participantUid references", () => {
+    const key = randomBytes(32).toString("hex");
+    const good = makeSampleBundle();
+    const danglingWeek: MigrationBundleV1 = {
+      ...good,
+      meetingParts: [
+        { ...good.meetingParts[0]!, weekUid: "week_missing_99" },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingWeek, key), key),
+    ).toThrow(/weekUid/i);
+
+    const danglingParticipant: MigrationBundleV1 = {
+      ...good,
+      mobileDevices: [
+        { ...good.mobileDevices[0]!, participantUid: "part_missing_99" },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingParticipant, key), key),
+    ).toThrow(/participantUid/i);
+  });
+
+  it("normalizes deferredModules supplied as an object map", () => {
+    const key = randomBytes(32).toString("hex");
+    const raw = makeSampleBundle() as unknown as Record<string, unknown>;
+    raw.deferredModules = { territories: 12, public_talks: 8 };
+    const sealed = encryptMigrationBundle(raw as unknown as MigrationBundleV1, key);
+    const opened = decryptAndValidateMigrationBundle(sealed, key);
+    expect(opened.deferredModules).toEqual([
+      { module: "public_talks", count: 8 },
+      { module: "territories", count: 12 },
+    ]);
+  });
+});

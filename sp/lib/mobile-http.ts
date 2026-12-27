@@ -225,7 +225,11 @@ export async function authenticateMobileRequest(params: {
     };
   }
 
-  const nonceHash = hashMobileSecret("mobile.nonce", nonce, keys.tokenKey);
+  const nonceHash = hashMobileSecret(
+    "mobile.nonce",
+    `${device.deviceUid}\0${nonce}`,
+    keys.tokenKey,
+  );
   const seenNonces = await params.db.system.mobile_request_nonces.list({
     where: { deviceUid: device.deviceUid, nonceHash },
     limit: 1,
