@@ -1,0 +1,224 @@
+import { Link, useFormState, type PageProps } from "spacepress/app";
+import {
+  applyMigrationBundle,
+  previewMigrationBundle,
+} from "../../../workspace-actions";
+
+export const access = "admin";
+
+export const metadata = {
+  title: "Import from WordPress",
+  description: "Preview and apply an encrypted clm-migration-v1 WordPress congregation backup.",
+  robots: { index: false, follow: false },
+};
+
+export default function WorkspaceImportPage(_props: PageProps) {
+  const previewState = useFormState(previewMigrationBundle);
+  const applyState = useFormState(applyMigrationBundle);
+
+  return (
+    <>
+      <h1>Import from WordPress</h1>
+      <p className="lead">
+        Move a congregation from the WordPress plugin using an encrypted{" "}
+        <code>clm-migration-v1</code> backup envelope without making paired phones reconnect from
+        scratch.
+      </p>
+
+      <nav className="subnav-pills" aria-label="Workspace sections">
+        <Link className="pill-link" href="/workspace">
+          People &amp; settings
+        </Link>
+        <Link className="pill-link" href="/workspace/schedule">
+          Schedule
+        </Link>
+        <Link className="pill-link" href="/workspace/devices">
+          Mobile devices
+        </Link>
+        <Link className="pill-link pill-link-active" href="/workspace/import">
+          Import
+        </Link>
+      </nav>
+
+      <div className="notice notice-warn">
+        <p>
+          <strong>Zero-re-pair checklist before cutover:</strong>
+        </p>
+        <ol className="steps-list">
+          <li>
+            Copy the WordPress site&apos;s existing <code>CLM_TOKEN_KEY</code> (bare,{" "}
+            <code>hex:</code>, or <code>base64:</code>) into Space Variables so imported devices
+            keep authenticating.
+          </li>
+          <li>
+            Keep a <strong>fresh</strong>, distinct <code>CLM_DATA_KEY</code> on this Space (do not
+            reuse the old WordPress data key).
+          </li>
+          <li>
+            After importing, point the congregation&apos;s custom domain here so existing Android
+            apps reach <code>/wp-json/clm-mobile/v1/*</code> with no redirects.
+          </li>
+        </ol>
+      </div>
+
+      {previewState.error && (
+        <div className="notice notice-error" role="alert">
+          <p>{previewState.error.message}</p>
+        </div>
+      )}
+
+      {previewState.result && (
+        <section className="card card-highlight" role="status">
+          <h3>Dry-run preview: {previewState.result.congregationName}</h3>
+          <p className="eyebrow-note">
+            Exported {previewState.result.exportedAt}. No database changes were made.
+          </p>
+          <div className="stat-grid">
+            <div className="stat-card">
+              <span className="stat-label">People</span>
+              <span className="stat-value">
+                +{previewState.result.participantsToCreate} / ~{previewState.result.participantsToUpdate}
+              </span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Weeks</span>
+              <span className="stat-value">
+                +{previewState.result.weeksToCreate} / ~{previewState.result.weeksToUpdate}
+              </span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Parts</span>
+              <span className="stat-value">
+                +{previewState.result.partsToCreate} / ~{previewState.result.partsToUpdate}
+              </span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Devices</span>
+              <span className="stat-value">
+                +{previewState.result.devicesToCreate} / ~{previewState.result.devicesToUpdate}
+              </span>
+            </div>
+          </div>
+          {previewState.result.deferredModules.length > 0 && (
+            <div className="section">
+              <h4>Legacy modules not yet imported on this platform</h4>
+              <ul>
+                {previewState.result.deferredModules.map((item) => (
+                  <li key={item.module}>
+                    <code>{item.module}</code>: {item.count} row(s)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
+      {applyState.error && (
+        <div className="notice notice-error" role="alert">
+          <p>{applyState.error.message}</p>
+        </div>
+      )}
+
+      {applyState.result && (
+        <section className="notice notice-ok" role="status">
+          <p>
+            <strong>Import complete for {applyState.result.congregationName}.</strong> People: +
+            {applyState.result.participantsCreated} / ~{applyState.result.participantsUpdated} ·
+            Weeks: +{applyState.result.weeksCreated} / ~{applyState.result.weeksUpdated} · Parts: +
+            {applyState.result.partsCreated} / ~{applyState.result.partsUpdated} · Devices: +
+            {applyState.result.devicesCreated} / ~{applyState.result.devicesUpdated}.
+          </p>
+          {applyState.result.deferredModules.length > 0 && (
+            <p className="eyebrow-note">
+              Deferred modules remaining on WordPress:{" "}
+              {applyState.result.deferredModules
+                .map((item) => `${item.module} (${String(item.count)})`)
+                .join(", ")}
+              .
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="section">
+        <h2>1. Preview encrypted backup (dry run)</h2>
+        <form className="card" action={previewMigrationBundle}>
+          <div className="field">
+            <label htmlFor="previewBundleJson">Encrypted bundle JSON (.clm-migration.enc)</label>
+            <textarea
+              id="previewBundleJson"
+              name="bundleJson"
+              rows={6}
+              required
+              spellCheck={false}
+              defaultValue={previewState.values.bundleJson ?? ""}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="previewTransferKey">One-time 32-byte transfer key</label>
+            <input
+              id="previewTransferKey"
+              name="transferKey"
+              type="password"
+              required
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <p className="field-hint">
+              Never saved or logged. Supports 64-char hex, base64, <code>hex:</code>, or{" "}
+              <code>base64:</code>.
+            </p>
+          </div>
+          <button className="button button-secondary button-full" type="submit">
+            Preview backup contents
+          </button>
+        </form>
+      </section>
+
+      <section className="section">
+        <h2>2. Apply migration import</h2>
+        <form className="card" action={applyMigrationBundle}>
+          <div className="field">
+            <label htmlFor="applyBundleJson">Encrypted bundle JSON (.clm-migration.enc)</label>
+            <textarea
+              id="applyBundleJson"
+              name="bundleJson"
+              rows={6}
+              required
+              spellCheck={false}
+              defaultValue={applyState.values.bundleJson ?? ""}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="applyTransferKey">One-time 32-byte transfer key</label>
+            <input
+              id="applyTransferKey"
+              name="transferKey"
+              type="password"
+              required
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <div className="checkbox-row">
+            <input
+              id="confirmImport"
+              name="confirmImport"
+              type="checkbox"
+              value="on"
+              required
+            />
+            <label htmlFor="confirmImport">
+              I reviewed the dry-run summary and confirm I want to upsert these congregation records
+              and paired device bindings into this workspace.
+            </label>
+          </div>
+          <button className="button button-full" type="submit">
+            Apply migration import
+          </button>
+        </form>
+      </section>
+    </>
+  );
+}
