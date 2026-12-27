@@ -1,5 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { readConfiguredKeys } from "../../../../../lib/crypto";
+import { readValidConfiguredKeys } from "../../../../../lib/crypto";
 import {
   computeInboxVersion,
   hashInboxVersionToken,
@@ -12,8 +12,8 @@ const INBOX_VERSION_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 export const access = "anyone";
 
 export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const keys = readConfiguredKeys();
-  if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+  const keys = readValidConfiguredKeys();
+  if (!keys) {
     return mobileJson(200, { version: "" });
   }
 

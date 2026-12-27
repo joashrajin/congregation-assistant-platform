@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
-import { readConfiguredKeys } from "./lib/crypto";
+import { readValidConfiguredKeys } from "./lib/crypto";
 import {
   MOBILE_PAIRING_TTL_MS,
   PAIRING_CONTRACT_VERSION,
@@ -521,8 +521,8 @@ export const createMobilePairingCode = mutation(
   async ({ db, user }, input: CreatePairingCodeInput) => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
 
-    const keys = readConfiguredKeys();
-    if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+    const keys = readValidConfiguredKeys();
+    if (!keys) {
       throw new HttpError(503, "mobile_unavailable", "Configure CLM_DATA_KEY and CLM_TOKEN_KEY first.");
     }
 

@@ -1,5 +1,5 @@
 import type { Db, RouteResponse } from "spacepress/server";
-import { constantTimeEqualHex, readConfiguredKeys } from "./crypto";
+import { constantTimeEqualHex, readValidConfiguredKeys } from "./crypto";
 import {
   MOBILE_NEVER_EXPIRES,
   MOBILE_NEVER_EXPIRES_ISO,
@@ -113,8 +113,8 @@ export async function authenticateMobileRequest(params: {
   requiredScopes: readonly string[];
   isRefresh?: boolean;
 }): Promise<MobileAuthResult> {
-  const keys = readConfiguredKeys();
-  if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+  const keys = readValidConfiguredKeys();
+  if (!keys) {
     return {
       ok: false,
       device: null,
