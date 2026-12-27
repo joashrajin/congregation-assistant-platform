@@ -4,24 +4,20 @@ import {
   isValidIsoDate,
   roleLabelForRole,
 } from "../../../../lib/mobile-auth";
-import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../lib/mobile-http";
+import { mobileError, mobileJson, requireMobileAuth } from "../../../../lib/mobile-http";
 
 export const access = "anyone";
 
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/assignments",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["assignments:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   const today = new Date().toISOString().slice(0, 10);
   const fromParam = (request.query.get("from") ?? "").trim();

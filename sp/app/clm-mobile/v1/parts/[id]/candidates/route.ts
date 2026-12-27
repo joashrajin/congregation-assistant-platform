@@ -1,9 +1,9 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { computeSameWeekConflictToken } from "../../../../../../lib/mobile-auth";
 import {
-  authenticateMobileRequest,
   mobileError,
   mobileJson,
+  requireMobileAuth,
 } from "../../../../../../lib/mobile-http";
 
 const PART_UID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -14,19 +14,15 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const partUid = (request.params.id ?? "").trim();
   const routePath = `/clm-mobile/v1/parts/${partUid}/candidates`;
 
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath,
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["schedule:candidates"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   if (!PART_UID_PATTERN.test(partUid)) {
     return mobileError(400, "invalid_request", "Invalid meeting part ID.");

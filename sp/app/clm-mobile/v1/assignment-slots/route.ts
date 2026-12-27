@@ -3,10 +3,10 @@ import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { constantTimeEqualHex } from "../../../../lib/crypto";
 import { computeSameWeekConflictToken } from "../../../../lib/mobile-auth";
 import {
-  authenticateMobileRequest,
   mobileError,
   mobileJson,
   parseJsonObject,
+  requireMobileAuth,
 } from "../../../../lib/mobile-http";
 
 const PART_UID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -14,19 +14,15 @@ const PART_UID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const access = "anyone";
 
 export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "PUT",
     routePath: "/clm-mobile/v1/assignment-slots",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["schedule:swap"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   const body = parseJsonObject(request.body);
   if (!body) {
