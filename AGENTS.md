@@ -7,9 +7,9 @@ This repository holds **Congregation Assistant Platform**, built with **SpacePre
 Every change must pass all five local checks before commit:
 
 1. `npm test` (Vitest unit tests)
-2. `npm run typecheck` (`tsc --noEmit`)
-3. `npm run check` (`spacepress check`)
-4. `npm run wp:build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/`)
+2. `npm run wp:build` (`spacepress build` — generates SpacePress declarations and verifies standalone PHP plugin compilation into `sp/dist/`)
+3. `npm run typecheck` (`spacepress build && tsc --noEmit` — also generates SpacePress declarations before running `tsc --noEmit`)
+4. `npm run check` (`spacepress check`)
 5. `npm run sf:check` (`sf check --api-url https://api.spacefast.com` — verifies Spacefast deployment readiness)
 
 Do not add a top-level `"build"` script to `package.json`: Spacefast's publish detector interprets `"build"` as a generic static-site Node build expecting a static output folder instead of deploying `spacepress.config.ts` + `sp/` directly as a managed SpacePress app.

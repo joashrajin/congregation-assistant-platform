@@ -36,9 +36,9 @@ openssl rand -hex 32   # use a second, distinct value for CLM_TOKEN_KEY
 ```bash
 npm install
 npm test            # Vitest unit tests (crypto, validation, mobile-auth, app-mode, QR decode via jsqr)
-npm run typecheck   # TypeScript type check
+npm run wp:build    # Generate SpacePress declarations and compile standalone PHP 8 WordPress plugins to sp/dist/
+npm run typecheck   # Generate SpacePress declarations before running TypeScript type check (tsc --noEmit)
 npm run check       # SpacePress compiler check
-npm run wp:build    # Compile standalone PHP 8 WordPress plugins to sp/dist/
 npm run sf:check    # Spacefast deployment check
 ```
 
