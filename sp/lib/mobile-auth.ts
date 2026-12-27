@@ -240,10 +240,6 @@ export function generateMobileToken(): string {
   return randomBytes(32).toString("base64url") as string;
 }
 
-export function generateInboxVersionToken(): string {
-  return randomBytes(32).toString("hex") as string;
-}
-
 export function defaultPlanForParticipant(
   roleKind: string,
   clientType: "android" | "web",
