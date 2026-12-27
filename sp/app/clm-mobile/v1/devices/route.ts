@@ -4,6 +4,7 @@ import {
   parseMobileDateTimeMs,
 } from "../../../../lib/mobile-auth";
 import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../lib/mobile-http";
+import { findParticipantDisplayName } from "../../../../lib/participant-lookup";
 
 export const access = "anyone";
 
@@ -35,16 +36,6 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.participants.list({ limit: 500 }),
   ]);
 
-  const lookupName = (participantId: number): string | null => {
-    for (let i = 0; i < allParticipants.length; i += 1) {
-      const p = allParticipants[i];
-      if (p && p.id === participantId) {
-        return p.displayName;
-      }
-    }
-    return null;
-  };
-
   const nowMs = Date.now();
   const out: unknown[] = [];
   for (let i = 0; i < deviceRows.length; i += 1) {
@@ -69,7 +60,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       }
     }
 
-    const participantName = lookupName(row.participantId);
+    const participantName = findParticipantDisplayName(allParticipants, row.participantId);
     const isAdmin = row.mode === "admin";
     out.push({
       id: row.deviceUid,

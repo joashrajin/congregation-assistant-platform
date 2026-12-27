@@ -1,5 +1,6 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
+import { findParticipantDisplayName } from "../../../lib/participant-lookup";
 import {
   createMobilePairingCode,
   revokeMobileDevice,
@@ -24,16 +25,6 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
     db.mobile_pairing_grants.list({ orderBy: { createdAt: "desc" }, limit: 50 }),
     db.mobile_devices.list({ orderBy: { createdAt: "desc" }, limit: 50 }),
   ]);
-
-  const lookupName = (participantId: number): string => {
-    for (let i = 0; i < participants.length; i += 1) {
-      const p = participants[i];
-      if (p && p.id === participantId) {
-        return p.displayName;
-      }
-    }
-    return `Participant #${participantId}`;
-  };
 
   const waitingGrants = grants.filter((g) => !g.consumedAt && !g.revokedAt);
   const activeDevices = devices.filter((d) => !d.revokedAt);
@@ -160,7 +151,10 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
             {waitingGrants.map((g) => (
               <article className="card" key={g.id}>
                 <div className="card-header">
-                  <h3>{lookupName(g.participantId)}</h3>
+                  <h3>
+                    {findParticipantDisplayName(participants, g.participantId) ??
+                      `Participant #${g.participantId}`}
+                  </h3>
                   <span className="status-pill status-warn">
                     {g.clientType} · {g.mode}
                   </span>
@@ -193,7 +187,9 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
                   </span>
                 </div>
                 <p className="eyebrow-note">
-                  {lookupName(d.participantId)} · app{" "}
+                  {findParticipantDisplayName(participants, d.participantId) ??
+                    `Participant #${d.participantId}`}{" "}
+                  · app{" "}
                   {d.appVersion}
                   {d.lastSeenAt ? ` · last seen ${d.lastSeenAt}` : ""}
                 </p>

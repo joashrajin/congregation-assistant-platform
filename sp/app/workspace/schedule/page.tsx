@@ -1,4 +1,5 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
+import { findParticipantDisplayName } from "../../../lib/participant-lookup";
 import {
   addMeetingPart,
   assignMeetingPart,
@@ -23,16 +24,6 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
     db.meeting_parts.list({ orderBy: { partNumber: "asc" }, limit: 500 }),
     db.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
   ]);
-
-  const lookupName = (participantId: number): string => {
-    for (let i = 0; i < participants.length; i += 1) {
-      const p = participants[i];
-      if (p && p.id === participantId) {
-        return p.displayName;
-      }
-    }
-    return "Assigned";
-  };
 
   return (
     <>
@@ -138,7 +129,8 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
                   {weekParts.map((part) => {
                     const currentName =
                       part.assignedParticipantId !== null
-                        ? lookupName(part.assignedParticipantId)
+                        ? (findParticipantDisplayName(participants, part.assignedParticipantId) ??
+                          "Assigned")
                         : "Unassigned";
                     return (
                       <div className="part-row" key={part.id}>
