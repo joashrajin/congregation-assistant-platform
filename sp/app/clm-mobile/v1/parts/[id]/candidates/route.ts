@@ -50,9 +50,21 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(404, "not_found", "Meeting week not found.");
   }
 
-  const [allWeeks, allParts, activeParticipants] = await Promise.all([
-    db.system.meeting_weeks.list({ limit: 200 }),
-    db.system.meeting_parts.list({ limit: 1500 }),
+  const targetMs = Date.parse(`${week.meetingDate}T00:00:00.000Z`);
+  const prevWindowStartMs = targetMs - 10 * 24 * 60 * 60 * 1000;
+  const prevWindowStartDate = Number.isFinite(prevWindowStartMs)
+    ? new Date(prevWindowStartMs).toISOString().slice(0, 10)
+    : week.meetingDate;
+
+  const [allWeeks, activeParticipants] = await Promise.all([
+    db.system.meeting_weeks.list({
+      where: {
+        meetingDate: { gte: prevWindowStartDate, lt: week.meetingDate },
+        cancelled: false,
+      },
+      orderBy: { meetingDate: "asc" },
+      limit: 200,
+    }),
     db.system.participants.list({
       where: { active: true },
       orderBy: { displayName: "asc" },
@@ -60,17 +72,24 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }),
   ]);
 
-  const targetMs = Date.parse(`${week.meetingDate}T00:00:00.000Z`);
-  const prevWindowStartMs = targetMs - 10 * 24 * 60 * 60 * 1000;
   const prevWeekIds: number[] = [];
+  const targetWeekIds: number[] = [week.id];
   for (let i = 0; i < allWeeks.length; i += 1) {
     const w = allWeeks[i];
     if (!w || w.id === week.id || w.cancelled) continue;
     const ms = Date.parse(`${w.meetingDate}T00:00:00.000Z`);
     if (Number.isFinite(ms) && ms >= prevWindowStartMs && ms < targetMs) {
       prevWeekIds.push(w.id);
+      if (!targetWeekIds.includes(w.id)) {
+        targetWeekIds.push(w.id);
+      }
     }
   }
+
+  const allParts = await db.system.meeting_parts.list({
+    where: { weekId: { in: targetWeekIds } },
+    limit: 1500,
+  });
 
   const workedPrevIds: number[] = [];
   const sameWeekConflictIds: number[] = [];

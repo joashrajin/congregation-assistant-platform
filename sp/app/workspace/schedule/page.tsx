@@ -18,11 +18,33 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
   const partState = useFormState(addMeetingPart);
   const assignState = useFormState(assignMeetingPart);
 
-  const [weeks, parts, participants] = await Promise.all([
-    db.meeting_weeks.list({ orderBy: { meetingDate: "asc" }, limit: 30 }),
-    db.meeting_parts.list({ orderBy: { partNumber: "asc" }, limit: 500 }),
+  const today = new Date().toISOString().slice(0, 10);
+
+  const [weeks, participants] = await Promise.all([
+    db.meeting_weeks.list({
+      where: { meetingDate: { gte: today } },
+      orderBy: { meetingDate: "asc" },
+      limit: 30,
+    }),
     db.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
   ]);
+
+  const weekIds: number[] = [];
+  for (let i = 0; i < weeks.length; i += 1) {
+    const week = weeks[i];
+    if (week) {
+      weekIds.push(week.id);
+    }
+  }
+
+  const parts =
+    weekIds.length > 0
+      ? await db.meeting_parts.list({
+          where: { weekId: { in: weekIds } },
+          orderBy: { partNumber: "asc" },
+          limit: 500,
+        })
+      : [];
 
   const lookupName = (participantId: number): string => {
     for (let i = 0; i < participants.length; i += 1) {
