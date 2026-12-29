@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mutation } from "spacepress";
-import { HttpError } from "spacepress/server";
+import { HttpError, type Db } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
 import { generateOpaqueToken, readConfiguredKeys } from "./lib/crypto";
 import {
@@ -679,7 +679,31 @@ export interface ApplyMigrationBundleInput {
   confirmImport?: string;
 }
 
-function lookupRowIdByUid(entries: { uid: string; rowId: number }[], targetUid: string): number | null {
+interface UidRowEntry {
+  uid: string;
+  rowId: number;
+}
+
+interface ExistingMigrationTables {
+  existingPeople: { id: number; participantUid: string }[];
+  existingWeeks: { id: number; weekUid: string }[];
+  existingParts: { id: number; partUid: string }[];
+  existingDevices: { id: number; deviceUid: string }[];
+}
+
+interface MigrationUidMaps {
+  peopleMap: UidRowEntry[];
+  weekMap: UidRowEntry[];
+  partMap: UidRowEntry[];
+  deviceMap: UidRowEntry[];
+}
+
+interface MigrationUpsertCounts {
+  toCreate: number;
+  toUpdate: number;
+}
+
+function lookupRowIdByUid(entries: UidRowEntry[], targetUid: string): number | null {
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
     if (entry && entry.uid === targetUid) {
@@ -687,6 +711,63 @@ function lookupRowIdByUid(entries: { uid: string; rowId: number }[], targetUid: 
     }
   }
   return null;
+}
+
+async function loadExistingMigrationTables(db: Db): Promise<ExistingMigrationTables> {
+  const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
+    db.system.participants.list({ limit: 2500 }),
+    db.system.meeting_weeks.list({ limit: 1000 }),
+    db.system.meeting_parts.list({ limit: 6000 }),
+    db.system.mobile_devices.list({ limit: 1000 }),
+  ]);
+  return {
+    existingPeople,
+    existingWeeks,
+    existingParts,
+    existingDevices,
+  };
+}
+
+function buildMigrationUidMaps(tables: ExistingMigrationTables): MigrationUidMaps {
+  const peopleMap: UidRowEntry[] = [];
+  for (let i = 0; i < tables.existingPeople.length; i += 1) {
+    const r = tables.existingPeople[i];
+    if (r) peopleMap.push({ uid: r.participantUid, rowId: r.id });
+  }
+  const weekMap: UidRowEntry[] = [];
+  for (let i = 0; i < tables.existingWeeks.length; i += 1) {
+    const r = tables.existingWeeks[i];
+    if (r) weekMap.push({ uid: r.weekUid, rowId: r.id });
+  }
+  const partMap: UidRowEntry[] = [];
+  for (let i = 0; i < tables.existingParts.length; i += 1) {
+    const r = tables.existingParts[i];
+    if (r) partMap.push({ uid: r.partUid, rowId: r.id });
+  }
+  const deviceMap: UidRowEntry[] = [];
+  for (let i = 0; i < tables.existingDevices.length; i += 1) {
+    const r = tables.existingDevices[i];
+    if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
+  }
+  return { peopleMap, weekMap, partMap, deviceMap };
+}
+
+function countMigrationUpserts(
+  existing: UidRowEntry[],
+  incomingUids: string[],
+): MigrationUpsertCounts {
+  let toCreate = 0;
+  let toUpdate = 0;
+  for (let i = 0; i < incomingUids.length; i += 1) {
+    const uid = incomingUids[i];
+    if (uid === undefined) continue;
+    if (lookupRowIdByUid(existing, uid) !== null) {
+      toUpdate += 1;
+    } else {
+      toCreate += 1;
+    }
+  }
+  return { toCreate, toUpdate };
 }
 
 function decodeBundleOrThrow(bundleJson: string, transferKey: string): MigrationBundleV1 {
@@ -713,95 +794,47 @@ export const previewMigrationBundle = mutation(
     }
 
     const bundle = decodeBundleOrThrow(input.bundleJson, input.transferKey);
+    const existingTables = await loadExistingMigrationTables(db);
+    const { peopleMap, weekMap, partMap, deviceMap } = buildMigrationUidMaps(existingTables);
 
-    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
-      db.system.participants.list({ limit: 2500 }),
-      db.system.meeting_weeks.list({ limit: 1000 }),
-      db.system.meeting_parts.list({ limit: 6000 }),
-      db.system.mobile_devices.list({ limit: 1000 }),
-    ]);
-
-    const peopleUids: string[] = [];
-    for (let i = 0; i < existingPeople.length; i += 1) {
-      const r = existingPeople[i];
-      if (r) peopleUids.push(r.participantUid);
-    }
-    const weekUids: string[] = [];
-    for (let i = 0; i < existingWeeks.length; i += 1) {
-      const r = existingWeeks[i];
-      if (r) weekUids.push(r.weekUid);
-    }
-    const partUids: string[] = [];
-    for (let i = 0; i < existingParts.length; i += 1) {
-      const r = existingParts[i];
-      if (r) partUids.push(r.partUid);
-    }
-    const deviceUids: string[] = [];
-    for (let i = 0; i < existingDevices.length; i += 1) {
-      const r = existingDevices[i];
-      if (r) deviceUids.push(r.deviceUid);
-    }
-
-    let participantsToCreate = 0;
-    let participantsToUpdate = 0;
+    const participantUids: string[] = [];
     for (let i = 0; i < bundle.participants.length; i += 1) {
       const p = bundle.participants[i];
-      if (!p) continue;
-      if (peopleUids.includes(p.participantUid)) {
-        participantsToUpdate += 1;
-      } else {
-        participantsToCreate += 1;
-      }
+      if (p) participantUids.push(p.participantUid);
     }
-
-    let weeksToCreate = 0;
-    let weeksToUpdate = 0;
+    const weekUids: string[] = [];
     for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
       const w = bundle.meetingWeeks[i];
-      if (!w) continue;
-      if (weekUids.includes(w.weekUid)) {
-        weeksToUpdate += 1;
-      } else {
-        weeksToCreate += 1;
-      }
+      if (w) weekUids.push(w.weekUid);
     }
-
-    let partsToCreate = 0;
-    let partsToUpdate = 0;
+    const partUids: string[] = [];
     for (let i = 0; i < bundle.meetingParts.length; i += 1) {
       const pt = bundle.meetingParts[i];
-      if (!pt) continue;
-      if (partUids.includes(pt.partUid)) {
-        partsToUpdate += 1;
-      } else {
-        partsToCreate += 1;
-      }
+      if (pt) partUids.push(pt.partUid);
     }
-
-    let devicesToCreate = 0;
-    let devicesToUpdate = 0;
+    const deviceUids: string[] = [];
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
-      if (!d) continue;
-      if (deviceUids.includes(d.deviceUid)) {
-        devicesToUpdate += 1;
-      } else {
-        devicesToCreate += 1;
-      }
+      if (d) deviceUids.push(d.deviceUid);
     }
+
+    const participantCounts = countMigrationUpserts(peopleMap, participantUids);
+    const weekCounts = countMigrationUpserts(weekMap, weekUids);
+    const partCounts = countMigrationUpserts(partMap, partUids);
+    const deviceCounts = countMigrationUpserts(deviceMap, deviceUids);
 
     return {
       ok: true,
       congregationName: bundle.sourceSite.congregationName,
       exportedAt: bundle.exportedAt,
-      participantsToCreate,
-      participantsToUpdate,
-      weeksToCreate,
-      weeksToUpdate,
-      partsToCreate,
-      partsToUpdate,
-      devicesToCreate,
-      devicesToUpdate,
+      participantsToCreate: participantCounts.toCreate,
+      participantsToUpdate: participantCounts.toUpdate,
+      weeksToCreate: weekCounts.toCreate,
+      weeksToUpdate: weekCounts.toUpdate,
+      partsToCreate: partCounts.toCreate,
+      partsToUpdate: partCounts.toUpdate,
+      devicesToCreate: deviceCounts.toCreate,
+      devicesToUpdate: deviceCounts.toUpdate,
       deferredModules: bundle.deferredModules,
     };
   },
@@ -840,86 +873,50 @@ export const applyMigrationBundle = mutation(
       limit: 1,
     });
     const existingSettings = settingsRows[0];
+    const settingsFields = {
+      congregationName: bundle.sourceSite.congregationName,
+      timezone: bundle.sourceSite.timezone,
+      midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
+      weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
+      publicTalkLabel: bundle.sourceSite.publicTalkLabel,
+      privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
+      privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
+      privacyNoticeText: bundle.sourceSite.privacyNoticeText,
+      privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
+      updatedAt: nowIso,
+    };
     if (!existingSettings) {
       await db.system.workspace_settings.create({
         singletonKey: "default",
-        congregationName: bundle.sourceSite.congregationName,
-        timezone: bundle.sourceSite.timezone,
-        midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
-        weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
-        publicTalkLabel: bundle.sourceSite.publicTalkLabel,
-        privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
-        privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
-        privacyNoticeText: bundle.sourceSite.privacyNoticeText,
-        privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
-        updatedAt: nowIso,
+        ...settingsFields,
       });
     } else {
-      await db.system.workspace_settings.update(existingSettings.id, {
-        congregationName: bundle.sourceSite.congregationName,
-        timezone: bundle.sourceSite.timezone,
-        midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
-        weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
-        publicTalkLabel: bundle.sourceSite.publicTalkLabel,
-        privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
-        privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
-        privacyNoticeText: bundle.sourceSite.privacyNoticeText,
-        privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
-        updatedAt: nowIso,
-      });
+      await db.system.workspace_settings.update(existingSettings.id, settingsFields);
     }
 
-    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
-      db.system.participants.list({ limit: 2500 }),
-      db.system.meeting_weeks.list({ limit: 1000 }),
-      db.system.meeting_parts.list({ limit: 6000 }),
-      db.system.mobile_devices.list({ limit: 1000 }),
-    ]);
-
-    const peopleMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingPeople.length; i += 1) {
-      const r = existingPeople[i];
-      if (r) peopleMap.push({ uid: r.participantUid, rowId: r.id });
-    }
-    const weekMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingWeeks.length; i += 1) {
-      const r = existingWeeks[i];
-      if (r) weekMap.push({ uid: r.weekUid, rowId: r.id });
-    }
-    const partMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingParts.length; i += 1) {
-      const r = existingParts[i];
-      if (r) partMap.push({ uid: r.partUid, rowId: r.id });
-    }
-    const deviceMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingDevices.length; i += 1) {
-      const r = existingDevices[i];
-      if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
-    }
+    const existingTables = await loadExistingMigrationTables(db);
+    const { peopleMap, weekMap, partMap, deviceMap } = buildMigrationUidMaps(existingTables);
 
     let participantsCreated = 0;
     let participantsUpdated = 0;
     for (let i = 0; i < bundle.participants.length; i += 1) {
       const p = bundle.participants[i];
       if (!p) continue;
+      const participantFields = {
+        displayName: p.displayName,
+        groupLabel: p.groupLabel,
+        roleKind: p.roleKind,
+        active: p.active,
+        privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
+      };
       const existingId = lookupRowIdByUid(peopleMap, p.participantUid);
       if (existingId !== null) {
-        await db.system.participants.update(existingId, {
-          displayName: p.displayName,
-          groupLabel: p.groupLabel,
-          roleKind: p.roleKind,
-          active: p.active,
-          privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
-        });
+        await db.system.participants.update(existingId, participantFields);
         participantsUpdated += 1;
       } else {
         const created = await db.system.participants.create({
           participantUid: p.participantUid,
-          displayName: p.displayName,
-          groupLabel: p.groupLabel,
-          roleKind: p.roleKind,
-          active: p.active,
-          privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
+          ...participantFields,
           createdAt: nowIso,
         });
         peopleMap.push({ uid: p.participantUid, rowId: created.id });
@@ -932,34 +929,26 @@ export const applyMigrationBundle = mutation(
     for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
       const w = bundle.meetingWeeks[i];
       if (!w) continue;
+      const weekFields = {
+        weekDate: w.weekDate,
+        bibleReading: w.bibleReading,
+        meetingDate: w.meetingDate,
+        weekendDate: w.weekendDate,
+        scheduleMonth: w.scheduleMonth,
+        cancelled: w.cancelled,
+        circuitVisit: w.circuitVisit,
+        rescheduled: w.rescheduled,
+        archived: w.archived,
+        rowVersion: w.rowVersion,
+      };
       const existingId = lookupRowIdByUid(weekMap, w.weekUid);
       if (existingId !== null) {
-        await db.system.meeting_weeks.update(existingId, {
-          weekDate: w.weekDate,
-          bibleReading: w.bibleReading,
-          meetingDate: w.meetingDate,
-          weekendDate: w.weekendDate,
-          scheduleMonth: w.scheduleMonth,
-          cancelled: w.cancelled,
-          circuitVisit: w.circuitVisit,
-          rescheduled: w.rescheduled,
-          archived: w.archived,
-          rowVersion: w.rowVersion,
-        });
+        await db.system.meeting_weeks.update(existingId, weekFields);
         weeksUpdated += 1;
       } else {
         const created = await db.system.meeting_weeks.create({
           weekUid: w.weekUid,
-          weekDate: w.weekDate,
-          bibleReading: w.bibleReading,
-          meetingDate: w.meetingDate,
-          weekendDate: w.weekendDate,
-          scheduleMonth: w.scheduleMonth,
-          cancelled: w.cancelled,
-          circuitVisit: w.circuitVisit,
-          rescheduled: w.rescheduled,
-          archived: w.archived,
-          rowVersion: w.rowVersion,
+          ...weekFields,
           createdAt: nowIso,
         });
         weekMap.push({ uid: w.weekUid, rowId: created.id });
@@ -984,32 +973,25 @@ export const applyMigrationBundle = mutation(
         pt.assistantParticipantUid !== null
           ? lookupRowIdByUid(peopleMap, pt.assistantParticipantUid)
           : null;
+      const partFields = {
+        weekId,
+        section: pt.section,
+        partNumber: pt.partNumber,
+        title: pt.title,
+        duration: pt.duration,
+        partType: pt.partType,
+        requiresAssistant: pt.requiresAssistant,
+        assignedParticipantId: assignedId,
+        assistantParticipantId: assistantId,
+      };
       const existingId = lookupRowIdByUid(partMap, pt.partUid);
       if (existingId !== null) {
-        await db.system.meeting_parts.update(existingId, {
-          weekId,
-          section: pt.section,
-          partNumber: pt.partNumber,
-          title: pt.title,
-          duration: pt.duration,
-          partType: pt.partType,
-          requiresAssistant: pt.requiresAssistant,
-          assignedParticipantId: assignedId,
-          assistantParticipantId: assistantId,
-        });
+        await db.system.meeting_parts.update(existingId, partFields);
         partsUpdated += 1;
       } else {
         const created = await db.system.meeting_parts.create({
           partUid: pt.partUid,
-          weekId,
-          section: pt.section,
-          partNumber: pt.partNumber,
-          title: pt.title,
-          duration: pt.duration,
-          partType: pt.partType,
-          requiresAssistant: pt.requiresAssistant,
-          assignedParticipantId: assignedId,
-          assistantParticipantId: assistantId,
+          ...partFields,
           createdAt: nowIso,
         });
         partMap.push({ uid: pt.partUid, rowId: created.id });
@@ -1031,41 +1013,32 @@ export const applyMigrationBundle = mutation(
           ? d.inboxVersionTokenHash
           : hashInboxVersionToken(deriveInboxVersionToken(d.deviceUid, tokenKey), tokenKey);
       const scopesJson = JSON.stringify(d.scopes);
+      const deviceFields = {
+        participantId,
+        mode: d.mode,
+        platform: d.platform,
+        deviceName: d.deviceName,
+        appVersion: d.appVersion,
+        publicKeySpkiB64: d.publicKeySpkiB64,
+        scopesJson,
+        accessTokenHash: d.accessTokenHash,
+        accessExpiresAt: d.accessExpiresAt,
+        refreshTokenHash: d.refreshTokenHash,
+        refreshExpiresAt: d.refreshExpiresAt,
+        inboxVersionTokenHash,
+        lastSeenAt: d.lastSeenAt,
+      };
       const existingId = lookupRowIdByUid(deviceMap, d.deviceUid);
       if (existingId !== null) {
         await db.system.mobile_devices.update(existingId, {
-          participantId,
-          mode: d.mode,
-          platform: d.platform,
-          deviceName: d.deviceName,
-          appVersion: d.appVersion,
-          publicKeySpkiB64: d.publicKeySpkiB64,
-          scopesJson,
-          accessTokenHash: d.accessTokenHash,
-          accessExpiresAt: d.accessExpiresAt,
-          refreshTokenHash: d.refreshTokenHash,
-          refreshExpiresAt: d.refreshExpiresAt,
-          inboxVersionTokenHash,
+          ...deviceFields,
           revokedAt: null,
-          lastSeenAt: d.lastSeenAt,
         });
         devicesUpdated += 1;
       } else {
         const created = await db.system.mobile_devices.create({
           deviceUid: d.deviceUid,
-          participantId,
-          mode: d.mode,
-          platform: d.platform,
-          deviceName: d.deviceName,
-          appVersion: d.appVersion,
-          publicKeySpkiB64: d.publicKeySpkiB64,
-          scopesJson,
-          accessTokenHash: d.accessTokenHash,
-          accessExpiresAt: d.accessExpiresAt,
-          refreshTokenHash: d.refreshTokenHash,
-          refreshExpiresAt: d.refreshExpiresAt,
-          inboxVersionTokenHash,
-          lastSeenAt: d.lastSeenAt,
+          ...deviceFields,
           createdAt: nowIso,
         });
         deviceMap.push({ uid: d.deviceUid, rowId: created.id });
