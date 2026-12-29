@@ -323,22 +323,26 @@ export const createMeetingWeek = mutation(
         { section: "living", partNumber: 8, title: "Congregation Bible Study", duration: 30, partType: "bibleStudy", requiresAssistant: true },
         { section: "weekend", partNumber: 20, title: "Public Talk Chairman", duration: null, partType: "weekendChairman", requiresAssistant: false },
       ];
+      const partCreates: Promise<unknown>[] = [];
       for (let i = 0; i < defaults.length; i += 1) {
         const d = defaults[i];
         if (d) {
-          await db.system.meeting_parts.create({
-            partUid: randomUUID() as string,
-            weekId: week.id,
-            section: d.section,
-            partNumber: d.partNumber,
-            title: d.title,
-            duration: d.duration,
-            partType: d.partType,
-            requiresAssistant: d.requiresAssistant,
-            createdAt: nowIso,
-          });
+          partCreates.push(
+            db.system.meeting_parts.create({
+              partUid: randomUUID() as string,
+              weekId: week.id,
+              section: d.section,
+              partNumber: d.partNumber,
+              title: d.title,
+              duration: d.duration,
+              partType: d.partType,
+              requiresAssistant: d.requiresAssistant,
+              createdAt: nowIso,
+            }),
+          );
         }
       }
+      await Promise.all(partCreates);
     }
 
     await db.system.audit_events.create({
@@ -437,35 +441,48 @@ export const assignMeetingPart = mutation(
     const part = await db.system.meeting_parts.get(partId);
     if (!part) throw new HttpError(404, "not_found", "Meeting part not found.");
 
-    const week = await db.system.meeting_weeks.get(part.weekId);
-    if (!week) throw new HttpError(404, "not_found", "Meeting week not found.");
-
     const assignedRaw = (input.assignedParticipantId ?? "").trim();
-    let assignedId: number | null = null;
-    if (assignedRaw !== "") {
-      const candidate = Number(assignedRaw);
-      if (!Number.isInteger(candidate) || candidate < 1) {
-        throw new HttpError(422, "invalid_input", "Invalid assigned participant.");
-      }
-      const p = await db.system.participants.get(candidate);
-      if (!p || !p.active) {
-        throw new HttpError(404, "not_found", "Assigned participant not found or inactive.");
-      }
-      assignedId = p.id;
-    }
+    const assignedCandidate = assignedRaw !== "" ? Number(assignedRaw) : null;
+    const assignedCandidateValid =
+      assignedCandidate !== null && Number.isInteger(assignedCandidate) && assignedCandidate >= 1;
 
     const assistantRaw = (input.assistantParticipantId ?? "").trim();
+    const assistantCandidate = assistantRaw !== "" ? Number(assistantRaw) : null;
+    const assistantCandidateValid =
+      assistantCandidate !== null && Number.isInteger(assistantCandidate) && assistantCandidate >= 1;
+
+    const [week, assignedParticipant, assistantParticipant] = await Promise.all([
+      db.system.meeting_weeks.get(part.weekId),
+      assignedCandidateValid && assignedCandidate !== null
+        ? db.system.participants.get(assignedCandidate)
+        : Promise.resolve(null),
+      assistantCandidateValid && assistantCandidate !== null
+        ? db.system.participants.get(assistantCandidate)
+        : Promise.resolve(null),
+    ]);
+
+    if (!week) throw new HttpError(404, "not_found", "Meeting week not found.");
+
+    let assignedId: number | null = null;
+    if (assignedRaw !== "") {
+      if (!assignedCandidateValid) {
+        throw new HttpError(422, "invalid_input", "Invalid assigned participant.");
+      }
+      if (!assignedParticipant || !assignedParticipant.active) {
+        throw new HttpError(404, "not_found", "Assigned participant not found or inactive.");
+      }
+      assignedId = assignedParticipant.id;
+    }
+
     let assistantId: number | null = null;
     if (assistantRaw !== "") {
-      const candidate = Number(assistantRaw);
-      if (!Number.isInteger(candidate) || candidate < 1) {
+      if (!assistantCandidateValid) {
         throw new HttpError(422, "invalid_input", "Invalid assistant participant.");
       }
-      const p = await db.system.participants.get(candidate);
-      if (!p || !p.active) {
+      if (!assistantParticipant || !assistantParticipant.active) {
         throw new HttpError(404, "not_found", "Assistant participant not found or inactive.");
       }
-      assistantId = p.id;
+      assistantId = assistantParticipant.id;
     }
 
     const previousAssigned = part.assignedParticipantId;
@@ -474,50 +491,60 @@ export const assignMeetingPart = mutation(
       assistantParticipantId: assistantId,
     });
 
-    await db.system.meeting_weeks.update(week.id, {
-      rowVersion: randomBytes(16).toString("hex") as string,
-    });
-
     const nowIso = new Date().toISOString();
     const occurrenceDate = part.section === "weekend" ? week.weekendDate : week.meetingDate;
 
+    const followUpWrites: Promise<unknown>[] = [
+      db.system.meeting_weeks.update(week.id, {
+        rowVersion: randomBytes(16).toString("hex") as string,
+      }),
+    ];
+
     if (assignedId !== null && assignedId !== previousAssigned) {
-      await db.system.mobile_notifications.create({
-        notificationUid: randomUUID() as string,
-        participantId: assignedId,
-        kind: "assignment_assigned",
-        category: part.section === "weekend" ? "weekend_part" : "midweek_part",
-        title: "New assignment",
-        body: `${part.title} on ${occurrenceDate}.`,
-        targetTab: "assignments",
-        occurrenceDate,
-        createdAt: nowIso,
-      });
+      followUpWrites.push(
+        db.system.mobile_notifications.create({
+          notificationUid: randomUUID() as string,
+          participantId: assignedId,
+          kind: "assignment_assigned",
+          category: part.section === "weekend" ? "weekend_part" : "midweek_part",
+          title: "New assignment",
+          body: `${part.title} on ${occurrenceDate}.`,
+          targetTab: "assignments",
+          occurrenceDate,
+          createdAt: nowIso,
+        }),
+      );
     }
 
     if (previousAssigned !== null && previousAssigned !== assignedId) {
-      await db.system.mobile_notifications.create({
-        notificationUid: randomUUID() as string,
-        participantId: previousAssigned,
-        kind: "assignment_removed",
-        category: part.section === "weekend" ? "weekend_part" : "midweek_part",
-        title: "Assignment removed",
-        body: `You are no longer assigned to ${part.title} on ${occurrenceDate}.`,
-        targetTab: "assignments",
-        occurrenceDate,
-        createdAt: nowIso,
-      });
+      followUpWrites.push(
+        db.system.mobile_notifications.create({
+          notificationUid: randomUUID() as string,
+          participantId: previousAssigned,
+          kind: "assignment_removed",
+          category: part.section === "weekend" ? "weekend_part" : "midweek_part",
+          title: "Assignment removed",
+          body: `You are no longer assigned to ${part.title} on ${occurrenceDate}.`,
+          targetTab: "assignments",
+          occurrenceDate,
+          createdAt: nowIso,
+        }),
+      );
     }
 
-    await db.system.audit_events.create({
-      action: "schedule.part_assigned",
-      targetType: "meeting_part",
-      targetId: part.id,
-      actorUserId: user.id,
-      outcome: "ok",
-      summary: `Meeting part assignment updated for ${occurrenceDate}.`,
-      createdAt: nowIso,
-    });
+    followUpWrites.push(
+      db.system.audit_events.create({
+        action: "schedule.part_assigned",
+        targetType: "meeting_part",
+        targetId: part.id,
+        actorUserId: user.id,
+        outcome: "ok",
+        summary: `Meeting part assignment updated for ${occurrenceDate}.`,
+        createdAt: nowIso,
+      }),
+    );
+
+    await Promise.all(followUpWrites);
 
     return { ok: true, partId: part.id };
   },
