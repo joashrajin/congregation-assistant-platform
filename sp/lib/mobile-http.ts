@@ -318,6 +318,14 @@ export async function authenticateMobileRequest(params: {
   };
 }
 
+export async function listRecentMobileNotifications(db: Db, participantId: number) {
+  return db.system.mobile_notifications.list({
+    where: { participantId },
+    orderBy: { createdAt: "desc" },
+    limit: 50,
+  });
+}
+
 export async function buildInboxFeedPayload(
   db: Db,
   device: AuthenticatedMobileDevice,
@@ -327,11 +335,7 @@ export async function buildInboxFeedPayload(
   version: string;
   versionToken: string;
 }> {
-  const rows = await db.system.mobile_notifications.list({
-    where: { participantId: device.participantRowId },
-    orderBy: { createdAt: "desc" },
-    limit: 50,
-  });
+  const rows = await listRecentMobileNotifications(db, device.participantRowId);
 
   const items: unknown[] = [];
   const versionInput: { notificationUid: string; readAt: string | null }[] = [];

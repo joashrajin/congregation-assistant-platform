@@ -5,7 +5,11 @@ import {
   hashInboxVersionToken,
   parseMobileDateTimeMs,
 } from "../../../../../lib/mobile-auth";
-import { mobileJson, parseJsonObject } from "../../../../../lib/mobile-http";
+import {
+  listRecentMobileNotifications,
+  mobileJson,
+  parseJsonObject,
+} from "../../../../../lib/mobile-http";
 
 const INBOX_VERSION_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 
@@ -41,10 +45,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileJson(200, { version: "" });
   }
 
-  const rows = await db.system.mobile_notifications.list({
-    where: { participantId: device.participantId },
-    limit: 50,
-  });
+  const rows = await listRecentMobileNotifications(db, device.participantId);
   const versionInput: { notificationUid: string; readAt: string | null }[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
