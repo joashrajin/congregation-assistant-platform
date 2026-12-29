@@ -2,7 +2,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
-import { readConfiguredKeys } from "./lib/crypto";
+import { generateOpaqueToken, readConfiguredKeys } from "./lib/crypto";
+import {
+  BRIDGE_PROTOCOL,
+  hashBridgePairingToken,
+  isValidBridgeId,
+  isValidPeerId,
+} from "./lib/hall-bridge";
 import {
   MOBILE_PAIRING_TTL_MS,
   PAIRING_CONTRACT_VERSION,
@@ -1091,3 +1097,259 @@ export const applyMigrationBundle = mutation(
     };
   },
 );
+
+// ---------------------------------------------------------------------------
+// Shared Kingdom Hall Bridge (clm-hall-bridge/v1) workspace mutations
+// ---------------------------------------------------------------------------
+
+export interface CreateHallBridgePairingInput {
+  hallName: string;
+  hostPeerId: string;
+  hallUid?: string;
+}
+
+export const createHallBridgePairingCode = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: CreateHallBridgePairingInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const keys = readConfiguredKeys();
+    const tokenKey = keys.tokenKey;
+    if (!tokenKey || !keys.dataKey || !keys.keysDistinct) {
+      throw new HttpError(
+        503,
+        "keys_unavailable",
+        "Set distinct CLM_DATA_KEY and CLM_TOKEN_KEY before pairing a hall.",
+      );
+    }
+
+    const hallName = input.hallName.trim();
+    const hostPeerId = input.hostPeerId.trim().toLowerCase();
+    const rawHallUid = (input.hallUid ?? "").trim();
+    const hallUid = rawHallUid !== "" ? rawHallUid : `hall_${hostPeerId}`;
+
+    if (hallName.length < 2 || hallName.length > 120) {
+      throw new HttpError(422, "invalid_input", "Enter a Kingdom Hall name (2 to 120 characters).", "/hallName");
+    }
+    if (!isValidPeerId(hostPeerId)) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Peer ID must be lowercase letters, numbers, hyphens, or underscores (2–63 chars).",
+        "/hostPeerId",
+      );
+    }
+    if (!isValidBridgeId(hallUid)) {
+      throw new HttpError(422, "invalid_input", "Invalid hall ID format.", "/hallUid");
+    }
+
+    const rawToken = generateOpaqueToken();
+    const tokenHash = hashBridgePairingToken(rawToken, tokenKey);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    await db.system.hall_bridge_pairing_tokens.create({
+      tokenHash,
+      hallUid,
+      hallName,
+      hostPeerId,
+      createdByUserId: user.id,
+      expiresAt,
+    });
+
+    await db.system.audit_events.create({
+      action: "hall_bridge.pairing_created",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Created 15-minute pairing token for ${hallName}.`,
+      createdAt: new Date().toISOString(),
+    });
+
+    const baseUrl = home_url("/clm-hall-bridge/v1").replace(/\/+$/, "");
+    const pairingPayload = JSON.stringify({
+      protocol: BRIDGE_PROTOCOL,
+      hostBaseUrl: baseUrl,
+      hostPeerId,
+      hallUid,
+      hallName,
+      token: rawToken,
+    });
+
+    return {
+      ok: true,
+      hallUid,
+      hallName,
+      hostPeerId,
+      baseUrl,
+      token: rawToken,
+      pairingPayload,
+      expiresAt,
+    };
+  },
+);
+
+export interface RevokeHallBridgePeerInput {
+  peerId: string;
+}
+
+export const revokeHallBridgePeer = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: RevokeHallBridgePeerInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const peerId = input.peerId.trim();
+    if (!isValidPeerId(peerId)) {
+      throw new HttpError(422, "invalid_input", "Invalid peer ID.");
+    }
+
+    const rows = await db.system.hall_bridge_peers.list({
+      where: { peerId },
+      limit: 1,
+    });
+    const row = rows[0];
+    if (!row) {
+      throw new HttpError(404, "not_found", "Hall bridge peer not found.");
+    }
+
+    if (!row.revokedAt) {
+      await db.system.hall_bridge_peers.update(row.id, {
+        revokedAt: new Date().toISOString(),
+      });
+    }
+
+    await db.system.audit_events.create({
+      action: "hall_bridge.peer_revoked",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Disconnected hall bridge peer ${peerId}.`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return { ok: true, peerId };
+  },
+);
+
+export interface AssignHallDutyLocalGroupInput {
+  dutyKey: string;
+  localGroupLabel: string;
+}
+
+export const assignHallDutyLocalGroup = mutation(
+  { access: "admin", rateLimit: "60/min" },
+  async ({ db, user }, input: AssignHallDutyLocalGroupInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const dutyKey = input.dutyKey.trim();
+    const label = input.localGroupLabel.trim();
+    if (dutyKey.length < 10 || dutyKey.length > 32) {
+      throw new HttpError(422, "invalid_input", "Invalid duty key.");
+    }
+    if (label.length > 60) {
+      throw new HttpError(422, "invalid_input", "Keep the group label under 60 characters.");
+    }
+
+    const rows = await db.system.hall_bridge_duties.list({
+      where: { dutyKey },
+      limit: 1,
+    });
+    const row = rows[0];
+    if (!row) {
+      throw new HttpError(404, "not_found", "Hall duty row not found.");
+    }
+
+    await db.system.hall_bridge_duties.update(row.id, {
+      localGroupLabel: label === "" ? null : label,
+    });
+
+    return { ok: true, dutyKey, localGroupLabel: label === "" ? null : label };
+  },
+);
+
+export interface ReassignHallBridgeHolderInput {
+  resourceKind: string;
+  bridgeId: string;
+  newHolderPeerId: string;
+}
+
+export const reassignHallBridgeHolder = mutation(
+  { access: "admin", rateLimit: "60/min" },
+  async ({ db, user }, input: ReassignHallBridgeHolderInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const resourceKind = input.resourceKind.trim();
+    const bridgeId = input.bridgeId.trim();
+    const newHolderPeerId = input.newHolderPeerId.trim().toLowerCase();
+
+    if (!isValidBridgeId(bridgeId) || !isValidPeerId(newHolderPeerId)) {
+      throw new HttpError(422, "invalid_input", "Valid bridge ID and target peer ID are required.");
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (resourceKind === "card") {
+      const rows = await db.system.hall_bridge_cards.list({
+        where: { bridgeCardId: bridgeId },
+        limit: 1,
+      });
+      const row = rows[0];
+      if (!row) {
+        throw new HttpError(404, "not_found", "Shared maintenance card not found.");
+      }
+      await db.system.hall_bridge_cards.update(row.id, {
+        defaultHolderPeerId: newHolderPeerId,
+        rowVersion: row.rowVersion + 1,
+        updatedAtIso: nowIso,
+      });
+      await db.system.audit_events.create({
+        action: "hall_bridge.holder_reassigned",
+        targetType: "hall_bridge_card",
+        targetId: row.id,
+        actorUserId: user.id,
+        outcome: "ok",
+        summary: `Reassigned card ${row.code} to ${newHolderPeerId}.`,
+        createdAt: nowIso,
+      });
+      return {
+        ok: true,
+        resourceKind: "card",
+        bridgeId,
+        holderPeerId: newHolderPeerId,
+        rowVersion: row.rowVersion + 1,
+      };
+    }
+
+    if (resourceKind === "assignment") {
+      const rows = await db.system.hall_bridge_assignments.list({
+        where: { bridgeAssignmentId: bridgeId },
+        limit: 1,
+      });
+      const row = rows[0];
+      if (!row) {
+        throw new HttpError(404, "not_found", "Shared maintenance assignment not found.");
+      }
+      const previousHolder = row.holderPeerId !== newHolderPeerId ? row.holderPeerId : row.previousHolderPeerId;
+      await db.system.hall_bridge_assignments.update(row.id, {
+        holderPeerId: newHolderPeerId,
+        previousHolderPeerId: previousHolder,
+        rowVersion: row.rowVersion + 1,
+        updatedAtIso: nowIso,
+      });
+      await db.system.audit_events.create({
+        action: "hall_bridge.holder_reassigned",
+        targetType: "hall_bridge_assignment",
+        targetId: row.id,
+        actorUserId: user.id,
+        outcome: "ok",
+        summary: `Reassigned occurrence ${row.code} (${row.scheduledMonth}) to ${newHolderPeerId}.`,
+        createdAt: nowIso,
+      });
+      return {
+        ok: true,
+        resourceKind: "assignment",
+        bridgeId,
+        holderPeerId: newHolderPeerId,
+        rowVersion: row.rowVersion + 1,
+      };
+    }
+
+    throw new HttpError(422, "invalid_input", "resourceKind must be 'card' or 'assignment'.");
+  },
+);
+
