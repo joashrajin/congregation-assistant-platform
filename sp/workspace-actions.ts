@@ -689,6 +689,22 @@ function lookupRowIdByUid(entries: { uid: string; rowId: number }[], targetUid: 
   return null;
 }
 
+interface ExistingDeviceEntry {
+  uid: string;
+  rowId: number;
+  revokedAt: string | null;
+}
+
+function lookupDeviceByUid(entries: ExistingDeviceEntry[], targetUid: string): ExistingDeviceEntry | null {
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (entry && entry.uid === targetUid) {
+      return entry;
+    }
+  }
+  return null;
+}
+
 function decodeBundleOrThrow(bundleJson: string, transferKey: string): MigrationBundleV1 {
   try {
     return decryptAndValidateMigrationBundle(bundleJson, transferKey);
@@ -736,10 +752,16 @@ export const previewMigrationBundle = mutation(
       const r = existingParts[i];
       if (r) partUids.push(r.partUid);
     }
-    const deviceUids: string[] = [];
+    const activeDeviceUids: string[] = [];
+    const revokedDeviceUids: string[] = [];
     for (let i = 0; i < existingDevices.length; i += 1) {
       const r = existingDevices[i];
-      if (r) deviceUids.push(r.deviceUid);
+      if (!r) continue;
+      if (r.revokedAt !== null && r.revokedAt !== "") {
+        revokedDeviceUids.push(r.deviceUid);
+      } else {
+        activeDeviceUids.push(r.deviceUid);
+      }
     }
 
     let participantsToCreate = 0;
@@ -780,10 +802,13 @@ export const previewMigrationBundle = mutation(
 
     let devicesToCreate = 0;
     let devicesToUpdate = 0;
+    let devicesSkippedRevoked = 0;
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
       if (!d) continue;
-      if (deviceUids.includes(d.deviceUid)) {
+      if (revokedDeviceUids.includes(d.deviceUid)) {
+        devicesSkippedRevoked += 1;
+      } else if (activeDeviceUids.includes(d.deviceUid)) {
         devicesToUpdate += 1;
       } else {
         devicesToCreate += 1;
@@ -802,6 +827,7 @@ export const previewMigrationBundle = mutation(
       partsToUpdate,
       devicesToCreate,
       devicesToUpdate,
+      devicesSkippedRevoked,
       deferredModules: bundle.deferredModules,
     };
   },
@@ -891,10 +917,16 @@ export const applyMigrationBundle = mutation(
       const r = existingParts[i];
       if (r) partMap.push({ uid: r.partUid, rowId: r.id });
     }
-    const deviceMap: { uid: string; rowId: number }[] = [];
+    const deviceMap: ExistingDeviceEntry[] = [];
     for (let i = 0; i < existingDevices.length; i += 1) {
       const r = existingDevices[i];
-      if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
+      if (r) {
+        deviceMap.push({
+          uid: r.deviceUid,
+          rowId: r.id,
+          revokedAt: r.revokedAt ?? null,
+        });
+      }
     }
 
     let participantsCreated = 0;
@@ -1019,6 +1051,7 @@ export const applyMigrationBundle = mutation(
 
     let devicesCreated = 0;
     let devicesUpdated = 0;
+    let devicesSkippedRevoked = 0;
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
       if (!d) continue;
@@ -1026,14 +1059,18 @@ export const applyMigrationBundle = mutation(
       if (participantId === null) {
         throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
       }
-      const inboxVersionTokenHash =
-        d.inboxVersionTokenHash !== null
-          ? d.inboxVersionTokenHash
-          : hashInboxVersionToken(deriveInboxVersionToken(d.deviceUid, tokenKey), tokenKey);
-      const scopesJson = JSON.stringify(d.scopes);
-      const existingId = lookupRowIdByUid(deviceMap, d.deviceUid);
-      if (existingId !== null) {
-        await db.system.mobile_devices.update(existingId, {
+      const existingDevice = lookupDeviceByUid(deviceMap, d.deviceUid);
+      if (existingDevice !== null) {
+        if (existingDevice.revokedAt !== null && existingDevice.revokedAt !== "") {
+          devicesSkippedRevoked += 1;
+          continue;
+        }
+        const inboxVersionTokenHash =
+          d.inboxVersionTokenHash !== null
+            ? d.inboxVersionTokenHash
+            : hashInboxVersionToken(deriveInboxVersionToken(d.deviceUid, tokenKey), tokenKey);
+        const scopesJson = JSON.stringify(d.scopes);
+        await db.system.mobile_devices.update(existingDevice.rowId, {
           participantId,
           mode: d.mode,
           platform: d.platform,
@@ -1046,11 +1083,15 @@ export const applyMigrationBundle = mutation(
           refreshTokenHash: d.refreshTokenHash,
           refreshExpiresAt: d.refreshExpiresAt,
           inboxVersionTokenHash,
-          revokedAt: null,
           lastSeenAt: d.lastSeenAt,
         });
         devicesUpdated += 1;
       } else {
+        const inboxVersionTokenHash =
+          d.inboxVersionTokenHash !== null
+            ? d.inboxVersionTokenHash
+            : hashInboxVersionToken(deriveInboxVersionToken(d.deviceUid, tokenKey), tokenKey);
+        const scopesJson = JSON.stringify(d.scopes);
         const created = await db.system.mobile_devices.create({
           deviceUid: d.deviceUid,
           participantId,
@@ -1068,7 +1109,7 @@ export const applyMigrationBundle = mutation(
           lastSeenAt: d.lastSeenAt,
           createdAt: nowIso,
         });
-        deviceMap.push({ uid: d.deviceUid, rowId: created.id });
+        deviceMap.push({ uid: d.deviceUid, rowId: created.id, revokedAt: null });
         devicesCreated += 1;
       }
     }
@@ -1093,6 +1134,7 @@ export const applyMigrationBundle = mutation(
       partsUpdated,
       devicesCreated,
       devicesUpdated,
+      devicesSkippedRevoked,
       deferredModules: bundle.deferredModules,
     };
   },
