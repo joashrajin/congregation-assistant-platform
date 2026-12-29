@@ -137,6 +137,15 @@ export interface MigrationBundleSummary {
   deferredModules: MigrationDeferredModule[];
 }
 
+export function migrationUidKey(uid: string): string {
+  return `u:${uid}`;
+}
+
+export function hasMigrationUid(index: Record<string, true>, uid: string): boolean {
+  const key = migrationUidKey(uid);
+  return Object.hasOwn(index, key) && index[key] === true;
+}
+
 function deriveTransferSubkey(transferKey: Buffer, salt: Buffer): Buffer {
   const derived = hkdfSync(
     "sha256",
@@ -438,7 +447,7 @@ export function decryptAndValidateMigrationBundle(
   };
 
   const participantItems = asArray(root.participants, "participants", MAX_PARTICIPANTS);
-  const participantUids: string[] = [];
+  const participantUids: Record<string, true> = {};
   const participants: MigrationParticipant[] = [];
   for (let i = 0; i < participantItems.length; i += 1) {
     const pObj = asObject(participantItems[i], "participant");
@@ -446,10 +455,10 @@ export function decryptAndValidateMigrationBundle(
     if (!UID_PATTERN.test(participantUid)) {
       throw new Error("migration_bundle_invalid: Invalid participantUid format.");
     }
-    if (participantUids.includes(participantUid)) {
+    if (hasMigrationUid(participantUids, participantUid)) {
       throw new Error("migration_bundle_invalid: Duplicate participantUid in bundle.");
     }
-    participantUids.push(participantUid);
+    participantUids[migrationUidKey(participantUid)] = true;
     participants.push({
       participantUid,
       displayName: reqString(pObj, "displayName", 2, 120, "participant.displayName"),
@@ -461,7 +470,7 @@ export function decryptAndValidateMigrationBundle(
   }
 
   const weekItems = asArray(root.meetingWeeks, "meetingWeeks", MAX_WEEKS);
-  const weekUids: string[] = [];
+  const weekUids: Record<string, true> = {};
   const meetingWeeks: MigrationMeetingWeek[] = [];
   for (let i = 0; i < weekItems.length; i += 1) {
     const wObj = asObject(weekItems[i], "meetingWeek");
@@ -469,10 +478,10 @@ export function decryptAndValidateMigrationBundle(
     if (!UID_PATTERN.test(weekUid)) {
       throw new Error("migration_bundle_invalid: Invalid weekUid format.");
     }
-    if (weekUids.includes(weekUid)) {
+    if (hasMigrationUid(weekUids, weekUid)) {
       throw new Error("migration_bundle_invalid: Duplicate weekUid in bundle.");
     }
-    weekUids.push(weekUid);
+    weekUids[migrationUidKey(weekUid)] = true;
 
     const meetingDate = reqString(wObj, "meetingDate", 10, 10, "meetingWeek.meetingDate");
     const weekendDate = reqString(wObj, "weekendDate", 10, 10, "meetingWeek.weekendDate");
@@ -505,7 +514,7 @@ export function decryptAndValidateMigrationBundle(
   }
 
   const partItems = asArray(root.meetingParts, "meetingParts", MAX_PARTS);
-  const partUids: string[] = [];
+  const partUids: Record<string, true> = {};
   const meetingParts: MigrationMeetingPart[] = [];
   for (let i = 0; i < partItems.length; i += 1) {
     const ptObj = asObject(partItems[i], "meetingPart");
@@ -513,23 +522,23 @@ export function decryptAndValidateMigrationBundle(
     if (!UID_PATTERN.test(partUid)) {
       throw new Error("migration_bundle_invalid: Invalid partUid format.");
     }
-    if (partUids.includes(partUid)) {
+    if (hasMigrationUid(partUids, partUid)) {
       throw new Error("migration_bundle_invalid: Duplicate partUid in bundle.");
     }
-    partUids.push(partUid);
+    partUids[migrationUidKey(partUid)] = true;
 
     const weekUid = reqString(ptObj, "weekUid", 8, 64, "meetingPart.weekUid");
-    if (!weekUids.includes(weekUid)) {
+    if (!hasMigrationUid(weekUids, weekUid)) {
       throw new Error("migration_bundle_invalid: meetingPart references an unknown weekUid.");
     }
 
     const assignedUid = optString(ptObj, "assignedParticipantUid", 64, "meetingPart.assignedParticipantUid");
-    if (assignedUid !== null && !participantUids.includes(assignedUid)) {
+    if (assignedUid !== null && !hasMigrationUid(participantUids, assignedUid)) {
       throw new Error("migration_bundle_invalid: meetingPart references an unknown assignedParticipantUid.");
     }
 
     const assistantUid = optString(ptObj, "assistantParticipantUid", 64, "meetingPart.assistantParticipantUid");
-    if (assistantUid !== null && !participantUids.includes(assistantUid)) {
+    if (assistantUid !== null && !hasMigrationUid(participantUids, assistantUid)) {
       throw new Error("migration_bundle_invalid: meetingPart references an unknown assistantParticipantUid.");
     }
 
@@ -557,7 +566,7 @@ export function decryptAndValidateMigrationBundle(
   }
 
   const deviceItems = asArray(root.mobileDevices, "mobileDevices", MAX_DEVICES);
-  const deviceUids: string[] = [];
+  const deviceUids: Record<string, true> = {};
   const mobileDevices: MigrationMobileDevice[] = [];
   for (let i = 0; i < deviceItems.length; i += 1) {
     const dObj = asObject(deviceItems[i], "mobileDevice");
@@ -565,13 +574,13 @@ export function decryptAndValidateMigrationBundle(
     if (!UID_PATTERN.test(deviceUid)) {
       throw new Error("migration_bundle_invalid: Invalid deviceUid format.");
     }
-    if (deviceUids.includes(deviceUid)) {
+    if (hasMigrationUid(deviceUids, deviceUid)) {
       throw new Error("migration_bundle_invalid: Duplicate deviceUid in bundle.");
     }
-    deviceUids.push(deviceUid);
+    deviceUids[migrationUidKey(deviceUid)] = true;
 
     const participantUid = reqString(dObj, "participantUid", 8, 64, "mobileDevice.participantUid");
-    if (!participantUids.includes(participantUid)) {
+    if (!hasMigrationUid(participantUids, participantUid)) {
       throw new Error("migration_bundle_invalid: mobileDevice references an unknown participantUid.");
     }
 
