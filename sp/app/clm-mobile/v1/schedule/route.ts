@@ -1,4 +1,12 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import {
+  groupByWeekId,
+  indexById,
+  type GroupedRecords,
+  type IdIndex,
+  type IndexedMeetingPart,
+  type IndexedParticipant,
+} from "../../../../lib/collections";
 import { formatDayLabel, isValidIsoDate } from "../../../../lib/mobile-auth";
 import { mobileError, mobileJson, requireMobileAuth } from "../../../../lib/mobile-http";
 
@@ -32,12 +40,32 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  const [settingsRows, allWeeks, allParts, allParticipants] = await Promise.all([
+  const [settingsRows, allWeeks, allParticipants] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    db.system.meeting_weeks.list({ orderBy: { meetingDate: "asc" }, limit: 100 }),
-    db.system.meeting_parts.list({ orderBy: { partNumber: "asc" }, limit: 1000 }),
+    db.system.meeting_weeks.list({
+      where: { meetingDate: { gte: fromDate, lte: toDate } },
+      orderBy: { meetingDate: "asc" },
+      limit: 100,
+    }),
     db.system.participants.list({ limit: 500 }),
   ]);
+
+  const weekIds: number[] = [];
+  for (let i = 0; i < allWeeks.length; i += 1) {
+    const week = allWeeks[i];
+    if (week) {
+      weekIds.push(week.id);
+    }
+  }
+
+  const allParts =
+    weekIds.length > 0
+      ? await db.system.meeting_parts.list({
+          where: { weekId: { in: weekIds } },
+          orderBy: { partNumber: "asc" },
+          limit: 1000,
+        })
+      : [];
 
   const settings = settingsRows[0];
   const congregationName = settings ? settings.congregationName : "Congregation Assistant";
@@ -48,15 +76,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const weekendLabel = formatDayLabel(weekendDay);
   const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
 
-  const lookupParticipant = (participantId: number): { uid: string; name: string } | null => {
-    for (let i = 0; i < allParticipants.length; i += 1) {
-      const p = allParticipants[i];
-      if (p && p.id === participantId) {
-        return { uid: p.participantUid, name: p.displayName };
-      }
-    }
-    return null;
-  };
+  const participantsById = indexById(allParticipants) as IdIndex<IndexedParticipant>;
+  const partsByWeekId = groupByWeekId(allParts) as GroupedRecords<IndexedMeetingPart>;
+  const emptyParts: IndexedMeetingPart[] = [];
 
   const canSwap = device.mode === "admin" && device.scopes.includes("schedule:swap");
 
@@ -84,9 +106,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }
 
     const partsOut: unknown[] = [];
-    for (let j = 0; j < allParts.length; j += 1) {
-      const part = allParts[j];
-      if (!part || part.weekId !== week.id) continue;
+    const weekParts = partsByWeekId[String(week.id)] ?? emptyParts;
+    for (let j = 0; j < weekParts.length; j += 1) {
+      const part = weekParts[j];
+      if (!part) continue;
 
       const assignments: {
         id: string;
@@ -99,7 +122,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       const primaryRole = part.partType === "chairman" ? "chairman" : "assignee";
       const primary =
         part.assignedParticipantId !== null
-          ? lookupParticipant(part.assignedParticipantId)
+          ? (participantsById[String(part.assignedParticipantId)] ?? null)
           : null;
       let primaryEntry: {
         id: string;
@@ -111,8 +134,8 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         const entry = {
           id: `${part.partUid}-primary`,
           role: primaryRole,
-          participantId: primary.uid,
-          displayName: primary.name,
+          participantId: primary.participantUid,
+          displayName: primary.displayName,
         };
         primaryEntry = entry;
         assignments.push(entry);
@@ -128,7 +151,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
       const assistant =
         part.assistantParticipantId !== null
-          ? lookupParticipant(part.assistantParticipantId)
+          ? (participantsById[String(part.assistantParticipantId)] ?? null)
           : null;
       let assistantEntry: {
         id: string;
@@ -140,8 +163,8 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         const entry = {
           id: `${part.partUid}-assistant`,
           role: "assistant",
-          participantId: assistant.uid,
-          displayName: assistant.name,
+          participantId: assistant.participantUid,
+          displayName: assistant.displayName,
         };
         assistantEntry = entry;
         assignments.push(entry);

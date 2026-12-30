@@ -173,7 +173,9 @@ export const mobile_request_nonces = table(
   {
     access: { read: "admin", create: false, update: false, delete: false },
   },
-).index(["deviceUid", "nonceHash"], { unique: true });
+)
+  .index(["deviceUid", "nonceHash"], { unique: true })
+  .index(["expiresAt"]);
 
 export const meeting_weeks = table(
   {
@@ -233,3 +235,127 @@ export const mobile_notifications = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 ).index(["participantId", "createdAt"]);
+
+// Forward-only shared Kingdom Hall bridge tables (clm-hall-bridge/v1)
+
+export const hall_bridge_peers = table(
+  {
+    peerId: f.text().min(2).max(64).unique(),
+    hallUid: f.text().min(4).max(64),
+    hallName: f.text().min(2).max(120),
+    displayName: f.text().min(2).max(120),
+    role: f.select(["host", "partner"]),
+    platform: f.select(["wordpress", "spacefast"]).default("wordpress"),
+    baseUrl: f.text().max(255).optional(),
+    secretEncrypted: f.text({ multiline: true }).max(600),
+    lastWatermark: f.text().max(40).optional(),
+    lastSyncAt: f.timestamp().optional(),
+    revokedAt: f.timestamp().optional(),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["hallUid"]);
+
+export const hall_bridge_pairing_tokens = table(
+  {
+    tokenHash: f.text().min(32).max(128).unique(),
+    hallUid: f.text().min(4).max(64),
+    hallName: f.text().min(2).max(120),
+    hostPeerId: f.text().min(2).max(64),
+    createdByUserId: f.integer(),
+    expiresAt: f.timestamp(),
+    consumedAt: f.timestamp().optional(),
+    revokedAt: f.timestamp().optional(),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["expiresAt"]);
+
+export const hall_bridge_nonces = table(
+  {
+    peerId: f.text().min(2).max(64),
+    nonceHash: f.text().min(32).max(128),
+    expiresAt: f.timestamp(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["peerId", "nonceHash"], { unique: true });
+
+export const hall_bridge_duties = table(
+  {
+    dutyKey: f.text().min(10).max(32).unique(),
+    hallUid: f.text().min(4).max(64),
+    weekStart: f.text().min(10).max(10),
+    duty: f.select(["cleaning", "gardening"]),
+    holderPeerId: f.text().min(2).max(64),
+    // Strictly local mapping (never serialized across the bridge).
+    localGroupLabel: f.text().max(60).optional(),
+    rowVersion: f.integer().default(1),
+    updatedAtIso: f.text().min(10).max(40),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["hallUid", "weekStart"]);
+
+export const hall_bridge_cards = table(
+  {
+    bridgeCardId: f.text().min(3).max(64).unique(),
+    hallUid: f.text().min(4).max(64),
+    code: f.text().min(1).max(32),
+    title: f.text().min(1).max(240),
+    category: f.text().min(1).max(32).default("general"),
+    frequencyMonths: f.integer().default(12),
+    scheduledMonthsJson: f.text({ multiline: true }).max(120).default("[]"),
+    isHighRisk: f.boolean().default(false),
+    defaultHolderPeerId: f.text().min(2).max(64),
+    remindersJson: f.text({ multiline: true }).max(8000).default("[]"),
+    checklistJson: f.text({ multiline: true }).max(40000).default("[]"),
+    active: f.boolean().default(true),
+    sortOrder: f.integer().default(0),
+    rowVersion: f.integer().default(1),
+    updatedAtIso: f.text().min(10).max(40),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["hallUid", "active"])
+  .index(["code"]);
+
+export const hall_bridge_assignments = table(
+  {
+    bridgeAssignmentId: f.text().min(3).max(64).unique(),
+    hallUid: f.text().min(4).max(64),
+    bridgeCardId: f.text().min(3).max(64),
+    code: f.text().min(1).max(32),
+    scheduledMonth: f.text().min(7).max(7),
+    dueDate: f.text().max(10).optional(),
+    holderPeerId: f.text().min(2).max(64),
+    previousHolderPeerId: f.text().max(64).optional(),
+    status: f
+      .select(["assigned", "in_progress", "completed", "recorded", "cancelled"])
+      .default("assigned"),
+    // Sanitized per-item map: { [itemId]: { status, updatedAt } } (never participantId).
+    checklistStateJson: f.text({ multiline: true }).max(20000).default("{}"),
+    completedDate: f.text().max(10).optional(),
+    durationMinutes: f.integer().optional(),
+    volunteerCount: f.integer().optional(),
+    repairNotes: f.text({ multiline: true }).max(4000).default(""),
+    completedAtIso: f.text().max(40).optional(),
+    recordedAtIso: f.text().max(40).optional(),
+    rowVersion: f.integer().default(1),
+    updatedAtIso: f.text().min(10).max(40),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["hallUid", "scheduledMonth"])
+  .index(["holderPeerId", "status"]);
+

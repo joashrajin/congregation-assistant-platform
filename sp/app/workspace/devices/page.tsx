@@ -1,6 +1,11 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
 import {
+  indexById,
+  type IdIndex,
+  type IndexedParticipant,
+} from "../../../lib/collections";
+import {
   createMobilePairingCode,
   revokeMobileDevice,
   revokePairingCode,
@@ -25,14 +30,11 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
     db.mobile_devices.list({ orderBy: { createdAt: "desc" }, limit: 50 }),
   ]);
 
+  const participantsById = indexById(participants) as IdIndex<IndexedParticipant>;
+
   const lookupName = (participantId: number): string => {
-    for (let i = 0; i < participants.length; i += 1) {
-      const p = participants[i];
-      if (p && p.id === participantId) {
-        return p.displayName;
-      }
-    }
-    return `Participant #${participantId}`;
+    const participant = participantsById[String(participantId)];
+    return participant ? participant.displayName : `Participant #${participantId}`;
   };
 
   const waitingGrants = grants.filter((g) => !g.consumedAt && !g.revokedAt);
@@ -56,6 +58,12 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
         </Link>
         <Link className="pill-link pill-link-active" href="/workspace/devices">
           Mobile devices
+        </Link>
+        <Link className="pill-link" href="/workspace/hall">
+          Shared hall
+        </Link>
+        <Link className="pill-link" href="/workspace/import">
+          Import
         </Link>
       </nav>
 

@@ -7,6 +7,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const auth = await requireMobileAuth(request, db, {
     method: "POST",
     routePath: "/clm-mobile/v1/disconnect",
+    skipLastSeenUpdate: true,
   });
   if (!auth.ok) {
     return auth.response!;
@@ -16,6 +17,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const nowIso = new Date().toISOString();
   await db.system.mobile_devices.update(device.deviceRowId, {
     revokedAt: nowIso,
+    lastSeenAt: nowIso,
   });
 
   await db.system.audit_events.create({

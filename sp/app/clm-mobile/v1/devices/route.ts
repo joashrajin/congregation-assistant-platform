@@ -1,5 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
+  indexById,
+  type IdIndex,
+  type IndexedParticipant,
+} from "../../../../lib/collections";
+import {
   formatMobileDateTime,
   parseMobileDateTimeMs,
 } from "../../../../lib/mobile-auth";
@@ -31,15 +36,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.participants.list({ limit: 500 }),
   ]);
 
-  const lookupName = (participantId: number): string | null => {
-    for (let i = 0; i < allParticipants.length; i += 1) {
-      const p = allParticipants[i];
-      if (p && p.id === participantId) {
-        return p.displayName;
-      }
-    }
-    return null;
-  };
+  const participantsById = indexById(allParticipants) as IdIndex<IndexedParticipant>;
 
   const nowMs = Date.now();
   const out: unknown[] = [];
@@ -65,7 +62,8 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       }
     }
 
-    const participantName = lookupName(row.participantId);
+    const participant = participantsById[String(row.participantId)] ?? null;
+    const participantName = participant ? participant.displayName : null;
     const isAdmin = row.mode === "admin";
     out.push({
       id: row.deviceUid,
