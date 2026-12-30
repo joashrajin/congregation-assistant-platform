@@ -1,5 +1,19 @@
 import { createSign, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return {
+    ...actual,
+    randomBytes: (size: number) => {
+      if (size === 1) {
+        return Buffer.from([200]);
+      }
+      return actual.randomBytes(size);
+    },
+  };
+});
+
 import {
   buildCanonicalRequest,
   computeSameWeekConflictToken,
@@ -277,6 +291,7 @@ function createMobileAuthSeed(scopes: string[], mode: "participant" | "admin" = 
       id: 10,
       participantUid: "part_admin_10",
       displayName: "Admin User",
+      roleKind: mode === "admin" ? "coordinator" : "publisher",
       active: true,
       privacyNoticeRevisionAck: 1,
     },
@@ -322,16 +337,16 @@ describe("POST /clm-mobile/v1/inbox/read-all batching and parity", () => {
     expect(res.status).toBe(200);
 
     const readAllWaves = harness.getWaves();
-    // 5 auth waves + 1 parallel read wave + 2 batched write waves (25 + 25) = 8 waves
-    expect(readAllWaves.length).toBe(8);
-    expect(readAllWaves[5]).toEqual([
+    // 3 auth waves (with null lastSeenAt) + 1 parallel read wave + 2 batched write waves (25 + 25) = 6 waves
+    expect(readAllWaves.length).toBe(6);
+    expect(readAllWaves[3]).toEqual([
       { table: "mobile_notifications", op: "list" },
       { table: "mobile_notifications", op: "list" },
     ]);
-    expect(readAllWaves[6]?.length).toBe(25);
-    expect(readAllWaves[7]?.length).toBe(25);
-    expect(readAllWaves[6]?.every((o) => o.table === "mobile_notifications" && o.op === "update")).toBe(true);
-    expect(readAllWaves[7]?.every((o) => o.table === "mobile_notifications" && o.op === "update")).toBe(true);
+    expect(readAllWaves[4]?.length).toBe(25);
+    expect(readAllWaves[5]?.length).toBe(25);
+    expect(readAllWaves[4]?.every((o) => o.table === "mobile_notifications" && o.op === "update")).toBe(true);
+    expect(readAllWaves[5]?.every((o) => o.table === "mobile_notifications" && o.op === "update")).toBe(true);
 
     const readAllPayload = parseRouteJson(res);
     expect(readAllPayload.unreadCount).toBe(0);
@@ -402,8 +417,8 @@ describe("POST /clm-mobile/v1/inbox/read-all batching and parity", () => {
     expect(res.status).toBe(200);
 
     const waves = harness.getWaves();
-    // 5 auth waves + 1 parallel read wave + 0 write waves = 6 waves
-    expect(waves.length).toBe(6);
+    // 3 auth waves (with null lastSeenAt) + 1 parallel read wave + 0 write waves = 4 waves
+    expect(waves.length).toBe(4);
     const updateOps = waves.flat().filter((o) => o.table === "mobile_notifications" && o.op === "update");
     expect(updateOps).toHaveLength(0);
 
@@ -503,23 +518,23 @@ describe("PUT /clm-mobile/v1/assignment-slots parallel waves and guardrails", ()
     expect(payload.rowVersion).not.toBe("rev_initial_001");
 
     const waves = harness.getWaves();
-    // 5 auth + 2 read + 2 write = 9 waves
-    expect(waves.length).toBe(9);
+    // 3 auth (with null lastSeenAt) + 2 read + 2 write = 7 waves
+    expect(waves.length).toBe(7);
     // Read wave 1: meeting_parts.list + target participants.list
-    expect(waves[5]).toEqual([
+    expect(waves[3]).toEqual([
       { table: "meeting_parts", op: "list" },
       { table: "participants", op: "list" },
     ]);
     // Read wave 2: meeting_weeks.get + current participants.get + week meeting_parts.list
-    expect(waves[6]).toEqual([
+    expect(waves[4]).toEqual([
       { table: "meeting_weeks", op: "get" },
       { table: "participants", op: "get" },
       { table: "meeting_parts", op: "list" },
     ]);
     // Write wave 1: primary meeting_parts.update alone
-    expect(waves[7]).toEqual([{ table: "meeting_parts", op: "update" }]);
+    expect(waves[5]).toEqual([{ table: "meeting_parts", op: "update" }]);
     // Write wave 2: meeting_weeks.update + 2 mobile_notifications.create + audit_events.create
-    expect(waves[8]).toEqual([
+    expect(waves[6]).toEqual([
       { table: "meeting_weeks", op: "update" },
       { table: "mobile_notifications", op: "create" },
       { table: "mobile_notifications", op: "create" },

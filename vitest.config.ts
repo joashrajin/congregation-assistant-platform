@@ -16,6 +16,33 @@ export default defineConfig({
           return `
             export function mutation(_opts, handler) { return handler; }
             export function query(_opts, handler) { return handler; }
+            export function cron(_schedule, handler) {
+              return { handler, enqueue: async () => ({ id: "stub" }) };
+            }
+            export function job(_optsOrHandler, maybeHandler) {
+              const handler = typeof _optsOrHandler === "function" ? _optsOrHandler : maybeHandler;
+              return { handler, enqueue: async () => ({ id: "stub" }) };
+            }
+            const fieldBuilder = () => {
+              const chain = {
+                optional: () => chain,
+                default: () => chain,
+                min: () => chain,
+                max: () => chain,
+                unique: () => chain,
+                access: () => chain,
+              };
+              return chain;
+            };
+            export const f = {
+              text: fieldBuilder,
+              integer: fieldBuilder,
+              boolean: fieldBuilder,
+              timestamp: fieldBuilder,
+              email: fieldBuilder,
+              select: fieldBuilder,
+              ref: fieldBuilder,
+            };
           `;
         }
         if (id === "\0virtual:spacepress/server") {
