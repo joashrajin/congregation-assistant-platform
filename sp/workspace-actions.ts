@@ -35,6 +35,8 @@ import {
 import {
   chunkUids,
   decryptAndValidateMigrationBundle,
+  hasMigrationUid,
+  migrationUidKey,
   type MigrationBundleV1,
 } from "./lib/migration-bundle";
 import { renderQrDataUri } from "./lib/qr-svg";
@@ -720,14 +722,13 @@ export interface ApplyMigrationBundleInput {
   confirmImport?: string;
 }
 
-function lookupRowIdByUid(entries: { uid: string; rowId: number }[], targetUid: string): number | null {
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
-    if (entry && entry.uid === targetUid) {
-      return entry.rowId;
-    }
+function lookupRowIdByUid(index: Record<string, number>, targetUid: string): number | null {
+  const key = migrationUidKey(targetUid);
+  if (!Object.hasOwn(index, key)) {
+    return null;
   }
-  return null;
+  const rowId = index[key];
+  return typeof rowId === "number" ? rowId : null;
 }
 
 function decodeBundleOrThrow(bundleJson: string, transferKey: string): MigrationBundleV1 {
@@ -776,7 +777,7 @@ export const previewMigrationBundle = mutation(
       if (d) bundleDeviceUids.push(d.deviceUid);
     }
 
-    const peopleUids: string[] = [];
+    const peopleUids: Record<string, true> = {};
     const participantChunks = chunkUids(bundleParticipantUids);
     for (let c = 0; c < participantChunks.length; c += 1) {
       const chunk = participantChunks[c];
@@ -788,11 +789,11 @@ export const previewMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) peopleUids.push(r.participantUid);
+        if (r) peopleUids[migrationUidKey(r.participantUid)] = true;
       }
     }
 
-    const weekUids: string[] = [];
+    const weekUids: Record<string, true> = {};
     const weekChunks = chunkUids(bundleWeekUids);
     for (let c = 0; c < weekChunks.length; c += 1) {
       const chunk = weekChunks[c];
@@ -804,11 +805,11 @@ export const previewMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) weekUids.push(r.weekUid);
+        if (r) weekUids[migrationUidKey(r.weekUid)] = true;
       }
     }
 
-    const partUids: string[] = [];
+    const partUids: Record<string, true> = {};
     const partChunks = chunkUids(bundlePartUids);
     for (let c = 0; c < partChunks.length; c += 1) {
       const chunk = partChunks[c];
@@ -820,11 +821,11 @@ export const previewMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) partUids.push(r.partUid);
+        if (r) partUids[migrationUidKey(r.partUid)] = true;
       }
     }
 
-    const deviceUids: string[] = [];
+    const deviceUids: Record<string, true> = {};
     const deviceChunks = chunkUids(bundleDeviceUids);
     for (let c = 0; c < deviceChunks.length; c += 1) {
       const chunk = deviceChunks[c];
@@ -836,7 +837,7 @@ export const previewMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) deviceUids.push(r.deviceUid);
+        if (r) deviceUids[migrationUidKey(r.deviceUid)] = true;
       }
     }
 
@@ -845,7 +846,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.participants.length; i += 1) {
       const p = bundle.participants[i];
       if (!p) continue;
-      if (peopleUids.includes(p.participantUid)) {
+      if (hasMigrationUid(peopleUids, p.participantUid)) {
         participantsToUpdate += 1;
       } else {
         participantsToCreate += 1;
@@ -857,7 +858,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
       const w = bundle.meetingWeeks[i];
       if (!w) continue;
-      if (weekUids.includes(w.weekUid)) {
+      if (hasMigrationUid(weekUids, w.weekUid)) {
         weeksToUpdate += 1;
       } else {
         weeksToCreate += 1;
@@ -869,7 +870,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.meetingParts.length; i += 1) {
       const pt = bundle.meetingParts[i];
       if (!pt) continue;
-      if (partUids.includes(pt.partUid)) {
+      if (hasMigrationUid(partUids, pt.partUid)) {
         partsToUpdate += 1;
       } else {
         partsToCreate += 1;
@@ -883,7 +884,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
       if (!d) continue;
-      if (deviceUids.includes(d.deviceUid)) {
+      if (hasMigrationUid(deviceUids, d.deviceUid)) {
         devicesToUpdate += 1;
         if (d.mode === "admin") {
           adminDevicesToUpdate += 1;
@@ -1022,7 +1023,7 @@ export const applyMigrationBundle = mutation(
       addParticipantUid(d.participantUid);
     }
 
-    const peopleMap: { uid: string; rowId: number }[] = [];
+    const peopleMap: Record<string, number> = {};
     const participantChunks = chunkUids(bundleParticipantUids);
     for (let c = 0; c < participantChunks.length; c += 1) {
       const chunk = participantChunks[c];
@@ -1034,11 +1035,16 @@ export const applyMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) peopleMap.push({ uid: r.participantUid, rowId: r.id });
+        if (r) {
+          const key = migrationUidKey(r.participantUid);
+          if (!Object.hasOwn(peopleMap, key)) {
+            peopleMap[key] = r.id;
+          }
+        }
       }
     }
 
-    const weekMap: { uid: string; rowId: number }[] = [];
+    const weekMap: Record<string, number> = {};
     const weekChunks = chunkUids(bundleWeekUids);
     for (let c = 0; c < weekChunks.length; c += 1) {
       const chunk = weekChunks[c];
@@ -1050,11 +1056,16 @@ export const applyMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) weekMap.push({ uid: r.weekUid, rowId: r.id });
+        if (r) {
+          const key = migrationUidKey(r.weekUid);
+          if (!Object.hasOwn(weekMap, key)) {
+            weekMap[key] = r.id;
+          }
+        }
       }
     }
 
-    const partMap: { uid: string; rowId: number }[] = [];
+    const partMap: Record<string, number> = {};
     const partChunks = chunkUids(bundlePartUids);
     for (let c = 0; c < partChunks.length; c += 1) {
       const chunk = partChunks[c];
@@ -1066,11 +1077,16 @@ export const applyMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) partMap.push({ uid: r.partUid, rowId: r.id });
+        if (r) {
+          const key = migrationUidKey(r.partUid);
+          if (!Object.hasOwn(partMap, key)) {
+            partMap[key] = r.id;
+          }
+        }
       }
     }
 
-    const deviceMap: { uid: string; rowId: number }[] = [];
+    const deviceMap: Record<string, number> = {};
     const deviceChunks = chunkUids(bundleDeviceUids);
     for (let c = 0; c < deviceChunks.length; c += 1) {
       const chunk = deviceChunks[c];
@@ -1082,7 +1098,12 @@ export const applyMigrationBundle = mutation(
       });
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
-        if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
+        if (r) {
+          const key = migrationUidKey(r.deviceUid);
+          if (!Object.hasOwn(deviceMap, key)) {
+            deviceMap[key] = r.id;
+          }
+        }
       }
     }
 
@@ -1111,7 +1132,7 @@ export const applyMigrationBundle = mutation(
           privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
           createdAt: nowIso,
         });
-        peopleMap.push({ uid: p.participantUid, rowId: created.id });
+        peopleMap[migrationUidKey(p.participantUid)] = created.id;
         participantsCreated += 1;
       }
     }
@@ -1151,7 +1172,7 @@ export const applyMigrationBundle = mutation(
           rowVersion: w.rowVersion,
           createdAt: nowIso,
         });
-        weekMap.push({ uid: w.weekUid, rowId: created.id });
+        weekMap[migrationUidKey(w.weekUid)] = created.id;
         weeksCreated += 1;
       }
     }
@@ -1201,7 +1222,7 @@ export const applyMigrationBundle = mutation(
           assistantParticipantId: assistantId,
           createdAt: nowIso,
         });
-        partMap.push({ uid: pt.partUid, rowId: created.id });
+        partMap[migrationUidKey(pt.partUid)] = created.id;
         partsCreated += 1;
       }
     }
@@ -1279,7 +1300,7 @@ export const applyMigrationBundle = mutation(
           lastSeenAt: d.lastSeenAt,
           createdAt: nowIso,
         });
-        deviceMap.push({ uid: d.deviceUid, rowId: created.id });
+        deviceMap[migrationUidKey(d.deviceUid)] = created.id;
         devicesCreated += 1;
       }
     }

@@ -241,6 +241,213 @@ describe("clm-migration-v1 encrypted bundle", () => {
     ]);
   });
 
+  it("rejects duplicate participantUid, weekUid, partUid, and deviceUid entries", () => {
+    const key = randomBytes(32).toString("hex");
+    const good = makeSampleBundle();
+
+    const dupParticipant: MigrationBundleV1 = {
+      ...good,
+      participants: [good.participants[0]!, { ...good.participants[0]! }],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(dupParticipant, key), key),
+    ).toThrow("migration_bundle_invalid: Duplicate participantUid in bundle.");
+
+    const dupWeek: MigrationBundleV1 = {
+      ...good,
+      meetingWeeks: [good.meetingWeeks[0]!, { ...good.meetingWeeks[0]! }],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(dupWeek, key), key),
+    ).toThrow("migration_bundle_invalid: Duplicate weekUid in bundle.");
+
+    const dupPart: MigrationBundleV1 = {
+      ...good,
+      meetingParts: [good.meetingParts[0]!, { ...good.meetingParts[0]! }],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(dupPart, key), key),
+    ).toThrow("migration_bundle_invalid: Duplicate partUid in bundle.");
+
+    const dupDevice: MigrationBundleV1 = {
+      ...good,
+      mobileDevices: [good.mobileDevices[0]!, { ...good.mobileDevices[0]! }],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(dupDevice, key), key),
+    ).toThrow("migration_bundle_invalid: Duplicate deviceUid in bundle.");
+  });
+
+  it("rejects dangling assignedParticipantUid and assistantParticipantUid references on meeting parts", () => {
+    const key = randomBytes(32).toString("hex");
+    const good = makeSampleBundle();
+
+    const danglingAssigned: MigrationBundleV1 = {
+      ...good,
+      meetingParts: [
+        { ...good.meetingParts[0]!, assignedParticipantUid: "part_missing_assigned" },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingAssigned, key), key),
+    ).toThrow("migration_bundle_invalid: meetingPart references an unknown assignedParticipantUid.");
+
+    const danglingAssistant: MigrationBundleV1 = {
+      ...good,
+      meetingParts: [
+        { ...good.meetingParts[0]!, assistantParticipantUid: "part_missing_assistant" },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingAssistant, key), key),
+    ).toThrow("migration_bundle_invalid: meetingPart references an unknown assistantParticipantUid.");
+  });
+
+  it("handles prototype-named and numeric-string UIDs without false collisions", () => {
+    const key = randomBytes(32).toString("hex");
+    const base = makeSampleBundle();
+    const protoBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [
+        { ...base.participants[0]!, participantUid: "__proto__", displayName: "Proto Person" },
+        { ...base.participants[0]!, participantUid: "constructor", displayName: "Constructor Person" },
+        { ...base.participants[0]!, participantUid: "toString", displayName: "ToString Person" },
+        { ...base.participants[0]!, participantUid: "12345678", displayName: "Numeric UID Person" },
+      ],
+      meetingWeeks: [
+        { ...base.meetingWeeks[0]!, weekUid: "__proto__" },
+        { ...base.meetingWeeks[0]!, weekUid: "constructor" },
+        { ...base.meetingWeeks[0]!, weekUid: "toString" },
+      ],
+      meetingParts: [
+        {
+          ...base.meetingParts[0]!,
+          partUid: "__proto__",
+          weekUid: "__proto__",
+          assignedParticipantUid: "__proto__",
+          assistantParticipantUid: "constructor",
+        },
+        {
+          ...base.meetingParts[0]!,
+          partUid: "constructor",
+          weekUid: "constructor",
+          assignedParticipantUid: "toString",
+          assistantParticipantUid: "12345678",
+        },
+        {
+          ...base.meetingParts[0]!,
+          partUid: "toString",
+          weekUid: "toString",
+          assignedParticipantUid: "constructor",
+          assistantParticipantUid: "__proto__",
+        },
+      ],
+      mobileDevices: [
+        { ...base.mobileDevices[0]!, deviceUid: "__proto__", participantUid: "__proto__" },
+        { ...base.mobileDevices[0]!, deviceUid: "constructor", participantUid: "constructor" },
+        { ...base.mobileDevices[0]!, deviceUid: "toString", participantUid: "toString" },
+      ],
+    };
+
+    const sealed = encryptMigrationBundle(protoBundle, key);
+    const opened = decryptAndValidateMigrationBundle(sealed, key);
+    expect(opened.participants.map((p) => p.participantUid)).toEqual([
+      "__proto__",
+      "constructor",
+      "toString",
+      "12345678",
+    ]);
+    expect(opened.meetingParts).toHaveLength(3);
+    expect(opened.mobileDevices).toHaveLength(3);
+
+    // Duplicates of prototype-named UIDs must still be rejected.
+    const dupProto: MigrationBundleV1 = {
+      ...protoBundle,
+      participants: [...protoBundle.participants, { ...protoBundle.participants[0]! }],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(dupProto, key), key),
+    ).toThrow("migration_bundle_invalid: Duplicate participantUid in bundle.");
+  });
+
+  it("validates a max-cap bundle (2,000 participants, 500 weeks, 5,000 parts, 500 devices) efficiently", () => {
+    const key = randomBytes(32).toString("hex");
+    const spki = makeCanonicalP256SpkiB64();
+    const base = makeSampleBundle();
+
+    const participants = Array.from({ length: 2000 }, (_, i) => ({
+      participantUid: `part_uid_${String(i).padStart(5, "0")}`,
+      displayName: `Participant ${i}`,
+      groupLabel: `Group ${(i % 10) + 1}`,
+      roleKind: "publisher" as const,
+      active: true,
+      privacyNoticeRevisionAck: 1,
+    }));
+    const meetingWeeks = Array.from({ length: 500 }, (_, i) => ({
+      weekUid: `week_uid_${String(i).padStart(5, "0")}`,
+      weekDate: `WEEK ${i + 1}`,
+      bibleReading: "Genesis 1-3",
+      meetingDate: "2027-01-07",
+      weekendDate: "2027-01-10",
+      scheduleMonth: "2027-01",
+      cancelled: false,
+      circuitVisit: false,
+      rescheduled: false,
+      archived: false,
+      rowVersion: "0123456789abcdef",
+    }));
+    const meetingParts = Array.from({ length: 5000 }, (_, i) => ({
+      partUid: `mpart_uid_${String(i).padStart(5, "0")}`,
+      weekUid: meetingWeeks[i % meetingWeeks.length]!.weekUid,
+      section: "treasures" as const,
+      partNumber: (i % 10) + 1,
+      title: `Part ${i}`,
+      duration: 5,
+      partType: "standard",
+      requiresAssistant: i % 2 === 0,
+      assignedParticipantUid: participants[i % participants.length]!.participantUid,
+      assistantParticipantUid:
+        i % 2 === 0 ? participants[(i + 1) % participants.length]!.participantUid : null,
+    }));
+    const mobileDevices = Array.from({ length: 500 }, (_, i) => ({
+      deviceUid: `device_uid_${String(i).padStart(5, "0")}`,
+      participantUid: participants[i % participants.length]!.participantUid,
+      mode: "participant" as const,
+      platform: "android" as const,
+      deviceName: `Device ${i}`,
+      appVersion: "1.0.0",
+      publicKeySpkiB64: spki,
+      scopes: ["schedule:read", "assignments:self"],
+      accessTokenHash: "a".repeat(64),
+      accessExpiresAt: "2026-12-25 12:15:00",
+      refreshTokenHash: "b".repeat(64),
+      refreshExpiresAt: "9999-12-31 23:59:59",
+      inboxVersionTokenHash: "c".repeat(64),
+      lastSeenAt: "2026-12-25 11:55:00",
+    }));
+
+    const maxBundle: MigrationBundleV1 = {
+      ...base,
+      participants,
+      meetingWeeks,
+      meetingParts,
+      mobileDevices,
+    };
+
+    const sealed = encryptMigrationBundle(maxBundle, key);
+    const startMs = Date.now();
+    const opened = decryptAndValidateMigrationBundle(sealed, key);
+    const elapsedMs = Date.now() - startMs;
+
+    expect(summarizeMigrationBundle(opened)).toMatchObject({
+      participantCount: 2000,
+      weekCount: 500,
+      partCount: 5000,
+      deviceCount: 500,
+    });
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+
   it("rejects publisher and non-admin devices claiming admin mode or privileged scopes", () => {
     const key = randomBytes(32).toString("hex");
     const base = makeSampleBundle();
