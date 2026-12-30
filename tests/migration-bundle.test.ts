@@ -1,6 +1,8 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  MIGRATION_UID_QUERY_CHUNK_SIZE,
+  chunkUids,
   decryptAndValidateMigrationBundle,
   encryptMigrationBundle,
   summarizeMigrationBundle,
@@ -444,5 +446,232 @@ describe("clm-migration-v1 encrypted bundle", () => {
       deviceCount: 500,
     });
     expect(elapsedMs).toBeLessThan(1000);
+  });
+
+  it("rejects publisher and non-admin devices claiming admin mode or privileged scopes", () => {
+    const key = randomBytes(32).toString("hex");
+    const base = makeSampleBundle();
+    const publisherParticipant = {
+      ...base.participants[0]!,
+      participantUid: "part_pub_0001",
+      displayName: "Pat Publisher",
+      roleKind: "publisher" as const,
+    };
+
+    const escalatedModeBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_pub_esc_01",
+          participantUid: "part_pub_0001",
+          mode: "admin",
+          platform: "android",
+          scopes: ["schedule:read", "schedule:candidates", "schedule:swap"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(escalatedModeBundle, key), key),
+    ).toThrow(/migration_bundle_invalid.*mode/i);
+
+    const escalatedScopesBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_pub_esc_02",
+          participantUid: "part_pub_0001",
+          mode: "participant",
+          platform: "android",
+          scopes: ["schedule:read", "schedule:swap"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(escalatedScopesBundle, key), key),
+    ).toThrow(/migration_bundle_invalid.*scope/i);
+
+    const elderAdminBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [
+        base.participants[0]!,
+        {
+          ...publisherParticipant,
+          participantUid: "part_elder_01",
+          roleKind: "elder",
+        },
+      ],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_elder_01",
+          participantUid: "part_elder_01",
+          mode: "admin",
+          platform: "android",
+          scopes: ["schedule:read", "assignments:self"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(elderAdminBundle, key), key),
+    ).toThrow(/migration_bundle_invalid.*mode/i);
+  });
+
+  it("enforces secretary vs coordinator scopes and web vs android platform scopes", () => {
+    const key = randomBytes(32).toString("hex");
+    const base = makeSampleBundle();
+    const secretaryParticipant = {
+      ...base.participants[0]!,
+      participantUid: "part_sec_0001",
+      displayName: "Sam Secretary",
+      roleKind: "secretary" as const,
+    };
+    const publisherParticipant = {
+      ...base.participants[0]!,
+      participantUid: "part_pub_0002",
+      displayName: "Pat Publisher",
+      roleKind: "publisher" as const,
+    };
+
+    const secretaryWithCoordinatorScope: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, secretaryParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_sec_bad_01",
+          participantUid: "part_sec_0001",
+          mode: "admin",
+          platform: "android",
+          scopes: ["schedule:read", "schedule:swap", "public-talks:swap"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(
+        encryptMigrationBundle(secretaryWithCoordinatorScope, key),
+        key,
+      ),
+    ).toThrow(/migration_bundle_invalid.*scope/i);
+
+    const webPublisherWithAndroidScope: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_web_bad_01",
+          participantUid: "part_pub_0002",
+          mode: "participant",
+          platform: "web",
+          scopes: ["schedule:read", "assignments:self"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(
+        encryptMigrationBundle(webPublisherWithAndroidScope, key),
+        key,
+      ),
+    ).toThrow(/migration_bundle_invalid.*scope/i);
+
+    const validMixedBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, secretaryParticipant, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_coord_01",
+          participantUid: "part_person_01",
+          mode: "admin",
+          platform: "android",
+          scopes: [
+            "schedule:read",
+            "assignments:self",
+            "schedule:candidates",
+            "schedule:swap",
+            "public-talks:candidates",
+            "public-talks:swap",
+          ],
+        },
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_sec_ok_01",
+          participantUid: "part_sec_0001",
+          mode: "admin",
+          platform: "web",
+          scopes: ["session:self", "schedule:read", "schedule:candidates", "schedule:swap"],
+        },
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_pub_ok_01",
+          participantUid: "part_pub_0002",
+          mode: "participant",
+          platform: "web",
+          scopes: ["session:self", "assignments:self"],
+        },
+      ],
+    };
+    const opened = decryptAndValidateMigrationBundle(
+      encryptMigrationBundle(validMixedBundle, key),
+      key,
+    );
+    expect(opened.mobileDevices).toHaveLength(3);
+  });
+});
+
+describe("chunkUids", () => {
+  it("returns an empty array for an empty UID list", () => {
+    expect(chunkUids([])).toEqual([]);
+  });
+
+  it("returns a single partial chunk when fewer than 250 UIDs are provided", () => {
+    const uids = ["uid_0001", "uid_0002", "uid_0003"];
+    const chunks = chunkUids(uids);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toEqual(uids);
+  });
+
+  it("splits exact chunk boundaries cleanly without trailing empty chunks", () => {
+    const exactOne = Array.from({ length: MIGRATION_UID_QUERY_CHUNK_SIZE }, (_, i) => `uid_${i}`);
+    const oneChunks = chunkUids(exactOne);
+    expect(oneChunks).toHaveLength(1);
+    expect(oneChunks[0]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+    expect(oneChunks[0]?.[0]).toBe("uid_0");
+    expect(oneChunks[0]?.[MIGRATION_UID_QUERY_CHUNK_SIZE - 1]).toBe(
+      `uid_${MIGRATION_UID_QUERY_CHUNK_SIZE - 1}`,
+    );
+
+    const exactTwo = Array.from(
+      { length: MIGRATION_UID_QUERY_CHUNK_SIZE * 2 },
+      (_, i) => `uid_${i}`,
+    );
+    const twoChunks = chunkUids(exactTwo);
+    expect(twoChunks).toHaveLength(2);
+    expect(twoChunks[0]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+    expect(twoChunks[1]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+
+    const boundaryPlusOne = Array.from(
+      { length: MIGRATION_UID_QUERY_CHUNK_SIZE + 1 },
+      (_, i) => `uid_${i}`,
+    );
+    const plusOneChunks = chunkUids(boundaryPlusOne);
+    expect(plusOneChunks).toHaveLength(2);
+    expect(plusOneChunks[0]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+    expect(plusOneChunks[1]).toEqual([`uid_${MIGRATION_UID_QUERY_CHUNK_SIZE}`]);
+  });
+
+  it("splits a 5,000-item meetingParts UID list into 20 chunks of 250 preserving order", () => {
+    const partUids = Array.from({ length: 5000 }, (_, i) => `mpart_${String(i).padStart(4, "0")}`);
+    const chunks = chunkUids(partUids);
+
+    expect(chunks).toHaveLength(20);
+    for (const chunk of chunks) {
+      expect(chunk).toHaveLength(250);
+    }
+    expect(chunks.flat()).toEqual(partUids);
   });
 });

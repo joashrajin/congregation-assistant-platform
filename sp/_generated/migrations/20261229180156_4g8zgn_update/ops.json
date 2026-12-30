@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "20261229180156_4g8zgn_update",
+  "ops": [
+    {
+      "op": "updateTableMeta",
+      "table": "meeting_weeks",
+      "meta": {
+        "addQueried": [
+          "weekUid"
+        ]
+      }
+    }
+  ]
+}

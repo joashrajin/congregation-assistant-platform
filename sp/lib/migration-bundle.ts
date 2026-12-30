@@ -8,6 +8,7 @@ import { decodeKeyMaterial } from "./crypto";
 import {
   MOBILE_NEVER_EXPIRES,
   MOBILE_NEVER_EXPIRES_ISO,
+  defaultPlanForParticipant,
   isValidIsoDate,
   parseMobileDateTimeMs,
   validateCanonicalP256PublicKey,
@@ -448,6 +449,7 @@ export function decryptAndValidateMigrationBundle(
 
   const participantItems = asArray(root.participants, "participants", MAX_PARTICIPANTS);
   const participantUids: Record<string, true> = {};
+  const participantsByUid: Record<string, MigrationParticipant> = {};
   const participants: MigrationParticipant[] = [];
   for (let i = 0; i < participantItems.length; i += 1) {
     const pObj = asObject(participantItems[i], "participant");
@@ -458,15 +460,18 @@ export function decryptAndValidateMigrationBundle(
     if (hasMigrationUid(participantUids, participantUid)) {
       throw new Error("migration_bundle_invalid: Duplicate participantUid in bundle.");
     }
-    participantUids[migrationUidKey(participantUid)] = true;
-    participants.push({
+    const participantRecord: MigrationParticipant = {
       participantUid,
       displayName: reqString(pObj, "displayName", 2, 120, "participant.displayName"),
       groupLabel: optString(pObj, "groupLabel", 60, "participant.groupLabel"),
       roleKind: parseRoleKind(pObj.roleKind),
       active: optBool(pObj, "active", true),
       privacyNoticeRevisionAck: optNonNegInt(pObj, "privacyNoticeRevisionAck", 0, 999999),
-    });
+    };
+    const pKey = migrationUidKey(participantUid);
+    participantUids[pKey] = true;
+    participantsByUid[pKey] = participantRecord;
+    participants.push(participantRecord);
   }
 
   const weekItems = asArray(root.meetingWeeks, "meetingWeeks", MAX_WEEKS);
@@ -580,7 +585,10 @@ export function decryptAndValidateMigrationBundle(
     deviceUids[migrationUidKey(deviceUid)] = true;
 
     const participantUid = reqString(dObj, "participantUid", 8, 64, "mobileDevice.participantUid");
-    if (!hasMigrationUid(participantUids, participantUid)) {
+    const linkedParticipant = Object.hasOwn(participantsByUid, migrationUidKey(participantUid))
+      ? participantsByUid[migrationUidKey(participantUid)]
+      : undefined;
+    if (!linkedParticipant) {
       throw new Error("migration_bundle_invalid: mobileDevice references an unknown participantUid.");
     }
 
@@ -595,6 +603,13 @@ export function decryptAndValidateMigrationBundle(
       throw new Error("migration_bundle_invalid: mobileDevice.platform must be android or web.");
     }
     const platformValue: "android" | "web" = platformRaw === "web" ? "web" : "android";
+
+    const allowedPlan = defaultPlanForParticipant(linkedParticipant.roleKind, platformValue);
+    if (modeValue !== allowedPlan.mode) {
+      throw new Error(
+        "migration_bundle_invalid: mobileDevice.mode is not permitted for the linked participant role.",
+      );
+    }
 
     const pubKeyRaw = reqString(dObj, "publicKeySpkiB64", 80, 260, "mobileDevice.publicKeySpkiB64");
     const canonicalPubKey = validateCanonicalP256PublicKey(pubKeyRaw);
@@ -627,6 +642,11 @@ export function decryptAndValidateMigrationBundle(
       const scopeStr = entry as string;
       if (!SCOPE_PATTERN.test(scopeStr)) {
         throw new Error("migration_bundle_invalid: Invalid scope format in mobileDevice.scopes.");
+      }
+      if (!allowedPlan.scopes.includes(scopeStr)) {
+        throw new Error(
+          "migration_bundle_invalid: mobileDevice.scopes contains a scope not permitted for the linked participant role.",
+        );
       }
       if (!scopes.includes(scopeStr)) {
         scopes.push(scopeStr);
@@ -669,6 +689,30 @@ export function decryptAndValidateMigrationBundle(
     mobileDevices,
     deferredModules,
   };
+}
+
+export const MIGRATION_UID_QUERY_CHUNK_SIZE = 250;
+
+export function chunkUids(
+  uids: string[],
+  chunkSize: number = MIGRATION_UID_QUERY_CHUNK_SIZE,
+): string[][] {
+  const size = chunkSize > 0 ? Math.floor(chunkSize) : MIGRATION_UID_QUERY_CHUNK_SIZE;
+  const chunks: string[][] = [];
+  for (let i = 0; i < uids.length; i += size) {
+    const chunk: string[] = [];
+    const end = i + size < uids.length ? i + size : uids.length;
+    for (let j = i; j < end; j += 1) {
+      const uid = uids[j];
+      if (uid !== undefined) {
+        chunk.push(uid);
+      }
+    }
+    if (chunk.length > 0) {
+      chunks.push(chunk);
+    }
+  }
+  return chunks;
 }
 
 export function summarizeMigrationBundle(bundle: MigrationBundleV1): MigrationBundleSummary {
