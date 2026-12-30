@@ -395,21 +395,29 @@ export async function authenticateMobileRequest(params: {
   };
 }
 
-export async function buildInboxFeedPayload(
-  db: Db,
-  device: AuthenticatedMobileDevice,
-): Promise<{
+export interface InboxNotificationRow {
+  notificationUid: string;
+  kind: string;
+  category: string;
+  title: string;
+  body: string;
+  targetTab: string;
+  occurrenceDate: string | null;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface InboxFeedPayload {
   items: unknown[];
   unreadCount: number;
   version: string;
   versionToken: string;
-}> {
-  const rows = await db.system.mobile_notifications.list({
-    where: { participantId: device.participantRowId },
-    orderBy: { createdAt: "desc" },
-    limit: 50,
-  });
+}
 
+export function formatInboxFeedPayload(
+  rows: InboxNotificationRow[],
+  device: AuthenticatedMobileDevice,
+): InboxFeedPayload {
   const items: unknown[] = [];
   const versionInput: { notificationUid: string; readAt: string | null }[] = [];
   let unreadCount = 0;
@@ -443,4 +451,17 @@ export async function buildInboxFeedPayload(
     version: computeInboxVersion(versionInput),
     versionToken: deriveInboxVersionToken(device.deviceUid, device.tokenKey),
   };
+}
+
+export async function buildInboxFeedPayload(
+  db: Db,
+  device: AuthenticatedMobileDevice,
+): Promise<InboxFeedPayload> {
+  const rows = await db.system.mobile_notifications.list({
+    where: { participantId: device.participantRowId },
+    orderBy: { createdAt: "desc" },
+    limit: 50,
+  });
+
+  return formatInboxFeedPayload(rows, device);
 }

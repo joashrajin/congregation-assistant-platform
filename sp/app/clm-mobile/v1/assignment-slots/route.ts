@@ -66,16 +66,41 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "participantId must be a string or null.");
   }
 
-  const partRows = await db.system.meeting_parts.list({
-    where: { partUid: meetingPartId },
-    limit: 1,
-  });
+  const [partRows, targetRows] = await Promise.all([
+    db.system.meeting_parts.list({
+      where: { partUid: meetingPartId },
+      limit: 1,
+    }),
+    targetParticipantUid !== null
+      ? db.system.participants.list({
+          where: { participantUid: targetParticipantUid },
+          limit: 1,
+        })
+      : Promise.resolve([]),
+  ]);
   const part = partRows[0];
   if (!part) {
     return mobileError(404, "not_found", "Meeting part not found.");
   }
 
-  const week = await db.system.meeting_weeks.get(part.weekId);
+  const isAssistant = role === "assistant";
+  const currentParticipantRowId = isAssistant
+    ? part.assistantParticipantId
+    : part.assignedParticipantId;
+
+  const [week, currentParticipant, weekParts] = await Promise.all([
+    db.system.meeting_weeks.get(part.weekId),
+    currentParticipantRowId !== null
+      ? db.system.participants.get(currentParticipantRowId)
+      : Promise.resolve(null),
+    targetParticipantUid !== null
+      ? db.system.meeting_parts.list({
+          where: { weekId: part.weekId },
+          limit: 200,
+        })
+      : Promise.resolve([]),
+  ]);
+
   if (!week) {
     return mobileError(404, "not_found", "Meeting week not found.");
   }
@@ -100,14 +125,6 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(409, "schedule_week_cancelled", "This meeting week is cancelled.");
   }
 
-  const isAssistant = role === "assistant";
-  const currentParticipantRowId = isAssistant
-    ? part.assistantParticipantId
-    : part.assignedParticipantId;
-  const currentParticipant =
-    currentParticipantRowId !== null
-      ? await db.system.participants.get(currentParticipantRowId)
-      : null;
   const currentParticipantUid = currentParticipant ? currentParticipant.participantUid : null;
   const currentAssignmentId =
     currentParticipantUid !== null
@@ -155,10 +172,6 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   let targetParticipantRowId: number | null = null;
   let targetParticipantResolvedUid: string | null = null;
   if (targetParticipantUid !== null) {
-    const targetRows = await db.system.participants.list({
-      where: { participantUid: targetParticipantUid },
-      limit: 1,
-    });
     const target = targetRows[0];
     if (!target || !target.active) {
       return mobileError(404, "participant_not_found", "Active participant not found.");
@@ -168,10 +181,6 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   if (targetParticipantRowId !== null && targetParticipantResolvedUid !== null) {
-    const weekParts = await db.system.meeting_parts.list({
-      where: { weekId: week.id },
-      limit: 200,
-    });
     let hasSameWeekConflict = false;
     for (let i = 0; i < weekParts.length; i += 1) {
       const wp = weekParts[i];
@@ -226,45 +235,55 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }
 
     newRowVersion = randomBytes(16).toString("hex") as string;
-    await db.system.meeting_weeks.update(week.id, {
-      rowVersion: newRowVersion,
-    });
-
     const occurrenceDate = part.section === "weekend" ? week.weekendDate : week.meetingDate;
     const category = part.section === "weekend" ? "weekend_part" : "midweek_part";
 
+    const followUpWrites: Promise<unknown>[] = [
+      db.system.meeting_weeks.update(week.id, {
+        rowVersion: newRowVersion,
+      }),
+    ];
+
     if (currentParticipantRowId !== null) {
-      await db.system.mobile_notifications.create({
-        notificationUid: `ntf_${randomBytes(12).toString("hex")}`,
-        participantId: currentParticipantRowId,
-        kind: "assignment_removed",
-        category,
-        title: "Assignment updated",
-        body: `Your ${role} role for "${part.title}" on ${occurrenceDate} was reassigned.`,
-        targetTab: "assignments",
-        occurrenceDate,
-      });
+      followUpWrites.push(
+        db.system.mobile_notifications.create({
+          notificationUid: `ntf_${randomBytes(12).toString("hex")}`,
+          participantId: currentParticipantRowId,
+          kind: "assignment_removed",
+          category,
+          title: "Assignment updated",
+          body: `Your ${role} role for "${part.title}" on ${occurrenceDate} was reassigned.`,
+          targetTab: "assignments",
+          occurrenceDate,
+        }),
+      );
     }
     if (targetParticipantRowId !== null) {
-      await db.system.mobile_notifications.create({
-        notificationUid: `ntf_${randomBytes(12).toString("hex")}`,
-        participantId: targetParticipantRowId,
-        kind: "assignment_assigned",
-        category,
-        title: "New assignment",
-        body: `You were assigned as ${role} for "${part.title}" on ${occurrenceDate}.`,
-        targetTab: "assignments",
-        occurrenceDate,
-      });
+      followUpWrites.push(
+        db.system.mobile_notifications.create({
+          notificationUid: `ntf_${randomBytes(12).toString("hex")}`,
+          participantId: targetParticipantRowId,
+          kind: "assignment_assigned",
+          category,
+          title: "New assignment",
+          body: `You were assigned as ${role} for "${part.title}" on ${occurrenceDate}.`,
+          targetTab: "assignments",
+          occurrenceDate,
+        }),
+      );
     }
 
-    await db.system.audit_events.create({
-      action: "mobile.slot_swapped",
-      targetType: "meeting_part",
-      targetId: part.id,
-      outcome: "ok",
-      summary: `Updated ${role} assignment slot via mobile device.`,
-    });
+    followUpWrites.push(
+      db.system.audit_events.create({
+        action: "mobile.slot_swapped",
+        targetType: "meeting_part",
+        targetId: part.id,
+        outcome: "ok",
+        summary: `Updated ${role} assignment slot via mobile device.`,
+      }),
+    );
+
+    await Promise.all(followUpWrites);
   }
 
   return mobileJson(200, {

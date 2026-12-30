@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "20261229180250_nczhp4_index_mobile_notifications",
+  "ops": [
+    {
+      "op": "addIndex",
+      "table": "mobile_notifications",
+      "index": {
+        "name": "readAt_queried",
+        "unique": false,
+        "columns": [
+          "readAt"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "mobile_notifications",
+      "meta": {
+        "addQueried": [
+          "readAt"
+        ]
+      }
+    }
+  ]
+}
