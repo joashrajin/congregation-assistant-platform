@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "id": "20261229180500_k5cfxy_index_meeting_weeks",
+  "ops": [
+    {
+      "op": "addIndex",
+      "table": "meeting_weeks",
+      "index": {
+        "name": "cancelled_queried",
+        "unique": false,
+        "columns": [
+          "cancelled"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "meeting_weeks",
+      "meta": {
+        "addQueried": [
+          "cancelled"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "meeting_parts",
+      "meta": {
+        "addQueried": [
+          "assignedParticipantId",
+          "assistantParticipantId"
+        ]
+      }
+    }
+  ]
+}

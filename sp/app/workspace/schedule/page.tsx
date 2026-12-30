@@ -1,6 +1,11 @@
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
+  indexById,
+  type IdIndex,
+  type IndexedParticipant,
+} from "../../../lib/collections";
+import {
   addMeetingPart,
   assignMeetingPart,
   createMeetingWeek,
@@ -79,16 +84,12 @@ export default async function WorkspaceSchedulePage({
       })
     : [];
 
-  const participantNames = new Map<number, string>();
-  for (let i = 0; i < participants.length; i += 1) {
-    const p = participants[i];
-    if (p) {
-      participantNames.set(p.id, p.displayName);
-    }
-  }
+  const participantsById = indexById(participants) as IdIndex<IndexedParticipant>;
 
-  const lookupName = (participantId: number): string =>
-    participantNames.get(participantId) ?? "Assigned";
+  const lookupName = (participantId: number): string => {
+    const participant = participantsById[String(participantId)];
+    return participant ? participant.displayName : "Assigned";
+  };
 
   return (
     <>

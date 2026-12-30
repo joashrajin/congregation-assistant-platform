@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "id": "20261229180346_gs32t2_index_mobile_request_nonces",
+  "ops": [
+    {
+      "op": "dropIndex",
+      "table": "mobile_request_nonces",
+      "name": "nonceHash_queried"
+    },
+    {
+      "op": "addIndex",
+      "table": "mobile_request_nonces",
+      "index": {
+        "name": "idx_expiresAt",
+        "unique": false,
+        "columns": [
+          "expiresAt"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "mobile_request_nonces",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "expiresAt"
+            ],
+            "unique": false
+          }
+        ],
+        "addQueried": [
+          "expiresAt"
+        ],
+        "removeQueried": [
+          "deviceUid",
+          "nonceHash"
+        ]
+      }
+    }
+  ]
+}

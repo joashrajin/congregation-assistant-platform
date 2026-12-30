@@ -21,6 +21,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     db,
     requiredScopes: [],
     isRefresh: true,
+    skipLastSeenUpdate: true,
   });
   const device = auth.device;
   if (!auth.ok || !device) {

@@ -58,8 +58,10 @@ export default function WorkspaceImportPage(_props: PageProps) {
             reuse the old WordPress data key).
           </li>
           <li>
-            After importing, point the congregation&apos;s custom domain here so existing Android
-            apps reach <code>/wp-json/clm-mobile/v1/*</code> with no redirects.
+            After importing, point the congregation&apos;s custom domain here with a rewrite from{" "}
+            <code>/wp-json/clm-mobile/v1/*</code> to <code>/clm-mobile/v1/*</code> (preserving
+            method, headers, body, and query string), or re-pair once directly against{" "}
+            <code>/clm-mobile/v1</code>.
           </li>
         </ol>
       </div>
@@ -102,6 +104,13 @@ export default function WorkspaceImportPage(_props: PageProps) {
               </span>
             </div>
           </div>
+          {previewState.result.adminDevicesToCreate + previewState.result.adminDevicesToUpdate >
+            0 && (
+            <p className="eyebrow-note">
+              Includes privileged admin devices: +{previewState.result.adminDevicesToCreate} / ~
+              {previewState.result.adminDevicesToUpdate}.
+            </p>
+          )}
           {previewState.result.deferredModules.length > 0 && (
             <div className="section">
               <h4>Legacy modules not yet imported on this platform</h4>
