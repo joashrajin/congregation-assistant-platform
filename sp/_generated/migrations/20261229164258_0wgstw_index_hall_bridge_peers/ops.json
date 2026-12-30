@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "20261229164258_0wgstw_index_hall_bridge_peers",
+  "ops": [
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_peers",
+      "index": {
+        "name": "createdAt_queried",
+        "unique": false,
+        "columns": [
+          "createdAt"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_peers",
+      "meta": {
+        "addQueried": [
+          "createdAt"
+        ]
+      }
+    }
+  ]
+}

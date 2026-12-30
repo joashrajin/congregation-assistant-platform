@@ -2,15 +2,40 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
-import { readConfiguredKeys } from "./lib/crypto";
+import {
+  decryptEnvelope,
+  encryptEnvelope,
+  generateOpaqueToken,
+  readConfiguredKeys,
+} from "./lib/crypto";
+import {
+  BRIDGE_PROTOCOL,
+  BRIDGE_SECRET_PURPOSE,
+  hashBridgePairingToken,
+  isValidBridgeId,
+  isValidPeerId,
+} from "./lib/hall-bridge";
+import {
+  applyBridgeBatchToDb,
+  parseHallRotaLink,
+  parsePairingPayload,
+  pullChangesFromHost,
+  slugifyPeerId,
+} from "./lib/hall-bridge-client";
 import {
   MOBILE_PAIRING_TTL_MS,
   PAIRING_CONTRACT_VERSION,
   defaultPlanForParticipant,
+  deriveInboxVersionToken,
   generateMobileToken,
+  hashInboxVersionToken,
   hashMobileSecret,
   isValidIsoDate,
 } from "./lib/mobile-auth";
+import {
+  decryptAndValidateMigrationBundle,
+  type MigrationBundleV1,
+} from "./lib/migration-bundle";
 import { renderQrDataUri } from "./lib/qr-svg";
 import { normalizeAndValidateTimezone } from "./lib/validation";
 
@@ -311,22 +336,26 @@ export const createMeetingWeek = mutation(
         { section: "living", partNumber: 8, title: "Congregation Bible Study", duration: 30, partType: "bibleStudy", requiresAssistant: true },
         { section: "weekend", partNumber: 20, title: "Public Talk Chairman", duration: null, partType: "weekendChairman", requiresAssistant: false },
       ];
+      const partCreates: Promise<unknown>[] = [];
       for (let i = 0; i < defaults.length; i += 1) {
         const d = defaults[i];
         if (d) {
-          await db.system.meeting_parts.create({
-            partUid: randomUUID() as string,
-            weekId: week.id,
-            section: d.section,
-            partNumber: d.partNumber,
-            title: d.title,
-            duration: d.duration,
-            partType: d.partType,
-            requiresAssistant: d.requiresAssistant,
-            createdAt: nowIso,
-          });
+          partCreates.push(
+            db.system.meeting_parts.create({
+              partUid: randomUUID() as string,
+              weekId: week.id,
+              section: d.section,
+              partNumber: d.partNumber,
+              title: d.title,
+              duration: d.duration,
+              partType: d.partType,
+              requiresAssistant: d.requiresAssistant,
+              createdAt: nowIso,
+            }),
+          );
         }
       }
+      await Promise.all(partCreates);
     }
 
     await db.system.audit_events.create({
@@ -425,35 +454,48 @@ export const assignMeetingPart = mutation(
     const part = await db.system.meeting_parts.get(partId);
     if (!part) throw new HttpError(404, "not_found", "Meeting part not found.");
 
-    const week = await db.system.meeting_weeks.get(part.weekId);
-    if (!week) throw new HttpError(404, "not_found", "Meeting week not found.");
-
     const assignedRaw = (input.assignedParticipantId ?? "").trim();
-    let assignedId: number | null = null;
-    if (assignedRaw !== "") {
-      const candidate = Number(assignedRaw);
-      if (!Number.isInteger(candidate) || candidate < 1) {
-        throw new HttpError(422, "invalid_input", "Invalid assigned participant.");
-      }
-      const p = await db.system.participants.get(candidate);
-      if (!p || !p.active) {
-        throw new HttpError(404, "not_found", "Assigned participant not found or inactive.");
-      }
-      assignedId = p.id;
-    }
+    const assignedCandidate = assignedRaw !== "" ? Number(assignedRaw) : null;
+    const assignedCandidateValid =
+      assignedCandidate !== null && Number.isInteger(assignedCandidate) && assignedCandidate >= 1;
 
     const assistantRaw = (input.assistantParticipantId ?? "").trim();
+    const assistantCandidate = assistantRaw !== "" ? Number(assistantRaw) : null;
+    const assistantCandidateValid =
+      assistantCandidate !== null && Number.isInteger(assistantCandidate) && assistantCandidate >= 1;
+
+    const [week, assignedParticipant, assistantParticipant] = await Promise.all([
+      db.system.meeting_weeks.get(part.weekId),
+      assignedCandidateValid && assignedCandidate !== null
+        ? db.system.participants.get(assignedCandidate)
+        : Promise.resolve(null),
+      assistantCandidateValid && assistantCandidate !== null
+        ? db.system.participants.get(assistantCandidate)
+        : Promise.resolve(null),
+    ]);
+
+    if (!week) throw new HttpError(404, "not_found", "Meeting week not found.");
+
+    let assignedId: number | null = null;
+    if (assignedRaw !== "") {
+      if (!assignedCandidateValid) {
+        throw new HttpError(422, "invalid_input", "Invalid assigned participant.");
+      }
+      if (!assignedParticipant || !assignedParticipant.active) {
+        throw new HttpError(404, "not_found", "Assigned participant not found or inactive.");
+      }
+      assignedId = assignedParticipant.id;
+    }
+
     let assistantId: number | null = null;
     if (assistantRaw !== "") {
-      const candidate = Number(assistantRaw);
-      if (!Number.isInteger(candidate) || candidate < 1) {
+      if (!assistantCandidateValid) {
         throw new HttpError(422, "invalid_input", "Invalid assistant participant.");
       }
-      const p = await db.system.participants.get(candidate);
-      if (!p || !p.active) {
+      if (!assistantParticipant || !assistantParticipant.active) {
         throw new HttpError(404, "not_found", "Assistant participant not found or inactive.");
       }
-      assistantId = p.id;
+      assistantId = assistantParticipant.id;
     }
 
     const previousAssigned = part.assignedParticipantId;
@@ -462,50 +504,60 @@ export const assignMeetingPart = mutation(
       assistantParticipantId: assistantId,
     });
 
-    await db.system.meeting_weeks.update(week.id, {
-      rowVersion: randomBytes(16).toString("hex") as string,
-    });
-
     const nowIso = new Date().toISOString();
     const occurrenceDate = part.section === "weekend" ? week.weekendDate : week.meetingDate;
 
+    const followUpWrites: Promise<unknown>[] = [
+      db.system.meeting_weeks.update(week.id, {
+        rowVersion: randomBytes(16).toString("hex") as string,
+      }),
+    ];
+
     if (assignedId !== null && assignedId !== previousAssigned) {
-      await db.system.mobile_notifications.create({
-        notificationUid: randomUUID() as string,
-        participantId: assignedId,
-        kind: "assignment_assigned",
-        category: part.section === "weekend" ? "weekend_part" : "midweek_part",
-        title: "New assignment",
-        body: `${part.title} on ${occurrenceDate}.`,
-        targetTab: "assignments",
-        occurrenceDate,
-        createdAt: nowIso,
-      });
+      followUpWrites.push(
+        db.system.mobile_notifications.create({
+          notificationUid: randomUUID() as string,
+          participantId: assignedId,
+          kind: "assignment_assigned",
+          category: part.section === "weekend" ? "weekend_part" : "midweek_part",
+          title: "New assignment",
+          body: `${part.title} on ${occurrenceDate}.`,
+          targetTab: "assignments",
+          occurrenceDate,
+          createdAt: nowIso,
+        }),
+      );
     }
 
     if (previousAssigned !== null && previousAssigned !== assignedId) {
-      await db.system.mobile_notifications.create({
-        notificationUid: randomUUID() as string,
-        participantId: previousAssigned,
-        kind: "assignment_removed",
-        category: part.section === "weekend" ? "weekend_part" : "midweek_part",
-        title: "Assignment removed",
-        body: `You are no longer assigned to ${part.title} on ${occurrenceDate}.`,
-        targetTab: "assignments",
-        occurrenceDate,
-        createdAt: nowIso,
-      });
+      followUpWrites.push(
+        db.system.mobile_notifications.create({
+          notificationUid: randomUUID() as string,
+          participantId: previousAssigned,
+          kind: "assignment_removed",
+          category: part.section === "weekend" ? "weekend_part" : "midweek_part",
+          title: "Assignment removed",
+          body: `You are no longer assigned to ${part.title} on ${occurrenceDate}.`,
+          targetTab: "assignments",
+          occurrenceDate,
+          createdAt: nowIso,
+        }),
+      );
     }
 
-    await db.system.audit_events.create({
-      action: "schedule.part_assigned",
-      targetType: "meeting_part",
-      targetId: part.id,
-      actorUserId: user.id,
-      outcome: "ok",
-      summary: `Meeting part assignment updated for ${occurrenceDate}.`,
-      createdAt: nowIso,
-    });
+    followUpWrites.push(
+      db.system.audit_events.create({
+        action: "schedule.part_assigned",
+        targetType: "meeting_part",
+        targetId: part.id,
+        actorUserId: user.id,
+        outcome: "ok",
+        summary: `Meeting part assignment updated for ${occurrenceDate}.`,
+        createdAt: nowIso,
+      }),
+    );
+
+    await Promise.all(followUpWrites);
 
     return { ok: true, partId: part.id };
   },
@@ -655,3 +707,976 @@ export const revokeMobileDevice = mutation(
     return { ok: true, deviceId: device.id };
   },
 );
+
+export interface PreviewMigrationBundleInput {
+  bundleJson: string;
+  transferKey: string;
+}
+
+export interface ApplyMigrationBundleInput {
+  bundleJson: string;
+  transferKey: string;
+  confirmImport?: string;
+}
+
+function lookupRowIdByUid(entries: { uid: string; rowId: number }[], targetUid: string): number | null {
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (entry && entry.uid === targetUid) {
+      return entry.rowId;
+    }
+  }
+  return null;
+}
+
+function decodeBundleOrThrow(bundleJson: string, transferKey: string): MigrationBundleV1 {
+  try {
+    return decryptAndValidateMigrationBundle(bundleJson, transferKey);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Invalid encrypted migration bundle.";
+    throw new HttpError(422, "invalid_bundle", msg);
+  }
+}
+
+export const previewMigrationBundle = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: PreviewMigrationBundleInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+
+    const keys = readConfiguredKeys();
+    if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+      throw new HttpError(
+        503,
+        "keys_unavailable",
+        "Configure distinct CLM_DATA_KEY and CLM_TOKEN_KEY variables first.",
+      );
+    }
+
+    const bundle = decodeBundleOrThrow(input.bundleJson, input.transferKey);
+
+    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
+      db.system.participants.list({ limit: 2500 }),
+      db.system.meeting_weeks.list({ limit: 1000 }),
+      db.system.meeting_parts.list({ limit: 6000 }),
+      db.system.mobile_devices.list({ limit: 1000 }),
+    ]);
+
+    const peopleUids: string[] = [];
+    for (let i = 0; i < existingPeople.length; i += 1) {
+      const r = existingPeople[i];
+      if (r) peopleUids.push(r.participantUid);
+    }
+    const weekUids: string[] = [];
+    for (let i = 0; i < existingWeeks.length; i += 1) {
+      const r = existingWeeks[i];
+      if (r) weekUids.push(r.weekUid);
+    }
+    const partUids: string[] = [];
+    for (let i = 0; i < existingParts.length; i += 1) {
+      const r = existingParts[i];
+      if (r) partUids.push(r.partUid);
+    }
+    const deviceUids: string[] = [];
+    for (let i = 0; i < existingDevices.length; i += 1) {
+      const r = existingDevices[i];
+      if (r) deviceUids.push(r.deviceUid);
+    }
+
+    let participantsToCreate = 0;
+    let participantsToUpdate = 0;
+    for (let i = 0; i < bundle.participants.length; i += 1) {
+      const p = bundle.participants[i];
+      if (!p) continue;
+      if (peopleUids.includes(p.participantUid)) {
+        participantsToUpdate += 1;
+      } else {
+        participantsToCreate += 1;
+      }
+    }
+
+    let weeksToCreate = 0;
+    let weeksToUpdate = 0;
+    for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
+      const w = bundle.meetingWeeks[i];
+      if (!w) continue;
+      if (weekUids.includes(w.weekUid)) {
+        weeksToUpdate += 1;
+      } else {
+        weeksToCreate += 1;
+      }
+    }
+
+    let partsToCreate = 0;
+    let partsToUpdate = 0;
+    for (let i = 0; i < bundle.meetingParts.length; i += 1) {
+      const pt = bundle.meetingParts[i];
+      if (!pt) continue;
+      if (partUids.includes(pt.partUid)) {
+        partsToUpdate += 1;
+      } else {
+        partsToCreate += 1;
+      }
+    }
+
+    let devicesToCreate = 0;
+    let devicesToUpdate = 0;
+    let adminDevicesToCreate = 0;
+    let adminDevicesToUpdate = 0;
+    for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
+      const d = bundle.mobileDevices[i];
+      if (!d) continue;
+      if (deviceUids.includes(d.deviceUid)) {
+        devicesToUpdate += 1;
+        if (d.mode === "admin") {
+          adminDevicesToUpdate += 1;
+        }
+      } else {
+        devicesToCreate += 1;
+        if (d.mode === "admin") {
+          adminDevicesToCreate += 1;
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      congregationName: bundle.sourceSite.congregationName,
+      exportedAt: bundle.exportedAt,
+      participantsToCreate,
+      participantsToUpdate,
+      weeksToCreate,
+      weeksToUpdate,
+      partsToCreate,
+      partsToUpdate,
+      devicesToCreate,
+      devicesToUpdate,
+      adminDevicesToCreate,
+      adminDevicesToUpdate,
+      deferredModules: bundle.deferredModules,
+    };
+  },
+);
+
+export const applyMigrationBundle = mutation(
+  { access: "admin", rateLimit: "10/min" },
+  async ({ db, user }, input: ApplyMigrationBundleInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+
+    const confirmRaw = (input.confirmImport ?? "").trim().toLowerCase();
+    if (confirmRaw !== "on" && confirmRaw !== "true" && confirmRaw !== "1") {
+      throw new HttpError(
+        422,
+        "confirmation_required",
+        "Check the confirmation box after reviewing the dry-run summary before importing.",
+      );
+    }
+
+    const keys = readConfiguredKeys();
+    const tokenKey = keys.tokenKey;
+    if (!tokenKey || !keys.dataKey || !keys.keysDistinct) {
+      throw new HttpError(
+        503,
+        "keys_unavailable",
+        "Configure distinct CLM_DATA_KEY and CLM_TOKEN_KEY variables first.",
+      );
+    }
+
+    const bundle = decodeBundleOrThrow(input.bundleJson, input.transferKey);
+
+    const nowIso = new Date().toISOString();
+
+    const settingsRows = await db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+    });
+    const existingSettings = settingsRows[0];
+    if (!existingSettings) {
+      await db.system.workspace_settings.create({
+        singletonKey: "default",
+        congregationName: bundle.sourceSite.congregationName,
+        timezone: bundle.sourceSite.timezone,
+        midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
+        weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
+        publicTalkLabel: bundle.sourceSite.publicTalkLabel,
+        privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
+        privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
+        privacyNoticeText: bundle.sourceSite.privacyNoticeText,
+        privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
+        updatedAt: nowIso,
+      });
+    } else {
+      await db.system.workspace_settings.update(existingSettings.id, {
+        congregationName: bundle.sourceSite.congregationName,
+        timezone: bundle.sourceSite.timezone,
+        midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
+        weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
+        publicTalkLabel: bundle.sourceSite.publicTalkLabel,
+        privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
+        privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
+        privacyNoticeText: bundle.sourceSite.privacyNoticeText,
+        privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
+        updatedAt: nowIso,
+      });
+    }
+
+    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
+      db.system.participants.list({ limit: 2500 }),
+      db.system.meeting_weeks.list({ limit: 1000 }),
+      db.system.meeting_parts.list({ limit: 6000 }),
+      db.system.mobile_devices.list({ limit: 1000 }),
+    ]);
+
+    const peopleMap: { uid: string; rowId: number }[] = [];
+    for (let i = 0; i < existingPeople.length; i += 1) {
+      const r = existingPeople[i];
+      if (r) peopleMap.push({ uid: r.participantUid, rowId: r.id });
+    }
+    const weekMap: { uid: string; rowId: number }[] = [];
+    for (let i = 0; i < existingWeeks.length; i += 1) {
+      const r = existingWeeks[i];
+      if (r) weekMap.push({ uid: r.weekUid, rowId: r.id });
+    }
+    const partMap: { uid: string; rowId: number }[] = [];
+    for (let i = 0; i < existingParts.length; i += 1) {
+      const r = existingParts[i];
+      if (r) partMap.push({ uid: r.partUid, rowId: r.id });
+    }
+    const deviceMap: { uid: string; rowId: number }[] = [];
+    for (let i = 0; i < existingDevices.length; i += 1) {
+      const r = existingDevices[i];
+      if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
+    }
+
+    let participantsCreated = 0;
+    let participantsUpdated = 0;
+    for (let i = 0; i < bundle.participants.length; i += 1) {
+      const p = bundle.participants[i];
+      if (!p) continue;
+      const existingId = lookupRowIdByUid(peopleMap, p.participantUid);
+      if (existingId !== null) {
+        await db.system.participants.update(existingId, {
+          displayName: p.displayName,
+          groupLabel: p.groupLabel,
+          roleKind: p.roleKind,
+          active: p.active,
+          privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
+        });
+        participantsUpdated += 1;
+      } else {
+        const created = await db.system.participants.create({
+          participantUid: p.participantUid,
+          displayName: p.displayName,
+          groupLabel: p.groupLabel,
+          roleKind: p.roleKind,
+          active: p.active,
+          privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
+          createdAt: nowIso,
+        });
+        peopleMap.push({ uid: p.participantUid, rowId: created.id });
+        participantsCreated += 1;
+      }
+    }
+
+    let weeksCreated = 0;
+    let weeksUpdated = 0;
+    for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
+      const w = bundle.meetingWeeks[i];
+      if (!w) continue;
+      const existingId = lookupRowIdByUid(weekMap, w.weekUid);
+      if (existingId !== null) {
+        await db.system.meeting_weeks.update(existingId, {
+          weekDate: w.weekDate,
+          bibleReading: w.bibleReading,
+          meetingDate: w.meetingDate,
+          weekendDate: w.weekendDate,
+          scheduleMonth: w.scheduleMonth,
+          cancelled: w.cancelled,
+          circuitVisit: w.circuitVisit,
+          rescheduled: w.rescheduled,
+          archived: w.archived,
+          rowVersion: w.rowVersion,
+        });
+        weeksUpdated += 1;
+      } else {
+        const created = await db.system.meeting_weeks.create({
+          weekUid: w.weekUid,
+          weekDate: w.weekDate,
+          bibleReading: w.bibleReading,
+          meetingDate: w.meetingDate,
+          weekendDate: w.weekendDate,
+          scheduleMonth: w.scheduleMonth,
+          cancelled: w.cancelled,
+          circuitVisit: w.circuitVisit,
+          rescheduled: w.rescheduled,
+          archived: w.archived,
+          rowVersion: w.rowVersion,
+          createdAt: nowIso,
+        });
+        weekMap.push({ uid: w.weekUid, rowId: created.id });
+        weeksCreated += 1;
+      }
+    }
+
+    let partsCreated = 0;
+    let partsUpdated = 0;
+    for (let i = 0; i < bundle.meetingParts.length; i += 1) {
+      const pt = bundle.meetingParts[i];
+      if (!pt) continue;
+      const weekId = lookupRowIdByUid(weekMap, pt.weekUid);
+      if (weekId === null) {
+        throw new HttpError(422, "invalid_bundle", "Meeting part week reference could not be resolved.");
+      }
+      const assignedId =
+        pt.assignedParticipantUid !== null
+          ? lookupRowIdByUid(peopleMap, pt.assignedParticipantUid)
+          : null;
+      const assistantId =
+        pt.assistantParticipantUid !== null
+          ? lookupRowIdByUid(peopleMap, pt.assistantParticipantUid)
+          : null;
+      const existingId = lookupRowIdByUid(partMap, pt.partUid);
+      if (existingId !== null) {
+        await db.system.meeting_parts.update(existingId, {
+          weekId,
+          section: pt.section,
+          partNumber: pt.partNumber,
+          title: pt.title,
+          duration: pt.duration,
+          partType: pt.partType,
+          requiresAssistant: pt.requiresAssistant,
+          assignedParticipantId: assignedId,
+          assistantParticipantId: assistantId,
+        });
+        partsUpdated += 1;
+      } else {
+        const created = await db.system.meeting_parts.create({
+          partUid: pt.partUid,
+          weekId,
+          section: pt.section,
+          partNumber: pt.partNumber,
+          title: pt.title,
+          duration: pt.duration,
+          partType: pt.partType,
+          requiresAssistant: pt.requiresAssistant,
+          assignedParticipantId: assignedId,
+          assistantParticipantId: assistantId,
+          createdAt: nowIso,
+        });
+        partMap.push({ uid: pt.partUid, rowId: created.id });
+        partsCreated += 1;
+      }
+    }
+
+    let devicesCreated = 0;
+    let devicesUpdated = 0;
+    for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
+      const d = bundle.mobileDevices[i];
+      if (!d) continue;
+      const participantId = lookupRowIdByUid(peopleMap, d.participantUid);
+      if (participantId === null) {
+        throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+      }
+      const resolvedParticipant = await db.system.participants.get(participantId);
+      if (!resolvedParticipant) {
+        throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+      }
+      const allowedPlan = defaultPlanForParticipant(resolvedParticipant.roleKind, d.platform);
+      if (d.mode !== allowedPlan.mode) {
+        throw new HttpError(
+          422,
+          "invalid_bundle",
+          "Mobile device mode is not permitted for the linked participant role.",
+        );
+      }
+      for (let s = 0; s < d.scopes.length; s += 1) {
+        const scope = d.scopes[s];
+        if (!scope || !allowedPlan.scopes.includes(scope)) {
+          throw new HttpError(
+            422,
+            "invalid_bundle",
+            "Mobile device scopes exceed what is permitted for the linked participant role.",
+          );
+        }
+      }
+      const inboxVersionTokenHash =
+        d.inboxVersionTokenHash !== null
+          ? d.inboxVersionTokenHash
+          : hashInboxVersionToken(deriveInboxVersionToken(d.deviceUid, tokenKey), tokenKey);
+      const scopesJson = JSON.stringify(d.scopes);
+      const existingId = lookupRowIdByUid(deviceMap, d.deviceUid);
+      if (existingId !== null) {
+        await db.system.mobile_devices.update(existingId, {
+          participantId,
+          mode: d.mode,
+          platform: d.platform,
+          deviceName: d.deviceName,
+          appVersion: d.appVersion,
+          publicKeySpkiB64: d.publicKeySpkiB64,
+          scopesJson,
+          accessTokenHash: d.accessTokenHash,
+          accessExpiresAt: d.accessExpiresAt,
+          refreshTokenHash: d.refreshTokenHash,
+          refreshExpiresAt: d.refreshExpiresAt,
+          inboxVersionTokenHash,
+          revokedAt: null,
+          lastSeenAt: d.lastSeenAt,
+        });
+        devicesUpdated += 1;
+      } else {
+        const created = await db.system.mobile_devices.create({
+          deviceUid: d.deviceUid,
+          participantId,
+          mode: d.mode,
+          platform: d.platform,
+          deviceName: d.deviceName,
+          appVersion: d.appVersion,
+          publicKeySpkiB64: d.publicKeySpkiB64,
+          scopesJson,
+          accessTokenHash: d.accessTokenHash,
+          accessExpiresAt: d.accessExpiresAt,
+          refreshTokenHash: d.refreshTokenHash,
+          refreshExpiresAt: d.refreshExpiresAt,
+          inboxVersionTokenHash,
+          lastSeenAt: d.lastSeenAt,
+          createdAt: nowIso,
+        });
+        deviceMap.push({ uid: d.deviceUid, rowId: created.id });
+        devicesCreated += 1;
+      }
+    }
+
+    await db.system.audit_events.create({
+      action: "workspace.migration_imported",
+      targetType: "workspace",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: "Imported encrypted migration bundle (counts only, no PII).",
+      createdAt: nowIso,
+    });
+
+    return {
+      ok: true,
+      congregationName: bundle.sourceSite.congregationName,
+      participantsCreated,
+      participantsUpdated,
+      weeksCreated,
+      weeksUpdated,
+      partsCreated,
+      partsUpdated,
+      devicesCreated,
+      devicesUpdated,
+      deferredModules: bundle.deferredModules,
+    };
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Shared Kingdom Hall Bridge (clm-hall-bridge/v1) workspace mutations
+// ---------------------------------------------------------------------------
+
+export interface CreateHallBridgePairingInput {
+  hallName: string;
+  hostPeerId: string;
+  hallUid?: string;
+}
+
+export const createHallBridgePairingCode = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: CreateHallBridgePairingInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const keys = readConfiguredKeys();
+    const tokenKey = keys.tokenKey;
+    if (!tokenKey || !keys.dataKey || !keys.keysDistinct) {
+      throw new HttpError(
+        503,
+        "keys_unavailable",
+        "Set distinct CLM_DATA_KEY and CLM_TOKEN_KEY before pairing a hall.",
+      );
+    }
+
+    const hallName = input.hallName.trim();
+    const hostPeerId = input.hostPeerId.trim().toLowerCase();
+    const rawHallUid = (input.hallUid ?? "").trim();
+    const hallUid = rawHallUid !== "" ? rawHallUid : `hall_${hostPeerId}`;
+
+    if (hallName.length < 2 || hallName.length > 120) {
+      throw new HttpError(422, "invalid_input", "Enter a Kingdom Hall name (2 to 120 characters).", "/hallName");
+    }
+    if (!isValidPeerId(hostPeerId)) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Peer ID must be lowercase letters, numbers, hyphens, or underscores (2–63 chars).",
+        "/hostPeerId",
+      );
+    }
+    if (!isValidBridgeId(hallUid)) {
+      throw new HttpError(422, "invalid_input", "Invalid hall ID format.", "/hallUid");
+    }
+
+    const rawToken = generateOpaqueToken();
+    const tokenHash = hashBridgePairingToken(rawToken, tokenKey);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    await db.system.hall_bridge_pairing_tokens.create({
+      tokenHash,
+      hallUid,
+      hallName,
+      hostPeerId,
+      createdByUserId: user.id,
+      expiresAt,
+    });
+
+    await db.system.audit_events.create({
+      action: "hall_bridge.pairing_created",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Created 15-minute pairing token for ${hallName}.`,
+      createdAt: new Date().toISOString(),
+    });
+
+    const baseUrl = home_url("/clm-hall-bridge/v1").replace(/\/+$/, "");
+    const pairingPayload = JSON.stringify({
+      protocol: BRIDGE_PROTOCOL,
+      hostBaseUrl: baseUrl,
+      hostPeerId,
+      hallUid,
+      hallName,
+      token: rawToken,
+    });
+
+    return {
+      ok: true,
+      hallUid,
+      hallName,
+      hostPeerId,
+      baseUrl,
+      token: rawToken,
+      pairingPayload,
+      expiresAt,
+    };
+  },
+);
+
+export interface RevokeHallBridgePeerInput {
+  peerId: string;
+}
+
+export const revokeHallBridgePeer = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: RevokeHallBridgePeerInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const peerId = input.peerId.trim();
+    if (!isValidPeerId(peerId)) {
+      throw new HttpError(422, "invalid_input", "Invalid peer ID.");
+    }
+
+    const rows = await db.system.hall_bridge_peers.list({
+      where: { peerId },
+      limit: 1,
+    });
+    const row = rows[0];
+    if (!row) {
+      throw new HttpError(404, "not_found", "Hall bridge peer not found.");
+    }
+
+    if (!row.revokedAt) {
+      await db.system.hall_bridge_peers.update(row.id, {
+        revokedAt: new Date().toISOString(),
+      });
+    }
+
+    await db.system.audit_events.create({
+      action: "hall_bridge.peer_revoked",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Disconnected hall bridge peer ${peerId}.`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return { ok: true, peerId };
+  },
+);
+
+export interface AssignHallDutyLocalGroupInput {
+  dutyKey: string;
+  localGroupLabel: string;
+}
+
+export const assignHallDutyLocalGroup = mutation(
+  { access: "admin", rateLimit: "60/min" },
+  async ({ db, user }, input: AssignHallDutyLocalGroupInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const dutyKey = input.dutyKey.trim();
+    const label = input.localGroupLabel.trim();
+    if (dutyKey.length < 10 || dutyKey.length > 32) {
+      throw new HttpError(422, "invalid_input", "Invalid duty key.");
+    }
+    if (label.length > 60) {
+      throw new HttpError(422, "invalid_input", "Keep the group label under 60 characters.");
+    }
+
+    const rows = await db.system.hall_bridge_duties.list({
+      where: { dutyKey },
+      limit: 1,
+    });
+    const row = rows[0];
+    if (!row) {
+      throw new HttpError(404, "not_found", "Hall duty row not found.");
+    }
+
+    await db.system.hall_bridge_duties.update(row.id, {
+      localGroupLabel: label === "" ? null : label,
+    });
+
+    return { ok: true, dutyKey, localGroupLabel: label === "" ? null : label };
+  },
+);
+
+export interface ReassignHallBridgeHolderInput {
+  resourceKind: string;
+  bridgeId: string;
+  newHolderPeerId: string;
+}
+
+export const reassignHallBridgeHolder = mutation(
+  { access: "admin", rateLimit: "60/min" },
+  async ({ db, user }, input: ReassignHallBridgeHolderInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const resourceKind = input.resourceKind.trim();
+    const bridgeId = input.bridgeId.trim();
+    const newHolderPeerId = input.newHolderPeerId.trim().toLowerCase();
+
+    if (!isValidBridgeId(bridgeId) || !isValidPeerId(newHolderPeerId)) {
+      throw new HttpError(422, "invalid_input", "Valid bridge ID and target peer ID are required.");
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (resourceKind === "card") {
+      const rows = await db.system.hall_bridge_cards.list({
+        where: { bridgeCardId: bridgeId },
+        limit: 1,
+      });
+      const row = rows[0];
+      if (!row) {
+        throw new HttpError(404, "not_found", "Shared maintenance card not found.");
+      }
+      await db.system.hall_bridge_cards.update(row.id, {
+        defaultHolderPeerId: newHolderPeerId,
+        rowVersion: row.rowVersion + 1,
+        updatedAtIso: nowIso,
+      });
+      await db.system.audit_events.create({
+        action: "hall_bridge.holder_reassigned",
+        targetType: "hall_bridge_card",
+        targetId: row.id,
+        actorUserId: user.id,
+        outcome: "ok",
+        summary: `Reassigned card ${row.code} to ${newHolderPeerId}.`,
+        createdAt: nowIso,
+      });
+      return {
+        ok: true,
+        resourceKind: "card",
+        bridgeId,
+        holderPeerId: newHolderPeerId,
+        rowVersion: row.rowVersion + 1,
+      };
+    }
+
+    if (resourceKind === "assignment") {
+      const rows = await db.system.hall_bridge_assignments.list({
+        where: { bridgeAssignmentId: bridgeId },
+        limit: 1,
+      });
+      const row = rows[0];
+      if (!row) {
+        throw new HttpError(404, "not_found", "Shared maintenance assignment not found.");
+      }
+      const previousHolder = row.holderPeerId !== newHolderPeerId ? row.holderPeerId : row.previousHolderPeerId;
+      await db.system.hall_bridge_assignments.update(row.id, {
+        holderPeerId: newHolderPeerId,
+        previousHolderPeerId: previousHolder,
+        rowVersion: row.rowVersion + 1,
+        updatedAtIso: nowIso,
+      });
+      await db.system.audit_events.create({
+        action: "hall_bridge.holder_reassigned",
+        targetType: "hall_bridge_assignment",
+        targetId: row.id,
+        actorUserId: user.id,
+        outcome: "ok",
+        summary: `Reassigned occurrence ${row.code} (${row.scheduledMonth}) to ${newHolderPeerId}.`,
+        createdAt: nowIso,
+      });
+      return {
+        ok: true,
+        resourceKind: "assignment",
+        bridgeId,
+        holderPeerId: newHolderPeerId,
+        rowVersion: row.rowVersion + 1,
+      };
+    }
+
+    throw new HttpError(422, "invalid_input", "resourceKind must be 'card' or 'assignment'.");
+  },
+);
+
+export interface JoinHallBridgeInput {
+  pairingPayload: string;
+  partnerPeerId: string;
+  partnerName: string;
+}
+
+export const joinHallBridge = mutation(
+  { access: "admin", rateLimit: "10/min" },
+  async ({ db, user }, input: JoinHallBridgeInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const keys = readConfiguredKeys();
+    const dataKey = keys.dataKey;
+    if (!dataKey || !keys.tokenKey || !keys.keysDistinct) {
+      throw new HttpError(
+        503,
+        "keys_unavailable",
+        "Set distinct CLM_DATA_KEY and CLM_TOKEN_KEY before joining a hall.",
+      );
+    }
+
+    const parsed = parsePairingPayload(input.pairingPayload);
+    if (!parsed) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Paste the complete https:// pairing JSON provided by the Hall Host.",
+        "/pairingPayload",
+      );
+    }
+
+    const partnerPeerId = input.partnerPeerId.trim().toLowerCase();
+    const partnerName = input.partnerName.trim();
+    if (!isValidPeerId(partnerPeerId) || partnerName.length < 2 || partnerName.length > 120) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a valid lowercase peer ID and congregation display name.",
+      );
+    }
+
+    const partnerBaseUrl = home_url("/clm-hall-bridge/v1").replace(/\/+$/, "");
+    const response = await fetch(`${parsed.hostBaseUrl}/pair/complete`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        token: parsed.token,
+        partnerPeerId,
+        partnerName,
+        partnerPlatform: "spacefast",
+        partnerBaseUrl,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new HttpError(
+        502,
+        "bridge_pair_failed",
+        `Hall Host rejected pairing (HTTP ${response.status}). Request a fresh pairing code.`,
+      );
+    }
+
+    const bodyRaw: unknown = await response.json();
+    if (typeof bodyRaw !== "object" || bodyRaw === null || Array.isArray(bodyRaw)) {
+      throw new HttpError(502, "bridge_pair_failed", "Hall Host returned invalid JSON.");
+    }
+    const body = bodyRaw as Record<string, unknown>;
+    const bridgeSecret = typeof body.bridgeSecret === "string" ? body.bridgeSecret.trim() : "";
+    if (bridgeSecret.length < 20) {
+      throw new HttpError(502, "bridge_pair_failed", "Hall Host did not return a valid shared secret.");
+    }
+
+    const secretEncrypted = encryptEnvelope(
+      bridgeSecret,
+      { purpose: BRIDGE_SECRET_PURPOSE, recordId: parsed.hostPeerId },
+      dataKey,
+    );
+
+    const existingRows = await db.system.hall_bridge_peers.list({
+      where: { peerId: parsed.hostPeerId },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    const hostPlatform = parsed.hostBaseUrl.includes("/wp-json/") ? "wordpress" : "spacefast";
+    if (existing) {
+      await db.system.hall_bridge_peers.update(existing.id, {
+        hallUid: parsed.hallUid,
+        hallName: parsed.hallName,
+        displayName: parsed.hallName,
+        role: "host",
+        platform: hostPlatform,
+        baseUrl: parsed.hostBaseUrl,
+        secretEncrypted,
+        revokedAt: null,
+      });
+    } else {
+      await db.system.hall_bridge_peers.create({
+        peerId: parsed.hostPeerId,
+        hallUid: parsed.hallUid,
+        hallName: parsed.hallName,
+        displayName: parsed.hallName,
+        role: "host",
+        platform: hostPlatform,
+        baseUrl: parsed.hostBaseUrl,
+        secretEncrypted,
+      });
+    }
+
+    await db.system.audit_events.create({
+      action: "hall_bridge.joined",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Joined shared hall ${parsed.hallName} (host: ${parsed.hostPeerId}).`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return {
+      ok: true,
+      hostPeerId: parsed.hostPeerId,
+      hallUid: parsed.hallUid,
+      hallName: parsed.hallName,
+    };
+  },
+);
+
+export interface SyncHallBridgeNowInput {
+  hostPeerId: string;
+}
+
+export const syncHallBridgeNow = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: SyncHallBridgeNowInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const keys = readConfiguredKeys();
+    const dataKey = keys.dataKey;
+    if (!dataKey || !keys.tokenKey || !keys.keysDistinct) {
+      throw new HttpError(503, "keys_unavailable", "Bridge keys are not configured.");
+    }
+
+    const hostPeerId = input.hostPeerId.trim().toLowerCase();
+    if (!isValidPeerId(hostPeerId)) {
+      throw new HttpError(422, "invalid_input", "Invalid host peer ID.");
+    }
+
+    const [peerRows, settingsRows] = await Promise.all([
+      db.system.hall_bridge_peers.list({ where: { peerId: hostPeerId }, limit: 1 }),
+      db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    ]);
+    const peer = peerRows[0];
+    if (!peer || peer.revokedAt || peer.role !== "host") {
+      throw new HttpError(404, "not_found", "Active host peer not found.");
+    }
+    const settings = settingsRows[0];
+    const localPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
+
+    const result = await pullChangesFromHost(db.system, peer, dataKey, localPeerId, decryptEnvelope);
+    return {
+      ok: true,
+      hostPeerId,
+      applied: result.applied,
+      skipped: result.skipped,
+      watermark: result.watermark,
+    };
+  },
+);
+
+export interface SyncHallRotaLinkInput {
+  rotaLinkUrl: string;
+  rotaKey?: string;
+}
+
+export const syncHallRotaLink = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: SyncHallRotaLinkInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const parsed = parseHallRotaLink(input.rotaLinkUrl, input.rotaKey);
+    if (!parsed) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Paste a valid https://.../clm/hall-rota/#k=<key> view-only link from WordPress.",
+        "/rotaLinkUrl",
+      );
+    }
+
+    const response = await fetch(parsed.endpointUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ key: parsed.key }),
+    });
+    if (!response.ok) {
+      throw new HttpError(
+        502,
+        "rota_link_failed",
+        `Could not read the view-only rota link (HTTP ${response.status}).`,
+      );
+    }
+
+    const dataRaw: unknown = await response.json();
+    if (typeof dataRaw !== "object" || dataRaw === null || Array.isArray(dataRaw)) {
+      throw new HttpError(502, "rota_link_failed", "The view-only rota link returned invalid JSON.");
+    }
+    const data = dataRaw as Record<string, unknown>;
+    const hostCongName = typeof data.congregation === "string" ? data.congregation : "host";
+    const hallUid = `hall_${slugifyPeerId(hostCongName)}`;
+    const weeksInput: unknown[] = Array.isArray(data.weeks) ? (data.weeks as unknown[]) : [];
+    const nowIso = new Date().toISOString();
+
+    const dutiesBatch: unknown[] = [];
+    for (let i = 0; i < weeksInput.length; i += 1) {
+      const w = weeksInput[i];
+      if (typeof w !== "object" || w === null || Array.isArray(w)) continue;
+      const week = w as Record<string, unknown>;
+      const weekStart = typeof week.weekStart === "string" ? week.weekStart.trim() : "";
+      if (weekStart === "") continue;
+      if (typeof week.cleaning === "string" && week.cleaning.trim() !== "") {
+        dutiesBatch.push({
+          weekStart,
+          duty: "cleaning",
+          holderPeerId: slugifyPeerId(week.cleaning),
+          rowVersion: 1,
+          updatedAt: nowIso,
+        });
+      }
+      if (typeof week.gardening === "string" && week.gardening.trim() !== "") {
+        dutiesBatch.push({
+          weekStart,
+          duty: "gardening",
+          holderPeerId: slugifyPeerId(week.gardening),
+          rowVersion: 1,
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    const appliedResult = await applyBridgeBatchToDb(db.system, hallUid, { hallDuties: dutiesBatch });
+    await db.system.audit_events.create({
+      action: "hall_bridge.rota_link_synced",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Synced ${appliedResult.applied} cleaning/gardening duties from legacy WP view-only link.`,
+      createdAt: nowIso,
+    });
+
+    return {
+      ok: true,
+      congregation: hostCongName,
+      applied: appliedResult.applied,
+      skipped: appliedResult.skipped,
+    };
+  },
+);
+
+

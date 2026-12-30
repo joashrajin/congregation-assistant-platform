@@ -1,5 +1,13 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
-import { findParticipantDisplayName } from "../../../lib/participant-lookup";
+import {
+  groupByWeekId,
+  type GroupedRecords,
+  type IndexedMeetingPart,
+} from "../../../lib/collections";
+import {
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../../../lib/participant-lookup";
 import {
   addMeetingPart,
   assignMeetingPart,
@@ -25,6 +33,9 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
     db.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
   ]);
 
+  const participantsById = indexParticipantsById(participants);
+  const partsByWeekId = groupByWeekId(parts) as GroupedRecords<IndexedMeetingPart>;
+  const emptyParts: IndexedMeetingPart[] = [];
   return (
     <>
       <h1>Meeting schedule</h1>
@@ -42,6 +53,12 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
         </Link>
         <Link className="pill-link" href="/workspace/devices">
           Mobile devices
+        </Link>
+        <Link className="pill-link" href="/workspace/hall">
+          Shared hall
+        </Link>
+        <Link className="pill-link" href="/workspace/import">
+          Import
         </Link>
       </nav>
 
@@ -114,7 +131,7 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
         ) : (
           <div className="card-list">
             {weeks.map((week) => {
-              const weekParts = parts.filter((pt) => pt.weekId === week.id);
+              const weekParts = partsByWeekId[String(week.id)] ?? emptyParts;
               return (
                 <article className="card" key={week.id}>
                   <div className="card-header">
@@ -129,8 +146,10 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
                   {weekParts.map((part) => {
                     const currentName =
                       part.assignedParticipantId !== null
-                        ? (findParticipantDisplayName(participants, part.assignedParticipantId) ??
-                          "Assigned")
+                        ? (lookupParticipantDisplayName(
+                            participantsById,
+                            part.assignedParticipantId,
+                          ) ?? "Assigned")
                         : "Unassigned";
                     return (
                       <div className="part-row" key={part.id}>

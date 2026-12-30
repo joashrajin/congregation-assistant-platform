@@ -40,14 +40,20 @@ describe("crypto envelope and token helpers", () => {
     restoreEnv();
   });
 
-  it("decodes 32-byte hex and base64 keys and rejects invalid ones", () => {
+  it("decodes 32-byte hex and base64 keys (with optional prefixes) and rejects invalid ones", () => {
     const raw = randomBytes(32);
     expect(decodeKeyMaterial(raw.toString("hex"))?.equals(raw)).toBe(true);
+    expect(decodeKeyMaterial(`hex:${raw.toString("hex")}`)?.equals(raw)).toBe(true);
     expect(decodeKeyMaterial(`  ${raw.toString("base64")}  `)?.equals(raw)).toBe(true);
+    expect(decodeKeyMaterial(`base64:${raw.toString("base64")}`)?.equals(raw)).toBe(true);
     expect(decodeKeyMaterial("")).toBeNull();
     expect(decodeKeyMaterial(undefined)).toBeNull();
     expect(decodeKeyMaterial("short")).toBeNull();
+    expect(decodeKeyMaterial("hex:short")).toBeNull();
+    expect(decodeKeyMaterial("base64:short")).toBeNull();
     expect(decodeKeyMaterial(randomBytes(16).toString("hex"))).toBeNull();
+    expect(decodeKeyMaterial("this-is-not-a-valid-32-byte-base64-secret!!!")).toBeNull();
+    expect(decodeKeyMaterial(`base64:${raw.toString("base64").slice(0, -1)}`)).toBeNull();
   });
 
   it("round-trips AES-256-GCM envelopes with HKDF and context-bound AAD", () => {

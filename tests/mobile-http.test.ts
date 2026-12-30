@@ -1,0 +1,764 @@
+import { createSign, generateKeyPairSync, randomBytes as realRandomBytes } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Db, RouteRequest, RouteResponse } from "spacepress/server";
+
+function parseResponseBody(res: RouteResponse | null | undefined): Record<string, unknown> {
+  if (!res || !("body" in res) || typeof res.body !== "string") {
+    return {};
+  }
+  return JSON.parse(res.body) as Record<string, unknown>;
+}
+
+const mockState = vi.hoisted(() => ({
+  nextPruneRoll: 200 as number | null,
+}));
+
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return {
+    ...actual,
+    randomBytes: (size: number) => {
+      if (size === 1 && mockState.nextPruneRoll !== null) {
+        return Buffer.from([mockState.nextPruneRoll]);
+      }
+      return actual.randomBytes(size);
+    },
+  };
+});
+
+import {
+  MOBILE_LAST_SEEN_THROTTLE_MS,
+  MOBILE_NONCE_PRUNE_BATCH_SIZE,
+  authenticateMobileRequest,
+  pruneExpiredMobileNonces,
+} from "../sp/lib/mobile-http";
+import {
+  MOBILE_NEVER_EXPIRES_ISO,
+  buildCanonicalRequest,
+  hashMobileSecret,
+} from "../sp/lib/mobile-auth";
+import { POST as tokenRefreshPost } from "../sp/app/clm-mobile/v1/token/refresh/route";
+import { POST as disconnectPost } from "../sp/app/clm-mobile/v1/disconnect/route";
+import { GET as scheduleGet } from "../sp/app/clm-mobile/v1/schedule/route";
+
+class MockHttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+interface DeviceRow {
+  id: number;
+  deviceUid: string;
+  participantId: number;
+  mode: "participant" | "admin";
+  platform: "android" | "web";
+  deviceName: string;
+  appVersion: string;
+  publicKeySpkiB64: string;
+  scopesJson: string;
+  accessTokenHash: string;
+  accessExpiresAt: string;
+  refreshTokenHash: string;
+  refreshExpiresAt: string;
+  inboxVersionTokenHash: string;
+  revokedAt: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+}
+
+interface ParticipantRow {
+  id: number;
+  participantUid: string;
+  displayName: string;
+  roleKind: "publisher" | "group_overseer" | "ministerial_servant" | "elder" | "secretary" | "coordinator";
+  active: boolean;
+  privacyNoticeRevisionAck: number;
+}
+
+interface NonceRow {
+  id: number;
+  deviceUid: string;
+  nonceHash: string;
+  expiresAt: string;
+}
+
+function makeQuery(entries: [string, string][] = []) {
+  const map = new Map(entries);
+  return {
+    entries: () => entries,
+    get: (key: string) => map.get(key) ?? null,
+  };
+}
+
+function makeMockDb(initial: {
+  devices?: DeviceRow[];
+  participants?: ParticipantRow[];
+  nonces?: NonceRow[];
+  onNonceCreate?: () => void;
+  onNonceList?: () => void;
+  onNoncePurge?: (id: number) => void;
+}) {
+  const devices: DeviceRow[] = [...(initial.devices ?? [])];
+  const participants: ParticipantRow[] = [...(initial.participants ?? [])];
+  const nonces: NonceRow[] = [...(initial.nonces ?? [])];
+  const auditEvents: Record<string, unknown>[] = [];
+  let nextNonceId = nonces.reduce((max, row) => Math.max(max, row.id), 0) + 1;
+
+  // Track sequential database waves: calls started within the same microtask tick
+  // (e.g. inside Promise.all) share one wave.
+  const waves: string[][] = [];
+  let currentWave: string[] | null = null;
+  let deviceUpdateCalls = 0;
+  let nonceDeleteCalls = 0;
+  let noncePurgeCalls = 0;
+
+  function recordOp<T>(label: string, fn: () => T): Promise<T> {
+    if (!currentWave) {
+      currentWave = [];
+      waves.push(currentWave);
+      queueMicrotask(() => {
+        currentWave = null;
+      });
+    }
+    currentWave.push(label);
+    return new Promise<T>((resolve, reject) => {
+      queueMicrotask(() => {
+        try {
+          resolve(fn());
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+  }
+
+  const db = {
+    system: {
+      mobile_devices: {
+        list: (opts?: { where?: { deviceUid?: string }; limit?: number }) =>
+          recordOp("mobile_devices.list", () => {
+            let rows = devices;
+            if (opts?.where?.deviceUid !== undefined) {
+              rows = rows.filter((d) => d.deviceUid === opts.where?.deviceUid);
+            }
+            return opts?.limit !== undefined ? rows.slice(0, opts.limit) : rows;
+          }),
+        update: (id: number, patch: Partial<DeviceRow>) =>
+          recordOp("mobile_devices.update", () => {
+            deviceUpdateCalls += 1;
+            const row = devices.find((d) => d.id === id);
+            if (!row) {
+              throw new MockHttpError(404, "not_found", "Device not found");
+            }
+            Object.assign(row, patch);
+            return { ...row };
+          }),
+      },
+      mobile_request_nonces: {
+        list: (opts?: {
+          where?: { deviceUid?: string; nonceHash?: string; expiresAt?: { lt?: string } };
+          limit?: number;
+        }) =>
+          recordOp("mobile_request_nonces.list", () => {
+            if (initial.onNonceList) {
+              initial.onNonceList();
+            }
+            let rows = nonces;
+            const where = opts?.where;
+            if (where?.deviceUid !== undefined) {
+              rows = rows.filter((n) => n.deviceUid === where.deviceUid);
+            }
+            if (where?.nonceHash !== undefined) {
+              rows = rows.filter((n) => n.nonceHash === where.nonceHash);
+            }
+            if (where?.expiresAt?.lt !== undefined) {
+              const cutoff = where.expiresAt.lt;
+              rows = rows.filter((n) => n.expiresAt < cutoff);
+            }
+            return opts?.limit !== undefined ? rows.slice(0, opts.limit) : rows;
+          }),
+        create: (data: { deviceUid: string; nonceHash: string; expiresAt: string }) =>
+          recordOp("mobile_request_nonces.create", () => {
+            if (initial.onNonceCreate) {
+              initial.onNonceCreate();
+            }
+            const exists = nonces.some(
+              (n) => n.deviceUid === data.deviceUid && n.nonceHash === data.nonceHash,
+            );
+            if (exists) {
+              throw new MockHttpError(
+                409,
+                "unique_violation",
+                "A row with this deviceUid/nonceHash already exists",
+              );
+            }
+            const row: NonceRow = {
+              id: nextNonceId++,
+              deviceUid: data.deviceUid,
+              nonceHash: data.nonceHash,
+              expiresAt: data.expiresAt,
+            };
+            nonces.push(row);
+            return { ...row };
+          }),
+        delete: (id: number) =>
+          recordOp("mobile_request_nonces.delete", () => {
+            nonceDeleteCalls += 1;
+            const row = nonces.find((n) => n.id === id);
+            if (!row) throw new MockHttpError(404, "not_found", "Nonce not found");
+            return { ...row };
+          }),
+        purge: (id: number) =>
+          recordOp("mobile_request_nonces.purge", () => {
+            noncePurgeCalls += 1;
+            if (initial.onNoncePurge) {
+              initial.onNoncePurge(id);
+            }
+            const idx = nonces.findIndex((n) => n.id === id);
+            if (idx === -1) {
+              throw new MockHttpError(404, "not_found", "Nonce not found");
+            }
+            const [removed] = nonces.splice(idx, 1);
+            return removed;
+          }),
+      },
+      participants: {
+        get: (id: number) =>
+          recordOp("participants.get", () => {
+            const row = participants.find((p) => p.id === id);
+            return row ? { ...row } : null;
+          }),
+        list: () => recordOp("participants.list", () => participants.map((p) => ({ ...p }))),
+      },
+      audit_events: {
+        create: (data: Record<string, unknown>) =>
+          recordOp("audit_events.create", () => {
+            auditEvents.push(data);
+            return data;
+          }),
+      },
+      workspace_settings: {
+        list: () => recordOp("workspace_settings.list", () => []),
+      },
+      meeting_weeks: {
+        list: () => recordOp("meeting_weeks.list", () => []),
+      },
+      meeting_parts: {
+        list: () => recordOp("meeting_parts.list", () => []),
+      },
+    },
+  } as unknown as Db;
+
+  return {
+    db,
+    devices,
+    nonces,
+    auditEvents,
+    waves,
+    getDeviceUpdateCalls: () => deviceUpdateCalls,
+    getNonceDeleteCalls: () => nonceDeleteCalls,
+    getNoncePurgeCalls: () => noncePurgeCalls,
+  };
+}
+
+function makeSignedRequestFixture(opts: {
+  method?: string;
+  routePath?: string;
+  tokenKey: Buffer;
+  isRefresh?: boolean;
+  nonce?: string;
+  lastSeenAt?: string | null;
+  scopes?: string[];
+  participantActive?: boolean;
+  participantRoleKind?: ParticipantRow["roleKind"];
+  queryEntries?: [string, string][];
+  body?: string;
+}) {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const publicKeySpkiB64 = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const accessToken = realRandomBytes(32).toString("base64url");
+  const refreshToken = realRandomBytes(32).toString("base64url");
+  const method = opts.method ?? "GET";
+  const routePath = opts.routePath ?? "/clm-mobile/v1/schedule";
+  const token = opts.isRefresh ? refreshToken : accessToken;
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = opts.nonce ?? `nonce_${realRandomBytes(12).toString("hex")}`;
+  const body = opts.body ?? "";
+  const queryEntries = opts.queryEntries ?? [];
+  const queryObj: Record<string, string> = {};
+  for (const [k, v] of queryEntries) {
+    queryObj[k] = v;
+  }
+
+  const canonical = buildCanonicalRequest({
+    method,
+    route: routePath,
+    query: queryObj,
+    body,
+    timestamp,
+    nonce,
+    token,
+  });
+  const signer = createSign("sha256");
+  signer.update(canonical, "utf8");
+  const signature = signer.sign(privateKey).toString("base64url");
+
+  const device: DeviceRow = {
+    id: 10,
+    deviceUid: "dev_test_001",
+    participantId: 42,
+    mode: "participant",
+    platform: "android",
+    deviceName: "Pixel Test",
+    appVersion: "1.0.0",
+    publicKeySpkiB64,
+    scopesJson: JSON.stringify(opts.scopes ?? ["schedule:read", "assignments:self"]),
+    accessTokenHash: hashMobileSecret("mobile.access", accessToken, opts.tokenKey),
+    accessExpiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    refreshTokenHash: hashMobileSecret("mobile.refresh", refreshToken, opts.tokenKey),
+    refreshExpiresAt: MOBILE_NEVER_EXPIRES_ISO,
+    inboxVersionTokenHash: "0".repeat(64),
+    revokedAt: null,
+    lastSeenAt: opts.lastSeenAt === undefined ? new Date().toISOString() : opts.lastSeenAt,
+    createdAt: new Date(Date.now() - 3600_000).toISOString(),
+  };
+
+  const participant: ParticipantRow = {
+    id: 42,
+    participantUid: "prt_test_042",
+    displayName: "Test Publisher",
+    roleKind: opts.participantRoleKind ?? "coordinator",
+    active: opts.participantActive ?? true,
+    privacyNoticeRevisionAck: 1,
+  };
+
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    "x-clm-device-id": device.deviceUid,
+    "x-clm-timestamp": timestamp,
+    "x-clm-nonce": nonce,
+    "x-clm-signature": signature,
+  };
+
+  return {
+    device,
+    participant,
+    headers,
+    query: makeQuery(queryEntries),
+    body,
+    method,
+    routePath,
+  };
+}
+
+describe("authenticateMobileRequest query waves, replay protection, throttling, and lazy pruning", () => {
+  const originalDataKey = process.env.CLM_DATA_KEY;
+  const originalTokenKey = process.env.CLM_TOKEN_KEY;
+  const dataKey = realRandomBytes(32);
+  const tokenKey = realRandomBytes(32);
+
+  beforeEach(() => {
+    process.env.CLM_DATA_KEY = dataKey.toString("base64");
+    process.env.CLM_TOKEN_KEY = tokenKey.toString("base64");
+    mockState.nextPruneRoll = 200; // disable random prune unless explicitly enabled by test
+  });
+
+  afterEach(() => {
+    mockState.nextPruneRoll = null;
+    if (originalDataKey === undefined) {
+      delete process.env.CLM_DATA_KEY;
+    } else {
+      process.env.CLM_DATA_KEY = originalDataKey;
+    }
+    if (originalTokenKey === undefined) {
+      delete process.env.CLM_TOKEN_KEY;
+    } else {
+      process.env.CLM_TOKEN_KEY = originalTokenKey;
+    }
+  });
+
+  it("executes in 2 sequential DB waves when lastSeenAt is fresh and skips mobile_devices.update", async () => {
+    const freshLastSeen = new Date(Date.now() - 60_000).toISOString();
+    const fixture = makeSignedRequestFixture({ tokenKey, lastSeenAt: freshLastSeen });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const result = await authenticateMobileRequest({
+      method: fixture.method,
+      routePath: fixture.routePath,
+      headers: fixture.headers,
+      query: fixture.query,
+      body: fixture.body,
+      db: mock.db,
+      requiredScopes: ["schedule:read"],
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mock.waves).toEqual([
+      ["mobile_devices.list"],
+      ["mobile_request_nonces.create", "participants.get"],
+    ]);
+    expect(mock.getDeviceUpdateCalls()).toBe(0);
+    expect(mock.devices[0]?.lastSeenAt).toBe(freshLastSeen);
+    expect(mock.nonces).toHaveLength(1);
+  });
+
+  it("executes in 3 sequential DB waves when lastSeenAt is null or stale (>= 5 minutes)", async () => {
+    for (const lastSeenAt of [
+      null,
+      new Date(Date.now() - MOBILE_LAST_SEEN_THROTTLE_MS - 1000).toISOString(),
+    ]) {
+      const fixture = makeSignedRequestFixture({ tokenKey, lastSeenAt });
+      const mock = makeMockDb({
+        devices: [fixture.device],
+        participants: [fixture.participant],
+      });
+
+      const result = await authenticateMobileRequest({
+        method: fixture.method,
+        routePath: fixture.routePath,
+        headers: fixture.headers,
+        query: fixture.query,
+        body: fixture.body,
+        db: mock.db,
+        requiredScopes: ["schedule:read"],
+      });
+
+      expect(result.ok).toBe(true);
+      expect(mock.waves).toEqual([
+        ["mobile_devices.list"],
+        ["mobile_request_nonces.create", "participants.get"],
+        ["mobile_devices.update"],
+      ]);
+      expect(mock.getDeviceUpdateCalls()).toBe(1);
+      expect(mock.devices[0]?.lastSeenAt).not.toBeNull();
+    }
+  });
+
+  it("executes GET /clm-mobile/v1/schedule in 3 total sequential DB waves when lastSeenAt is fresh", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/schedule",
+      lastSeenAt: new Date(Date.now() - 30_000).toISOString(),
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const request = {
+      headers: fixture.headers,
+      query: fixture.query,
+      body: fixture.body,
+    } as unknown as RouteRequest;
+
+    const response = await scheduleGet(request, { db: mock.db } as never);
+    expect(response.status).toBe(200);
+    expect(mock.waves).toHaveLength(3);
+    expect(mock.waves[0]).toEqual(["mobile_devices.list"]);
+    expect(mock.waves[1]).toEqual(["mobile_request_nonces.create", "participants.get"]);
+    expect(mock.waves[2]).toEqual([
+      "workspace_settings.list",
+      "meeting_weeks.list",
+      "meeting_parts.list",
+      "participants.list",
+    ]);
+  });
+
+  it("rejects sequential and concurrent replayed nonces with 401 clm_mobile_replay without duplicate rows", async () => {
+    const fixture = makeSignedRequestFixture({ tokenKey });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const [first, second] = await Promise.all([
+      authenticateMobileRequest({
+        method: fixture.method,
+        routePath: fixture.routePath,
+        headers: fixture.headers,
+        query: fixture.query,
+        body: fixture.body,
+        db: mock.db,
+        requiredScopes: ["schedule:read"],
+      }),
+      authenticateMobileRequest({
+        method: fixture.method,
+        routePath: fixture.routePath,
+        headers: fixture.headers,
+        query: fixture.query,
+        body: fixture.body,
+        db: mock.db,
+        requiredScopes: ["schedule:read"],
+      }),
+    ]);
+
+    const outcomes = [first, second];
+    expect(outcomes.filter((r) => r.ok)).toHaveLength(1);
+    const rejected = outcomes.find((r) => !r.ok);
+    expect(rejected?.error?.status).toBe(401);
+    expect(parseResponseBody(rejected?.error)).toMatchObject({
+      code: "clm_mobile_replay",
+    });
+    expect(mock.nonces).toHaveLength(1);
+
+    // Sequential replay also returns 401 clm_mobile_replay
+    const third = await authenticateMobileRequest({
+      method: fixture.method,
+      routePath: fixture.routePath,
+      headers: fixture.headers,
+      query: fixture.query,
+      body: fixture.body,
+      db: mock.db,
+      requiredScopes: ["schedule:read"],
+    });
+    expect(third.ok).toBe(false);
+    expect(third.error?.status).toBe(401);
+    expect(parseResponseBody(third.error)).toMatchObject({
+      code: "clm_mobile_replay",
+    });
+    expect(mock.nonces).toHaveLength(1);
+  });
+
+  it("rethrows non-unique_violation errors from mobile_request_nonces.create", async () => {
+    const fixture = makeSignedRequestFixture({ tokenKey });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+      onNonceCreate: () => {
+        throw new MockHttpError(500, "db_unavailable", "Database connection lost");
+      },
+    });
+
+    await expect(
+      authenticateMobileRequest({
+        method: fixture.method,
+        routePath: fixture.routePath,
+        headers: fixture.headers,
+        query: fixture.query,
+        body: fixture.body,
+        db: mock.db,
+        requiredScopes: ["schedule:read"],
+      }),
+    ).rejects.toThrow("Database connection lost");
+  });
+
+  it("preserves exact error precedence: replay (401) > inactive participant (403) > scope denied (403)", async () => {
+    // 1. Replay + missing scope + inactive participant -> first hits inactive participant, replay hits 401
+    const replayFixture = makeSignedRequestFixture({
+      tokenKey,
+      scopes: ["assignments:self"],
+      participantRoleKind: "publisher",
+      participantActive: false,
+    });
+    const replayMock = makeMockDb({
+      devices: [replayFixture.device],
+      participants: [replayFixture.participant],
+    });
+    // First call consumes nonce (fails inactive participant check before scope clamping)
+    const firstRes = await authenticateMobileRequest({
+      method: replayFixture.method,
+      routePath: replayFixture.routePath,
+      headers: replayFixture.headers,
+      query: replayFixture.query,
+      body: replayFixture.body,
+      db: replayMock.db,
+      requiredScopes: ["schedule:swap"],
+    });
+    expect(firstRes.ok).toBe(false);
+    expect(firstRes.error?.status).toBe(403);
+    expect(parseResponseBody(firstRes.error)).toMatchObject({
+      code: "clm_participant_required",
+    });
+
+    // Second call with same nonce hits replay FIRST despite missing scope and inactive participant
+    const secondRes = await authenticateMobileRequest({
+      method: replayFixture.method,
+      routePath: replayFixture.routePath,
+      headers: replayFixture.headers,
+      query: replayFixture.query,
+      body: replayFixture.body,
+      db: replayMock.db,
+      requiredScopes: ["schedule:swap"],
+    });
+    expect(secondRes.ok).toBe(false);
+    expect(secondRes.error?.status).toBe(401);
+    expect(parseResponseBody(secondRes.error)).toMatchObject({
+      code: "clm_mobile_replay",
+    });
+
+    // 2. Active publisher with stored schedule:swap scope -> clamped out -> 403 clm_mobile_scope_denied
+    const scopeFixture = makeSignedRequestFixture({
+      tokenKey,
+      scopes: ["schedule:swap", "assignments:self"],
+      participantRoleKind: "publisher",
+      participantActive: true,
+    });
+    const scopeMock = makeMockDb({
+      devices: [scopeFixture.device],
+      participants: [scopeFixture.participant],
+    });
+    const scopeRes = await authenticateMobileRequest({
+      method: scopeFixture.method,
+      routePath: scopeFixture.routePath,
+      headers: scopeFixture.headers,
+      query: scopeFixture.query,
+      body: scopeFixture.body,
+      db: scopeMock.db,
+      requiredScopes: ["schedule:swap"],
+    });
+    expect(scopeRes.ok).toBe(false);
+    expect(scopeRes.error?.status).toBe(403);
+    expect(parseResponseBody(scopeRes.error)).toMatchObject({
+      code: "clm_mobile_scope_denied",
+    });
+  });
+
+  it("performs only 1 mobile_devices.update in POST /clm-mobile/v1/token/refresh", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "POST",
+      routePath: "/clm-mobile/v1/token/refresh",
+      isRefresh: true,
+      lastSeenAt: null, // even with null lastSeenAt, auth must skip update
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const request = {
+      headers: fixture.headers,
+      query: fixture.query,
+      body: fixture.body,
+    } as unknown as RouteRequest;
+
+    const response = await tokenRefreshPost(request, { db: mock.db } as never);
+    expect(response.status).toBe(200);
+    expect(mock.getDeviceUpdateCalls()).toBe(1);
+    expect(mock.devices[0]?.lastSeenAt).not.toBeNull();
+  });
+
+  it("performs only 1 mobile_devices.update in POST /clm-mobile/v1/disconnect and records revokedAt + lastSeenAt", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "POST",
+      routePath: "/clm-mobile/v1/disconnect",
+      lastSeenAt: null, // even with null lastSeenAt, auth must skip update
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const request = {
+      headers: fixture.headers,
+      query: fixture.query,
+      body: fixture.body,
+    } as unknown as RouteRequest;
+
+    const response = await disconnectPost(request, { db: mock.db } as never);
+    expect(response.status).toBe(200);
+    expect(mock.getDeviceUpdateCalls()).toBe(1);
+    expect(mock.devices[0]?.revokedAt).not.toBeNull();
+    expect(mock.devices[0]?.lastSeenAt).not.toBeNull();
+  });
+
+  it("permanently purges expired nonces in batches of at most 20 and leaves unexpired nonces untouched", async () => {
+    const nowIso = "2026-12-29T18:00:00.000Z";
+    const seedNonces: NonceRow[] = [];
+    for (let i = 1; i <= 25; i += 1) {
+      seedNonces.push({
+        id: i,
+        deviceUid: "dev_test_001",
+        nonceHash: `expired_${i}`.padEnd(32, "0"),
+        expiresAt: "2026-12-29T17:00:00.000Z",
+      });
+    }
+    for (let i = 26; i <= 30; i += 1) {
+      seedNonces.push({
+        id: i,
+        deviceUid: "dev_test_001",
+        nonceHash: `fresh_${i}`.padEnd(32, "0"),
+        expiresAt: "2026-12-29T19:00:00.000Z",
+      });
+    }
+
+    const mock = makeMockDb({ nonces: seedNonces });
+    const purgedCount = await pruneExpiredMobileNonces(mock.db, nowIso);
+
+    expect(purgedCount).toBe(MOBILE_NONCE_PRUNE_BATCH_SIZE);
+    expect(mock.getNoncePurgeCalls()).toBe(20);
+    expect(mock.getNonceDeleteCalls()).toBe(0);
+    // 5 expired + 5 fresh remain
+    expect(mock.nonces).toHaveLength(10);
+    expect(mock.nonces.filter((n) => n.expiresAt >= nowIso)).toHaveLength(5);
+
+    // Second pass purges remaining 5 expired rows and leaves all 5 unexpired rows
+    const secondPurged = await pruneExpiredMobileNonces(mock.db, nowIso);
+    expect(secondPurged).toBe(5);
+    expect(mock.nonces).toHaveLength(5);
+    expect(mock.nonces.every((n) => n.expiresAt >= nowIso)).toBe(true);
+  });
+
+  it("runs lazy pruning when random roll < 10 and never fails authentication on prune errors", async () => {
+    mockState.nextPruneRoll = 3; // < 10 triggers lazy pruning
+    const fixture = makeSignedRequestFixture({ tokenKey });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+      nonces: [
+        {
+          id: 1,
+          deviceUid: "dev_old",
+          nonceHash: "a".repeat(64),
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      ],
+    });
+
+    const okRes = await authenticateMobileRequest({
+      method: fixture.method,
+      routePath: fixture.routePath,
+      headers: fixture.headers,
+      query: fixture.query,
+      body: fixture.body,
+      db: mock.db,
+      requiredScopes: ["schedule:read"],
+    });
+    expect(okRes.ok).toBe(true);
+    expect(mock.getNoncePurgeCalls()).toBe(1);
+    expect(mock.getNonceDeleteCalls()).toBe(0);
+    // Only the newly created nonce remains
+    expect(mock.nonces).toHaveLength(1);
+
+    // Now simulate a prune list failure: auth must still succeed
+    const fixture2 = makeSignedRequestFixture({ tokenKey });
+    const failingPruneMock = makeMockDb({
+      devices: [fixture2.device],
+      participants: [fixture2.participant],
+      onNonceList: () => {
+        throw new Error("Simulated prune failure");
+      },
+    });
+    const resilientRes = await authenticateMobileRequest({
+      method: fixture2.method,
+      routePath: fixture2.routePath,
+      headers: fixture2.headers,
+      query: fixture2.query,
+      body: fixture2.body,
+      db: failingPruneMock.db,
+      requiredScopes: ["schedule:read"],
+    });
+    expect(resilientRes.ok).toBe(true);
+  });
+});

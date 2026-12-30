@@ -30,22 +30,42 @@ export interface CryptoSelfTestResult {
   roundTripVerified: boolean;
 }
 
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function decodeStrictBase64Key(payload: string): Buffer | null {
+  if (!BASE64_PATTERN.test(payload)) {
+    return null;
+  }
+  const buf = Buffer.from(payload, "base64");
+  if (buf.length !== 32) {
+    return null;
+  }
+  const reencoded = buf.toString("base64") as string;
+  return reencoded === payload ? buf : null;
+}
+
 export function decodeKeyMaterial(raw: string | undefined): Buffer | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (trimmed === "") return null;
+
+  if (trimmed.startsWith("hex:")) {
+    const hexPayload = trimmed.slice(4);
+    if (!HEX_KEY_PATTERN.test(hexPayload)) return null;
+    const hexBuf = Buffer.from(hexPayload, "hex");
+    return hexBuf.length === 32 ? hexBuf : null;
+  }
+
+  if (trimmed.startsWith("base64:")) {
+    return decodeStrictBase64Key(trimmed.slice(7));
+  }
 
   if (HEX_KEY_PATTERN.test(trimmed)) {
     const hexBuf = Buffer.from(trimmed, "hex");
     return hexBuf.length === 32 ? hexBuf : null;
   }
 
-  const b64Buf = Buffer.from(trimmed, "base64");
-  if (b64Buf.length === 32) {
-    return b64Buf;
-  }
-
-  return null;
+  return decodeStrictBase64Key(trimmed);
 }
 
 export function readConfiguredKeys(): ConfiguredKeys {

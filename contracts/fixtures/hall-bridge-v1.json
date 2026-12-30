@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "protocol": "clm-hall-bridge/v1",
+  "hall": {
+    "hallUid": "hall_mhill_001",
+    "name": "Mhill Kingdom Hall",
+    "hostPeerId": "mhill",
+    "watermark": "2026-12-28T15:30:00Z"
+  },
+  "peers": [
+    {
+      "peerId": "mhill",
+      "name": "Mhill",
+      "role": "host",
+      "platform": "wordpress"
+    },
+    {
+      "peerId": "ptn-south",
+      "name": "Ptn South",
+      "role": "partner",
+      "platform": "spacefast"
+    }
+  ],
+  "hallDuties": [
+    {
+      "weekStart": "2026-12-28",
+      "duty": "cleaning",
+      "holderPeerId": "mhill",
+      "rowVersion": 1,
+      "updatedAt": "2026-12-20T09:00:00Z"
+    },
+    {
+      "weekStart": "2026-12-28",
+      "duty": "gardening",
+      "holderPeerId": "ptn-south",
+      "rowVersion": 2,
+      "updatedAt": "2026-12-22T14:15:00Z"
+    },
+    {
+      "weekStart": "2027-01-04",
+      "duty": "cleaning",
+      "holderPeerId": "ptn-south",
+      "rowVersion": 1,
+      "updatedAt": "2026-12-20T09:00:00Z"
+    }
+  ],
+  "maintenanceCards": [
+    {
+      "bridgeCardId": "mc_tic_el_1",
+      "code": "TIC-EL-1",
+      "title": "Lighting",
+      "category": "electrical",
+      "frequencyMonths": 12,
+      "scheduledMonths": [12],
+      "isHighRisk": true,
+      "defaultHolderPeerId": "ptn-south",
+      "reminders": [
+        "Turn off the circuit breaker before replacing fixtures."
+      ],
+      "checklist": [
+        {
+          "heading": "INTERIOR LIGHTING",
+          "items": [
+            {
+              "id": "s1-i1",
+              "text": "Test all auditorium lights and replace flickering bulbs."
+            },
+            {
+              "id": "s1-i2",
+              "text": "Clean light fixture covers and inspect wiring."
+            }
+          ],
+          "notes": [
+            "Check ladder stability before starting."
+          ]
+        }
+      ],
+      "active": true,
+      "sortOrder": 10,
+      "rowVersion": 2,
+      "updatedAt": "2026-12-26T10:00:00Z"
+    },
+    {
+      "bridgeCardId": "mc_tic_bm_2",
+      "code": "TIC-BM-2",
+      "title": "Carpets & Mats",
+      "category": "building",
+      "frequencyMonths": 6,
+      "scheduledMonths": [6, 12],
+      "isHighRisk": false,
+      "defaultHolderPeerId": "mhill",
+      "reminders": [],
+      "checklist": [
+        {
+          "heading": "CARPETS",
+          "items": [
+            {
+              "id": "c1-i1",
+              "text": "Inspect carpet edges and entrance mats for wear or trip hazards."
+            }
+          ],
+          "notes": []
+        }
+      ],
+      "active": true,
+      "sortOrder": 20,
+      "rowVersion": 1,
+      "updatedAt": "2026-12-01T08:00:00Z"
+    }
+  ],
+  "maintenanceAssignments": [
+    {
+      "bridgeAssignmentId": "ma_2026_12_el1",
+      "bridgeCardId": "mc_tic_el_1",
+      "code": "TIC-EL-1",
+      "scheduledMonth": "2026-12",
+      "dueDate": "2026-12-31",
+      "holderPeerId": "ptn-south",
+      "previousHolderPeerId": "mhill",
+      "status": "in_progress",
+      "checklistState": {
+        "s1-i1": {
+          "status": "done",
+          "updatedAt": "2026-12-28T11:20:00Z"
+        }
+      },
+      "completedDate": null,
+      "durationMinutes": null,
+      "volunteerCount": null,
+      "repairNotes": "",
+      "completedAt": null,
+      "recordedAt": null,
+      "rowVersion": 3,
+      "updatedAt": "2026-12-28T11:20:00Z"
+    },
+    {
+      "bridgeAssignmentId": "ma_2026_12_bm2",
+      "bridgeCardId": "mc_tic_bm_2",
+      "code": "TIC-BM-2",
+      "scheduledMonth": "2026-12",
+      "dueDate": "2026-12-31",
+      "holderPeerId": "mhill",
+      "previousHolderPeerId": null,
+      "status": "completed",
+      "checklistState": {
+        "c1-i1": {
+          "status": "done",
+          "updatedAt": "2026-12-27T16:45:00Z"
+        }
+      },
+      "completedDate": "2026-12-27",
+      "durationMinutes": 45,
+      "volunteerCount": 2,
+      "repairNotes": "Main entrance mat edge needs adhesive strip next month.",
+      "completedAt": "2026-12-27T16:50:00Z",
+      "recordedAt": null,
+      "rowVersion": 2,
+      "updatedAt": "2026-12-27T16:50:00Z"
+    }
+  ],
+  "syncPushExample": {
+    "hallUid": "hall_mhill_001",
+    "watermark": "2026-12-28T15:30:00Z",
+    "hallDuties": [
+      {
+        "weekStart": "2027-01-04",
+        "duty": "cleaning",
+        "holderPeerId": "ptn-south",
+        "rowVersion": 1,
+        "updatedAt": "2026-12-20T09:00:00Z"
+      }
+    ],
+    "maintenanceCards": [],
+    "maintenanceAssignments": [
+      {
+        "bridgeAssignmentId": "ma_2026_12_el1",
+        "bridgeCardId": "mc_tic_el_1",
+        "code": "TIC-EL-1",
+        "scheduledMonth": "2026-12",
+        "dueDate": "2026-12-31",
+        "holderPeerId": "ptn-south",
+        "previousHolderPeerId": "mhill",
+        "status": "in_progress",
+        "checklistState": {
+          "s1-i1": {
+            "status": "done",
+            "updatedAt": "2026-12-28T11:20:00Z"
+          }
+        },
+        "completedDate": null,
+        "durationMinutes": null,
+        "volunteerCount": null,
+        "repairNotes": "",
+        "completedAt": null,
+        "recordedAt": null,
+        "rowVersion": 3,
+        "updatedAt": "2026-12-28T11:20:00Z"
+      }
+    ]
+  },
+  "conflictResponseExample": {
+    "error": "bridge_version_conflict",
+    "message": "A newer version of this assignment exists on the hall host.",
+    "expectedVersion": 2,
+    "currentVersion": 3,
+    "current": {
+      "bridgeAssignmentId": "ma_2026_12_el1",
+      "holderPeerId": "ptn-south",
+      "previousHolderPeerId": "mhill",
+      "status": "in_progress",
+      "rowVersion": 3,
+      "updatedAt": "2026-12-28T11:20:00Z"
+    }
+  }
+}

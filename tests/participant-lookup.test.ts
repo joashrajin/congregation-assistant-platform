@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   findParticipantById,
   findParticipantDisplayName,
+  indexParticipantsById,
+  lookupParticipantById,
+  lookupParticipantDisplayName,
 } from "../sp/lib/participant-lookup";
 
 describe("participant lookup helpers", () => {
@@ -42,5 +45,21 @@ describe("participant lookup helpers", () => {
       displayName: "First Match",
     });
     expect(findParticipantDisplayName(withDuplicates, 7)).toBe("First Match");
+  });
+
+  it("supports O(1) indexed participant lookups for matched, missing, and empty inputs", () => {
+    const byId = indexParticipantsById(participants);
+    expect(lookupParticipantById(byId, 2)).toEqual({
+      id: 2,
+      participantUid: "p-2",
+      displayName: "Sarah Example",
+    });
+    expect(lookupParticipantDisplayName(byId, 2)).toBe("Sarah Example");
+    expect(lookupParticipantById(byId, 99)).toBeNull();
+    expect(lookupParticipantDisplayName(byId, 99)).toBeNull();
+
+    const emptyIndex = indexParticipantsById([]);
+    expect(lookupParticipantById(emptyIndex, 1)).toBeNull();
+    expect(lookupParticipantDisplayName(emptyIndex, 1)).toBeNull();
   });
 });

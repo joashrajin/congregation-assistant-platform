@@ -1,6 +1,9 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
-import { findParticipantDisplayName } from "../../../lib/participant-lookup";
+import {
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../../../lib/participant-lookup";
 import {
   createMobilePairingCode,
   revokeMobileDevice,
@@ -26,6 +29,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
     db.mobile_devices.list({ orderBy: { createdAt: "desc" }, limit: 50 }),
   ]);
 
+  const participantsById = indexParticipantsById(participants);
   const waitingGrants = grants.filter((g) => !g.consumedAt && !g.revokedAt);
   const activeDevices = devices.filter((d) => !d.revokedAt);
   const mobileServerUrl = `${String(home_url("")).replace(/\/+$/, "")}/clm-mobile/v1`;
@@ -47,6 +51,12 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
         </Link>
         <Link className="pill-link pill-link-active" href="/workspace/devices">
           Mobile devices
+        </Link>
+        <Link className="pill-link" href="/workspace/hall">
+          Shared hall
+        </Link>
+        <Link className="pill-link" href="/workspace/import">
+          Import
         </Link>
       </nav>
 
@@ -152,7 +162,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
               <article className="card" key={g.id}>
                 <div className="card-header">
                   <h3>
-                    {findParticipantDisplayName(participants, g.participantId) ??
+                    {lookupParticipantDisplayName(participantsById, g.participantId) ??
                       `Participant #${g.participantId}`}
                   </h3>
                   <span className="status-pill status-warn">
@@ -187,7 +197,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
                   </span>
                 </div>
                 <p className="eyebrow-note">
-                  {findParticipantDisplayName(participants, d.participantId) ??
+                  {lookupParticipantDisplayName(participantsById, d.participantId) ??
                     `Participant #${d.participantId}`}{" "}
                   · app{" "}
                   {d.appVersion}
