@@ -1,10 +1,8 @@
+import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
-  groupByWeekId,
   indexById,
-  type GroupedRecords,
   type IdIndex,
-  type IndexedMeetingPart,
   type IndexedParticipant,
 } from "../../../lib/collections";
 import {
@@ -21,42 +19,72 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceSchedulePage({ db }: PageProps) {
+export const search = {
+  week: f.text().optional(),
+};
+
+export default async function WorkspaceSchedulePage({
+  db,
+  search: query,
+}: PageProps<"workspace/schedule", { week?: string }>) {
   const weekState = useFormState(createMeetingWeek);
   const partState = useFormState(addMeetingPart);
   const assignState = useFormState(assignMeetingPart);
 
-  const today = new Date().toISOString().slice(0, 10);
-
   const [weeks, participants] = await Promise.all([
-    db.meeting_weeks.list({
-      where: { meetingDate: { gte: today } },
-      orderBy: { meetingDate: "asc" },
-      limit: 30,
-    }),
+    db.meeting_weeks.list({ orderBy: { meetingDate: "asc" }, limit: 30 }),
     db.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
   ]);
 
-  const weekIds: number[] = [];
-  for (let i = 0; i < weeks.length; i += 1) {
-    const week = weeks[i];
-    if (week) {
-      weekIds.push(week.id);
+  const requestedWeekRaw = (query?.week ?? "").trim();
+  const requestedWeekId = /^\d+$/.test(requestedWeekRaw) ? Number(requestedWeekRaw) : null;
+  const createdWeekId = weekState.result ? weekState.result.weekId : null;
+  const today = new Date().toISOString().slice(0, 10);
+
+  let selectedIndex = -1;
+  if (weeks.length > 0) {
+    if (requestedWeekId !== null && requestedWeekId > 0) {
+      for (let i = 0; i < weeks.length; i += 1) {
+        const w = weeks[i];
+        if (w && w.id === requestedWeekId) {
+          selectedIndex = i;
+          break;
+        }
+      }
+    }
+    if (selectedIndex === -1 && createdWeekId !== null) {
+      for (let i = 0; i < weeks.length; i += 1) {
+        const w = weeks[i];
+        if (w && w.id === createdWeekId) {
+          selectedIndex = i;
+          break;
+        }
+      }
+    }
+    if (selectedIndex === -1) {
+      for (let i = 0; i < weeks.length; i += 1) {
+        const w = weeks[i];
+        if (w && w.meetingDate >= today) {
+          selectedIndex = i;
+          break;
+        }
+      }
+    }
+    if (selectedIndex === -1) {
+      selectedIndex = weeks.length - 1;
     }
   }
+  const selectedWeek = selectedIndex >= 0 ? (weeks[selectedIndex] ?? null) : null;
 
-  const parts =
-    weekIds.length > 0
-      ? await db.meeting_parts.list({
-          where: { weekId: { in: weekIds } },
-          orderBy: { partNumber: "asc" },
-          limit: 500,
-        })
-      : [];
+  const weekParts = selectedWeek
+    ? await db.meeting_parts.list({
+        where: { weekId: selectedWeek.id },
+        orderBy: { partNumber: "asc" },
+        limit: 100,
+      })
+    : [];
 
   const participantsById = indexById(participants) as IdIndex<IndexedParticipant>;
-  const partsByWeekId = groupByWeekId(parts) as GroupedRecords<IndexedMeetingPart>;
-  const emptyParts: IndexedMeetingPart[] = [];
 
   const lookupName = (participantId: number): string => {
     const participant = participantsById[String(participantId)];
@@ -153,58 +181,74 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
 
       <section className="section">
         <h2>Upcoming weeks ({weeks.length})</h2>
-        {weeks.length === 0 ? (
+        {!selectedWeek ? (
           <p>No meeting weeks created yet.</p>
         ) : (
-          <div className="card-list">
-            {weeks.map((week) => {
-              const weekParts = partsByWeekId[String(week.id)] ?? emptyParts;
-              return (
-                <article className="card" key={week.id}>
-                  <div className="card-header">
-                    <h3>{week.weekDate}</h3>
-                    <span className="status-pill">{week.meetingDate}</span>
-                  </div>
-                  <p className="eyebrow-note">
-                    {week.bibleReading ? `${week.bibleReading} · ` : ""}
-                    Weekend: {week.weekendDate}
-                  </p>
+          <>
+            <nav className="subnav-pills" aria-label="Meeting weeks">
+              {weeks.map((week) => (
+                <Link
+                  key={week.id}
+                  className={
+                    week.id === selectedWeek.id ? "pill-link pill-link-active" : "pill-link"
+                  }
+                  href={`/workspace/schedule?week=${week.id}`}
+                  aria-current={week.id === selectedWeek.id ? "page" : undefined}
+                >
+                  {week.weekDate}
+                </Link>
+              ))}
+            </nav>
 
-                  {weekParts.map((part) => {
-                    const currentName =
-                      part.assignedParticipantId !== null
-                        ? lookupName(part.assignedParticipantId)
-                        : "Unassigned";
-                    return (
-                      <div className="part-row" key={part.id}>
-                        <p>
-                          <strong>{part.title}</strong>{" "}
-                          <span className="eyebrow-note">
-                            ({part.section}
-                            {part.duration ? `, ${part.duration} min` : ""}) — {currentName}
-                          </span>
-                        </p>
-                        <form className="inline-assign" action={assignMeetingPart}>
-                          <input type="hidden" name="partId" value={String(part.id)} />
-                          <div className="field">
-                            <label htmlFor={`assign-${part.id}`}>Assignee</label>
-                            <select
-                              id={`assign-${part.id}`}
-                              name="assignedParticipantId"
-                              defaultValue={
-                                part.assignedParticipantId !== null
-                                  ? String(part.assignedParticipantId)
-                                  : ""
-                              }
-                            >
-                              <option value="">Unassigned</option>
-                              {participants.map((p) => (
-                                <option key={p.id} value={String(p.id)}>
-                                  {p.displayName}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+            <div className="card-list">
+              <article className="card" key={selectedWeek.id}>
+                <div className="card-header">
+                  <h3>{selectedWeek.weekDate}</h3>
+                  <span className="status-pill">{selectedWeek.meetingDate}</span>
+                </div>
+                <p className="eyebrow-note">
+                  {selectedWeek.bibleReading ? `${selectedWeek.bibleReading} · ` : ""}
+                  Weekend: {selectedWeek.weekendDate}
+                </p>
+
+                {weekParts.map((part) => {
+                  const currentName =
+                    part.assignedParticipantId !== null
+                      ? lookupName(part.assignedParticipantId)
+                      : "Unassigned";
+                  const showAssistant =
+                    part.requiresAssistant || part.assistantParticipantId !== null;
+                  return (
+                    <div className="part-row" key={part.id}>
+                      <p>
+                        <strong>{part.title}</strong>{" "}
+                        <span className="eyebrow-note">
+                          ({part.section}
+                          {part.duration ? `, ${part.duration} min` : ""}) — {currentName}
+                        </span>
+                      </p>
+                      <form className="inline-assign" action={assignMeetingPart}>
+                        <input type="hidden" name="partId" value={String(part.id)} />
+                        <div className="field">
+                          <label htmlFor={`assign-${part.id}`}>Assignee</label>
+                          <select
+                            id={`assign-${part.id}`}
+                            name="assignedParticipantId"
+                            defaultValue={
+                              part.assignedParticipantId !== null
+                                ? String(part.assignedParticipantId)
+                                : ""
+                            }
+                          >
+                            <option value="">Unassigned</option>
+                            {participants.map((p) => (
+                              <option key={p.id} value={String(p.id)}>
+                                {p.displayName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {showAssistant && (
                           <div className="field">
                             <label htmlFor={`asst-${part.id}`}>Assistant (optional)</label>
                             <select
@@ -224,52 +268,67 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
                               ))}
                             </select>
                           </div>
-                          <button className="button button-secondary" type="submit">
-                            Save
-                          </button>
-                        </form>
-                      </div>
-                    );
-                  })}
+                        )}
+                        <button className="button button-secondary" type="submit">
+                          Save
+                        </button>
+                      </form>
+                    </div>
+                  );
+                })}
 
-                  <div className="part-row">
-                    <h3>Add custom part</h3>
-                    <form action={addMeetingPart}>
-                      <input type="hidden" name="weekId" value={String(week.id)} />
-                      <div className="field-grid">
-                        <div className="field">
-                          <label htmlFor={`pt-title-${week.id}`}>Title</label>
-                          <input id={`pt-title-${week.id}`} name="title" type="text" required maxLength={160} />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`pt-section-${week.id}`}>Section</label>
-                          <select id={`pt-section-${week.id}`} name="section" defaultValue="ministry">
-                            <option value="treasures">Treasures</option>
-                            <option value="ministry">Ministry</option>
-                            <option value="living">Living</option>
-                            <option value="weekend">Weekend</option>
-                          </select>
-                        </div>
+                <div className="part-row">
+                  <h3>Add custom part</h3>
+                  <form action={addMeetingPart}>
+                    <input type="hidden" name="weekId" value={String(selectedWeek.id)} />
+                    <div className="field-grid">
+                      <div className="field">
+                        <label htmlFor={`pt-title-${selectedWeek.id}`}>Title</label>
+                        <input
+                          id={`pt-title-${selectedWeek.id}`}
+                          name="title"
+                          type="text"
+                          required
+                          maxLength={160}
+                        />
                       </div>
-                      <div className="field-grid">
-                        <div className="field">
-                          <label htmlFor={`pt-num-${week.id}`}>Order number</label>
-                          <input id={`pt-num-${week.id}`} name="partNumber" type="number" defaultValue="5" />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`pt-dur-${week.id}`}>Minutes (optional)</label>
-                          <input id={`pt-dur-${week.id}`} name="duration" type="number" />
-                        </div>
+                      <div className="field">
+                        <label htmlFor={`pt-section-${selectedWeek.id}`}>Section</label>
+                        <select
+                          id={`pt-section-${selectedWeek.id}`}
+                          name="section"
+                          defaultValue="ministry"
+                        >
+                          <option value="treasures">Treasures</option>
+                          <option value="ministry">Ministry</option>
+                          <option value="living">Living</option>
+                          <option value="weekend">Weekend</option>
+                        </select>
                       </div>
-                      <button className="button button-secondary button-full" type="submit">
-                        Add part
-                      </button>
-                    </form>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                    </div>
+                    <div className="field-grid">
+                      <div className="field">
+                        <label htmlFor={`pt-num-${selectedWeek.id}`}>Order number</label>
+                        <input
+                          id={`pt-num-${selectedWeek.id}`}
+                          name="partNumber"
+                          type="number"
+                          defaultValue="5"
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`pt-dur-${selectedWeek.id}`}>Minutes (optional)</label>
+                        <input id={`pt-dur-${selectedWeek.id}`} name="duration" type="number" />
+                      </div>
+                    </div>
+                    <button className="button button-secondary button-full" type="submit">
+                      Add part
+                    </button>
+                  </form>
+                </div>
+              </article>
+            </div>
+          </>
         )}
       </section>
     </>

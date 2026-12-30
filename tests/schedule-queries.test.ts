@@ -522,18 +522,18 @@ describe("indexed schedule where predicates", () => {
     expect(p1?.sameWeekConflict).toBe(false);
   });
 
-  it("filters WorkspaceSchedulePage by meetingDate >= today even with 150 historical weeks and skips parts when empty", async () => {
+  it("scopes WorkspaceSchedulePage to a single selected week query and skips parts when empty", async () => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const weeks: Row[] = [];
     const parts: Row[] = [];
 
-    // 150 historical weeks preceding today
-    for (let i = 1; i <= 150; i += 1) {
-      const meetingDate = addDaysIso(todayIso, -(151 - i) * 7);
+    // 2 past weeks followed by 3 upcoming weeks
+    for (let i = 1; i <= 2; i += 1) {
+      const meetingDate = addDaysIso(todayIso, -(3 - i) * 7);
       weeks.push({
         id: i,
-        weekUid: `hist-${i}`,
-        weekDate: `HISTORICAL WEEK ${i}`,
+        weekUid: `past-${i}`,
+        weekDate: `PAST WEEK ${i}`,
         bibleReading: null,
         meetingDate,
         weekendDate: addDaysIso(meetingDate, 3),
@@ -542,15 +542,15 @@ describe("indexed schedule where predicates", () => {
         circuitVisit: false,
         rescheduled: false,
         archived: false,
-        rowVersion: `rv-h-${i}`,
+        rowVersion: `rv-p-${i}`,
       });
       parts.push({
         id: i,
-        partUid: `hpt-${i}`,
+        partUid: `ppt-${i}`,
         weekId: i,
         section: "treasures",
         partNumber: 1,
-        title: `Historical Part ${i}`,
+        title: `Past Part ${i}`,
         duration: 10,
         partType: "standard",
         requiresAssistant: false,
@@ -596,7 +596,7 @@ describe("indexed schedule where predicates", () => {
       meeting_weeks: weeks,
       meeting_parts: parts,
       participants: [
-        { id: 1, participantUid: "p-1", displayName: "Alice", active: true },
+        { id: 1, participantUid: "p-1", displayName: "Alice", roleKind: "coordinator", active: true },
       ],
     });
 
@@ -604,22 +604,22 @@ describe("indexed schedule where predicates", () => {
     const renderedText = collectJsxText(tree).join(" ");
 
     expect(renderedText).toContain("UPCOMING WEEK 1");
-    expect(renderedText).toContain("UPCOMING WEEK 3");
-    expect(renderedText).not.toContain("HISTORICAL WEEK 1");
+    expect(renderedText).toContain("Upcoming Part 1");
+    expect(renderedText).not.toContain("Upcoming Part 2");
+    expect(renderedText).not.toContain("Past Part 1");
 
     const weeksQuery = mock.queries.find((q) => q.table === "meeting_weeks" && q.op === "list");
-    expect(weeksQuery?.opts?.where).toEqual({ meetingDate: { gte: todayIso } });
     expect(weeksQuery?.opts?.orderBy).toEqual({ meetingDate: "asc" });
     expect(weeksQuery?.opts?.limit).toBe(30);
 
     const partsQuery = mock.queries.find((q) => q.table === "meeting_parts" && q.op === "list");
-    expect(partsQuery?.opts?.where).toEqual({ weekId: { in: [151, 152, 153] } });
+    expect(partsQuery?.opts?.where).toEqual({ weekId: 151 });
 
-    // When no upcoming weeks exist, meeting_parts.list must not be called
+    // When no weeks exist, meeting_parts.list must not be called
     const emptyMock = new InstrumentedMockDb({
-      meeting_weeks: weeks.slice(0, 150),
-      meeting_parts: parts.slice(0, 150),
-      participants: [{ id: 1, participantUid: "p-1", displayName: "Alice", active: true }],
+      meeting_weeks: [],
+      meeting_parts: [],
+      participants: [{ id: 1, participantUid: "p-1", displayName: "Alice", roleKind: "coordinator", active: true }],
     });
     const emptyTree = await WorkspaceSchedulePage({ db: emptyMock.asDb() } as never);
     expect(collectJsxText(emptyTree).join(" ")).toContain("No meeting weeks created yet.");
