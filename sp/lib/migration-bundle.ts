@@ -8,6 +8,7 @@ import { decodeKeyMaterial } from "./crypto";
 import {
   MOBILE_NEVER_EXPIRES,
   MOBILE_NEVER_EXPIRES_ISO,
+  defaultPlanForParticipant,
   isValidIsoDate,
   parseMobileDateTimeMs,
   validateCanonicalP256PublicKey,
@@ -571,7 +572,15 @@ export function decryptAndValidateMigrationBundle(
     deviceUids.push(deviceUid);
 
     const participantUid = reqString(dObj, "participantUid", 8, 64, "mobileDevice.participantUid");
-    if (!participantUids.includes(participantUid)) {
+    let linkedParticipant: MigrationParticipant | null = null;
+    for (let p = 0; p < participants.length; p += 1) {
+      const candidate = participants[p];
+      if (candidate && candidate.participantUid === participantUid) {
+        linkedParticipant = candidate;
+        break;
+      }
+    }
+    if (!linkedParticipant) {
       throw new Error("migration_bundle_invalid: mobileDevice references an unknown participantUid.");
     }
 
@@ -586,6 +595,13 @@ export function decryptAndValidateMigrationBundle(
       throw new Error("migration_bundle_invalid: mobileDevice.platform must be android or web.");
     }
     const platformValue: "android" | "web" = platformRaw === "web" ? "web" : "android";
+
+    const allowedPlan = defaultPlanForParticipant(linkedParticipant.roleKind, platformValue);
+    if (modeValue !== allowedPlan.mode) {
+      throw new Error(
+        "migration_bundle_invalid: mobileDevice.mode is not permitted for the linked participant role.",
+      );
+    }
 
     const pubKeyRaw = reqString(dObj, "publicKeySpkiB64", 80, 260, "mobileDevice.publicKeySpkiB64");
     const canonicalPubKey = validateCanonicalP256PublicKey(pubKeyRaw);
@@ -618,6 +634,11 @@ export function decryptAndValidateMigrationBundle(
       const scopeStr = entry as string;
       if (!SCOPE_PATTERN.test(scopeStr)) {
         throw new Error("migration_bundle_invalid: Invalid scope format in mobileDevice.scopes.");
+      }
+      if (!allowedPlan.scopes.includes(scopeStr)) {
+        throw new Error(
+          "migration_bundle_invalid: mobileDevice.scopes contains a scope not permitted for the linked participant role.",
+        );
       }
       if (!scopes.includes(scopeStr)) {
         scopes.push(scopeStr);
