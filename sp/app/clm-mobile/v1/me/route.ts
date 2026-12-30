@@ -13,10 +13,16 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const device = auth.device!;
 
-  const settingsRows = await db.system.workspace_settings.list({
-    where: { singletonKey: "default" },
-    limit: 1,
-  });
+  const [settingsRows, activeCardSample] = await Promise.all([
+    db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+    }),
+    db.system.hall_bridge_cards.list({
+      where: { active: true },
+      limit: 1,
+    }),
+  ]);
   const settings = settingsRows[0];
 
   const basePayload: {
@@ -27,6 +33,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     accessExpiresAt: string;
     refreshExpiresAt: string;
     isAdministrator: boolean;
+    maintenance: boolean;
     privacyNotice?: { revision: number; text: string; buttonLabel: string };
   } = {
     deviceId: device.deviceUid,
@@ -39,6 +46,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     accessExpiresAt: device.accessExpiresAt,
     refreshExpiresAt: device.refreshExpiresAt,
     isAdministrator: device.mode === "admin",
+    maintenance: device.mode === "admin" || activeCardSample.length > 0,
   };
 
   if (

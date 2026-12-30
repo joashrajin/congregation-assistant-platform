@@ -1,7 +1,6 @@
-import { randomBytes } from "node:crypto";
 import type { SystemDb } from "spacepress/server";
 import {
-  BRIDGE_VERSION,
+  BRIDGE_SECRET_PURPOSE,
   buildBridgePathAndQuery,
   buildDutyKey,
   isValidAssignmentStatus,
@@ -11,9 +10,27 @@ import {
   isValidPeerId,
   mergeChecklistStates,
   sanitizeChecklistState,
-  signBridgeRequest,
+  serializeAssignmentRow,
+  serializeCardRow,
+  serializeDutyRow,
   type BridgeDutyKind,
 } from "./hall-bridge";
+export { slugifyPeerId } from "./hall-bridge";
+import {
+  buildSignedBridgeHeaders,
+  extractBridgePath,
+} from "./hall-bridge-push";
+export {
+  buildSignedBridgeHeaders,
+  extractBridgePath,
+  pushBridgeChangesToPeers,
+} from "./hall-bridge-push";
+
+export interface BridgeSyncConflict {
+  resource: "hallDuties" | "maintenanceCards" | "maintenanceAssignments";
+  key: string;
+  current: unknown;
+}
 
 const ROTA_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -29,15 +46,6 @@ export interface ParsedHallRotaLink {
   origin: string;
   endpointUrl: string;
   key: string;
-}
-
-export function slugifyPeerId(name: string): string {
-  const lower = name.trim().toLowerCase();
-  const replaced = lower.replace(/[^a-z0-9]+/g, "-").replace(/^[-_]+|[-_]+$/g, "");
-  if (replaced.length < 2) {
-    return "congregation";
-  }
-  return replaced.slice(0, 62);
 }
 
 export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
@@ -115,47 +123,6 @@ export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedH
   };
 }
 
-export function extractBridgePath(baseUrl: string, subPath: string): string {
-  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
-  const cleanSub = subPath.startsWith("/") ? subPath : `/${subPath}`;
-  const afterScheme = cleanBase.startsWith("https://")
-    ? cleanBase.slice("https://".length)
-    : cleanBase;
-  const slashIndex = afterScheme.indexOf("/");
-  const basePath = slashIndex >= 0 ? afterScheme.slice(slashIndex) : "";
-  return `${basePath}${cleanSub}`;
-}
-
-export function buildSignedBridgeHeaders(params: {
-  secret: string;
-  peerId: string;
-  method: string;
-  pathAndQuery: string;
-  rawBody: string;
-  timestampSec?: number;
-  nonce?: string;
-}): Record<string, string> {
-  const timestamp = String(params.timestampSec ?? Math.floor(Date.now() / 1000));
-  const nonce = params.nonce ?? randomBytes(18).toString("base64url");
-  const signature = signBridgeRequest(
-    params.secret,
-    params.method,
-    params.pathAndQuery,
-    timestamp,
-    nonce,
-    params.rawBody,
-  );
-  return {
-    "x-clm-bridge-version": String(BRIDGE_VERSION),
-    "x-clm-bridge-peer": params.peerId,
-    "x-clm-bridge-timestamp": timestamp,
-    "x-clm-bridge-nonce": nonce,
-    "x-clm-bridge-signature": signature,
-    "content-type": "application/json",
-    accept: "application/json",
-  };
-}
-
 export async function applyBridgeBatchToDb(
   db: SystemDb,
   hallUid: string,
@@ -164,7 +131,9 @@ export async function applyBridgeBatchToDb(
     maintenanceCards?: unknown[];
     maintenanceAssignments?: unknown[];
   },
-): Promise<{ applied: number; skipped: number }> {
+  options?: { trackConflicts?: boolean },
+): Promise<{ applied: number; skipped: number; conflicts: BridgeSyncConflict[] }> {
+  const trackConflicts = options?.trackConflicts === true;
   const dutiesInput: unknown[] = Array.isArray(payload.hallDuties)
     ? (payload.hallDuties as unknown[])
     : [];
@@ -177,6 +146,7 @@ export async function applyBridgeBatchToDb(
 
   let applied = 0;
   let skipped = 0;
+  const conflicts: BridgeSyncConflict[] = [];
 
   for (let i = 0; i < dutiesInput.length; i += 1) {
     const raw = dutiesInput[i];
@@ -188,17 +158,16 @@ export async function applyBridgeBatchToDb(
     const weekStart = typeof item.weekStart === "string" ? item.weekStart.trim() : "";
     const dutyRaw = typeof item.duty === "string" ? item.duty.trim() : "";
     const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
-    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : 1;
-    const updatedAt =
-      typeof item.updatedAt === "string" && item.updatedAt.trim() !== ""
-        ? item.updatedAt.trim()
-        : new Date().toISOString();
+    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : (trackConflicts ? 0 : 1);
+    const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+    const updatedAt = updatedAtRaw !== "" ? updatedAtRaw : (trackConflicts ? "" : new Date().toISOString());
 
     if (
       !isValidBridgeDate(weekStart) ||
       (dutyRaw !== "cleaning" && dutyRaw !== "gardening") ||
       !isValidPeerId(holderPeerId) ||
-      rowVersion < 1
+      rowVersion < 1 ||
+      updatedAt === ""
     ) {
       skipped += 1;
       continue;
@@ -211,17 +180,32 @@ export async function applyBridgeBatchToDb(
     });
     const existing = existingRows[0];
     if (existing) {
-      if (rowVersion < existing.rowVersion) {
-        skipped += 1;
-        continue;
-      }
-      if (
-        rowVersion === existing.rowVersion &&
-        existing.holderPeerId === holderPeerId &&
-        existing.updatedAtIso >= updatedAt
-      ) {
-        skipped += 1;
-        continue;
+      if (trackConflicts) {
+        if (rowVersion === existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (rowVersion < existing.rowVersion) {
+          conflicts.push({
+            resource: "hallDuties",
+            key: dutyKey,
+            current: serializeDutyRow(existing),
+          });
+          continue;
+        }
+      } else {
+        if (rowVersion < existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (
+          rowVersion === existing.rowVersion &&
+          existing.holderPeerId === holderPeerId &&
+          existing.updatedAtIso >= updatedAt
+        ) {
+          skipped += 1;
+          continue;
+        }
       }
       await db.hall_bridge_duties.update(existing.id, {
         holderPeerId,
@@ -274,18 +258,17 @@ export async function applyBridgeBatchToDb(
       : [];
     const active = item.active !== false;
     const sortOrder = typeof item.sortOrder === "number" ? Math.floor(item.sortOrder) : 0;
-    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : 1;
-    const updatedAt =
-      typeof item.updatedAt === "string" && item.updatedAt.trim() !== ""
-        ? item.updatedAt.trim()
-        : new Date().toISOString();
+    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : (trackConflicts ? 0 : 1);
+    const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+    const updatedAt = updatedAtRaw !== "" ? updatedAtRaw : (trackConflicts ? "" : new Date().toISOString());
 
     if (
       !isValidBridgeId(bridgeCardId) ||
       code === "" ||
       title === "" ||
       !isValidPeerId(defaultHolderPeerId) ||
-      rowVersion < 1
+      rowVersion < 1 ||
+      updatedAt === ""
     ) {
       skipped += 1;
       continue;
@@ -297,7 +280,20 @@ export async function applyBridgeBatchToDb(
     });
     const existing = existingRows[0];
     if (existing) {
-      if (rowVersion <= existing.rowVersion) {
+      if (trackConflicts) {
+        if (rowVersion === existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (rowVersion < existing.rowVersion) {
+          conflicts.push({
+            resource: "maintenanceCards",
+            key: bridgeCardId,
+            current: serializeCardRow(existing),
+          });
+          continue;
+        }
+      } else if (rowVersion <= existing.rowVersion) {
         skipped += 1;
         continue;
       }
@@ -385,11 +381,9 @@ export async function applyBridgeBatchToDb(
       typeof item.recordedAt === "string" && item.recordedAt.trim() !== ""
         ? item.recordedAt.trim()
         : null;
-    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : 1;
-    const updatedAt =
-      typeof item.updatedAt === "string" && item.updatedAt.trim() !== ""
-        ? item.updatedAt.trim()
-        : new Date().toISOString();
+    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : (trackConflicts ? 0 : 1);
+    const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+    const updatedAt = updatedAtRaw !== "" ? updatedAtRaw : (trackConflicts ? "" : new Date().toISOString());
 
     if (
       !isValidBridgeId(bridgeAssignmentId) ||
@@ -398,7 +392,8 @@ export async function applyBridgeBatchToDb(
       !isValidBridgeMonth(scheduledMonth) ||
       !isValidPeerId(holderPeerId) ||
       !isValidAssignmentStatus(statusRaw) ||
-      rowVersion < 1
+      rowVersion < 1 ||
+      updatedAt === ""
     ) {
       skipped += 1;
       continue;
@@ -426,7 +421,20 @@ export async function applyBridgeBatchToDb(
     });
     const existing = existingRows[0];
     if (existing) {
-      if (rowVersion <= existing.rowVersion) {
+      if (trackConflicts) {
+        if (rowVersion === existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (rowVersion < existing.rowVersion) {
+          conflicts.push({
+            resource: "maintenanceAssignments",
+            key: bridgeAssignmentId,
+            current: serializeAssignmentRow(existing),
+          });
+          continue;
+        }
+      } else if (rowVersion <= existing.rowVersion) {
         skipped += 1;
         continue;
       }
@@ -487,7 +495,7 @@ export async function applyBridgeBatchToDb(
     applied += 1;
   }
 
-  return { applied, skipped };
+  return { applied, skipped, conflicts };
 }
 
 export async function pullChangesFromHost(
@@ -511,7 +519,7 @@ export async function pullChangesFromHost(
 
   const secret = decryptFn(
     hostPeer.secretEncrypted,
-    { purpose: "hall-bridge.secret", recordId: hostPeer.peerId },
+    { purpose: BRIDGE_SECRET_PURPOSE, recordId: hostPeer.peerId },
     dataKey,
   );
 

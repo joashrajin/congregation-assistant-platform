@@ -96,6 +96,14 @@ export interface AuthenticatedMobileDevice {
   participantRowId: number;
   participantUid: string;
   participantDisplayName: string;
+  participantGroupLabel: string | null;
+  participantRoleKind:
+    | "publisher"
+    | "group_overseer"
+    | "ministerial_servant"
+    | "elder"
+    | "secretary"
+    | "coordinator";
   participantPrivacyAckRev: number;
   mode: "participant" | "admin";
   platform: "android" | "web";
@@ -431,6 +439,8 @@ export async function authenticateMobileRequest(params: {
       participantRowId: participant.id,
       participantUid: participant.participantUid,
       participantDisplayName: participant.displayName,
+      participantGroupLabel: participant.groupLabel ?? null,
+      participantRoleKind: participant.roleKind,
       participantPrivacyAckRev: participant.privacyNoticeRevisionAck,
       mode: modeValue,
       platform: platformValue,
