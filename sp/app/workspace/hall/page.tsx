@@ -2,8 +2,11 @@ import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
   assignHallDutyLocalGroup,
   createHallBridgePairingCode,
+  joinHallBridge,
   reassignHallBridgeHolder,
   revokeHallBridgePeer,
+  syncHallBridgeNow,
+  syncHallRotaLink,
 } from "../../../workspace-actions";
 
 export const access = "admin";
@@ -16,6 +19,9 @@ export const metadata = {
 
 export default async function WorkspaceHallPage({ db }: PageProps) {
   const pairingState = useFormState(createHallBridgePairingCode);
+  const joinState = useFormState(joinHallBridge);
+  const syncState = useFormState(syncHallBridgeNow);
+  const rotaState = useFormState(syncHallRotaLink);
   const revokeState = useFormState(revokeHallBridgePeer);
   const dutyState = useFormState(assignHallDutyLocalGroup);
   const reassignState = useFormState(reassignHallBridgeHolder);
@@ -29,6 +35,9 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
 
   const activePeers = peers.filter((p) => !p.revokedAt);
   const pairingResult = pairingState.result;
+  const syncResult = syncState.result;
+  const rotaResult = rotaState.result;
+  const joinResult = joinState.result;
 
   return (
     <>
@@ -57,13 +66,50 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         </Link>
       </nav>
 
-      {(pairingState.error || revokeState.error || dutyState.error || reassignState.error) && (
+      {(pairingState.error ||
+        joinState.error ||
+        syncState.error ||
+        rotaState.error ||
+        revokeState.error ||
+        dutyState.error ||
+        reassignState.error) && (
         <div className="notice notice-error" role="alert">
           <p>
             {pairingState.error?.message ??
+              joinState.error?.message ??
+              syncState.error?.message ??
+              rotaState.error?.message ??
               revokeState.error?.message ??
               dutyState.error?.message ??
               reassignState.error?.message}
+          </p>
+        </div>
+      )}
+
+      {joinResult && (
+        <div className="notice notice-ok" role="status">
+          <p>
+            Joined <strong>{joinResult.hallName ?? ""}</strong> (host:{" "}
+            <code>{joinResult.hostPeerId ?? ""}</code>). Tap <strong>Sync now</strong> below to
+            pull the rota and shared cards.
+          </p>
+        </div>
+      )}
+
+      {syncResult && (
+        <div className="notice notice-ok" role="status">
+          <p>
+            Synced with <code>{syncResult.hostPeerId ?? ""}</code>: {syncResult.applied ?? 0}{" "}
+            updated, {syncResult.skipped ?? 0} unchanged.
+          </p>
+        </div>
+      )}
+
+      {rotaResult && (
+        <div className="notice notice-ok" role="status">
+          <p>
+            Pulled {rotaResult.applied ?? 0} cleaning/gardening duties from{" "}
+            <strong>{rotaResult.congregation ?? ""}</strong> ({rotaResult.skipped ?? 0} unchanged).
           </p>
         </div>
       )}
@@ -89,7 +135,59 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       )}
 
       <section className="card section">
-        <h2>Pair a partner congregation</h2>
+        <h2>Join a shared hall (partner)</h2>
+        <p className="eyebrow-note">
+          Paste the one-time pairing JSON from the Hall Host (WordPress or Spacefast). Once linked,
+          changes sync automatically every 30 minutes or on demand.
+        </p>
+        <form action={joinHallBridge} className="form-stack">
+          <label className="field">
+            <span>Host pairing JSON</span>
+            <textarea
+              name="pairingPayload"
+              rows={4}
+              required
+              placeholder='{"hostBaseUrl":"https://...","hostPeerId":"mhill","hallUid":"hall_mhill","token":"..."}'
+            />
+          </label>
+          <label className="field">
+            <span>This congregation&apos;s peer ID</span>
+            <input name="partnerPeerId" type="text" required placeholder="ptn-south" />
+          </label>
+          <label className="field">
+            <span>This congregation&apos;s name</span>
+            <input name="partnerName" type="text" required placeholder="Ptn South" />
+          </label>
+          <button type="submit" className="button button-full">
+            Join shared hall
+          </button>
+        </form>
+      </section>
+
+      <section className="card section">
+        <h2>Quick sync: WordPress view-only rota link</h2>
+        <p className="eyebrow-note">
+          Pull 26 weeks of cleaning &amp; gardening from a WordPress congregation&apos;s existing{" "}
+          <code>/clm/hall-rota/#k=...</code> link right away (no plugin upgrade needed).
+        </p>
+        <form action={syncHallRotaLink} className="form-stack">
+          <label className="field">
+            <span>View-only rota URL</span>
+            <input
+              name="rotaLinkUrl"
+              type="url"
+              required
+              placeholder="https://mhill.example.org/clm/hall-rota/#k=..."
+            />
+          </label>
+          <button type="submit" className="button button-secondary button-full">
+            Pull rota now
+          </button>
+        </form>
+      </section>
+
+      <section className="card section">
+        <h2>Pair a partner congregation (host)</h2>
         <p className="eyebrow-note">
           Generate a 15-minute single-use code so another congregation (WordPress or Spacefast) can
           link to this hall.
@@ -131,6 +229,14 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
                   </div>
                   <span className="status-pill status-ok">Active</span>
                 </div>
+                {peer.role === "host" && (
+                  <form action={syncHallBridgeNow} className="form-stack">
+                    <input type="hidden" name="hostPeerId" value={peer.peerId} />
+                    <button type="submit" className="button button-secondary button-full">
+                      Sync now
+                    </button>
+                  </form>
+                )}
                 <form action={revokeHallBridgePeer}>
                   <input type="hidden" name="peerId" value={peer.peerId} />
                   <button type="submit" className="button button-danger button-full">

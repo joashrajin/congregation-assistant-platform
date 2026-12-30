@@ -1,5 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
+  groupByWeekId,
+  type GroupedRecords,
+  type IndexedMeetingPart,
+} from "../../../../lib/collections";
+import {
   formatDayLabel,
   isValidIsoDate,
   roleLabelForRole,
@@ -79,6 +84,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const weekendLabel = formatDayLabel(weekendDay);
   const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
 
+  const partsByWeekId = groupByWeekId(allParts) as GroupedRecords<IndexedMeetingPart>;
+  const emptyParts: IndexedMeetingPart[] = [];
+
   const assignmentsOut: unknown[] = [];
   for (let i = 0; i < allWeeks.length; i += 1) {
     const week = allWeeks[i];
@@ -87,9 +95,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       continue;
     }
 
-    for (let j = 0; j < allParts.length; j += 1) {
-      const part = allParts[j];
-      if (!part || part.weekId !== week.id) continue;
+    const weekParts = partsByWeekId[String(week.id)] ?? emptyParts;
+    for (let j = 0; j < weekParts.length; j += 1) {
+      const part = weekParts[j];
+      if (!part) continue;
 
       if (part.assignedParticipantId === device.participantRowId) {
         const primaryRole = part.partType === "chairman" ? "chairman" : "assignee";

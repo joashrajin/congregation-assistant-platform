@@ -173,7 +173,9 @@ export const mobile_request_nonces = table(
   {
     access: { read: "admin", create: false, update: false, delete: false },
   },
-).index(["deviceUid", "nonceHash"], { unique: true });
+)
+  .index(["deviceUid", "nonceHash"], { unique: true })
+  .index(["expiresAt"]);
 
 export const meeting_weeks = table(
   {

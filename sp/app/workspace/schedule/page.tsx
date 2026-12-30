@@ -1,5 +1,13 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
+  groupByWeekId,
+  indexById,
+  type GroupedRecords,
+  type IdIndex,
+  type IndexedMeetingPart,
+  type IndexedParticipant,
+} from "../../../lib/collections";
+import {
   addMeetingPart,
   assignMeetingPart,
   createMeetingWeek,
@@ -46,14 +54,13 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
         })
       : [];
 
+  const participantsById = indexById(participants) as IdIndex<IndexedParticipant>;
+  const partsByWeekId = groupByWeekId(parts) as GroupedRecords<IndexedMeetingPart>;
+  const emptyParts: IndexedMeetingPart[] = [];
+
   const lookupName = (participantId: number): string => {
-    for (let i = 0; i < participants.length; i += 1) {
-      const p = participants[i];
-      if (p && p.id === participantId) {
-        return p.displayName;
-      }
-    }
-    return "Assigned";
+    const participant = participantsById[String(participantId)];
+    return participant ? participant.displayName : "Assigned";
   };
 
   return (
@@ -151,7 +158,7 @@ export default async function WorkspaceSchedulePage({ db }: PageProps) {
         ) : (
           <div className="card-list">
             {weeks.map((week) => {
-              const weekParts = parts.filter((pt) => pt.weekId === week.id);
+              const weekParts = partsByWeekId[String(week.id)] ?? emptyParts;
               return (
                 <article className="card" key={week.id}>
                   <div className="card-header">

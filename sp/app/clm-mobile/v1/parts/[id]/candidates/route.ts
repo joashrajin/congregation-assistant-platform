@@ -1,5 +1,9 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { computeSameWeekConflictToken } from "../../../../../../lib/mobile-auth";
+import { hasId, type IdMembershipMap } from "../../../../../../lib/collections";
+import {
+  computeSameWeekConflictToken,
+  isValidIsoDate,
+} from "../../../../../../lib/mobile-auth";
 import {
   authenticateMobileRequest,
   mobileError,
@@ -28,6 +32,14 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
   }
 
+  if (device.mode !== "admin") {
+    return mobileError(
+      403,
+      "forbidden",
+      "Only administrator devices can view assignment candidates.",
+    );
+  }
+
   if (!PART_UID_PATTERN.test(partUid)) {
     return mobileError(400, "invalid_request", "Invalid meeting part ID.");
   }
@@ -50,16 +62,18 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(404, "not_found", "Meeting week not found.");
   }
 
-  const targetMs = Date.parse(`${week.meetingDate}T00:00:00.000Z`);
-  const prevWindowStartMs = targetMs - 10 * 24 * 60 * 60 * 1000;
-  const prevWindowStartDate = Number.isFinite(prevWindowStartMs)
-    ? new Date(prevWindowStartMs).toISOString().slice(0, 10)
-    : week.meetingDate;
+  const targetDate = week.meetingDate;
+  const targetMs = isValidIsoDate(targetDate)
+    ? Date.parse(`${targetDate}T00:00:00.000Z`)
+    : NaN;
+  const prevWindowStartDate = Number.isFinite(targetMs)
+    ? new Date(targetMs - 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    : targetDate;
 
   const [allWeeks, activeParticipants] = await Promise.all([
     db.system.meeting_weeks.list({
       where: {
-        meetingDate: { gte: prevWindowStartDate, lt: week.meetingDate },
+        meetingDate: { gte: prevWindowStartDate, lt: targetDate },
         cancelled: false,
       },
       orderBy: { meetingDate: "asc" },
@@ -72,16 +86,21 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }),
   ]);
 
-  const prevWeekIds: number[] = [];
+  const prevWeekIds: IdMembershipMap = {};
   const targetWeekIds: number[] = [week.id];
-  for (let i = 0; i < allWeeks.length; i += 1) {
-    const w = allWeeks[i];
-    if (!w || w.id === week.id || w.cancelled) continue;
-    const ms = Date.parse(`${w.meetingDate}T00:00:00.000Z`);
-    if (Number.isFinite(ms) && ms >= prevWindowStartMs && ms < targetMs) {
-      prevWeekIds.push(w.id);
-      if (!targetWeekIds.includes(w.id)) {
-        targetWeekIds.push(w.id);
+  if (Number.isFinite(targetMs)) {
+    for (let i = 0; i < allWeeks.length; i += 1) {
+      const w = allWeeks[i];
+      if (!w || w.id === week.id || w.cancelled) continue;
+      if (
+        w.meetingDate >= prevWindowStartDate &&
+        w.meetingDate < targetDate &&
+        isValidIsoDate(w.meetingDate)
+      ) {
+        prevWeekIds[String(w.id)] = true;
+        if (!targetWeekIds.includes(w.id)) {
+          targetWeekIds.push(w.id);
+        }
       }
     }
   }
@@ -91,39 +110,31 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     limit: 1500,
   });
 
-  const workedPrevIds: number[] = [];
-  const sameWeekConflictIds: number[] = [];
+  const workedPrevIds: IdMembershipMap = {};
+  const sameWeekConflictIds: IdMembershipMap = {};
   const editingAssistant = roleParam === "assistant";
 
   for (let i = 0; i < allParts.length; i += 1) {
     const p = allParts[i];
     if (!p) continue;
 
-    if (prevWeekIds.includes(p.weekId)) {
-      if (p.assignedParticipantId !== null && !workedPrevIds.includes(p.assignedParticipantId)) {
-        workedPrevIds.push(p.assignedParticipantId);
+    if (hasId(prevWeekIds, p.weekId)) {
+      if (p.assignedParticipantId !== null) {
+        workedPrevIds[String(p.assignedParticipantId)] = true;
       }
-      if (p.assistantParticipantId !== null && !workedPrevIds.includes(p.assistantParticipantId)) {
-        workedPrevIds.push(p.assistantParticipantId);
+      if (p.assistantParticipantId !== null) {
+        workedPrevIds[String(p.assistantParticipantId)] = true;
       }
     }
 
     if (p.weekId === week.id) {
       const skipPrimary = p.id === part.id && !editingAssistant;
       const skipAssistant = p.id === part.id && editingAssistant;
-      if (
-        !skipPrimary &&
-        p.assignedParticipantId !== null &&
-        !sameWeekConflictIds.includes(p.assignedParticipantId)
-      ) {
-        sameWeekConflictIds.push(p.assignedParticipantId);
+      if (!skipPrimary && p.assignedParticipantId !== null) {
+        sameWeekConflictIds[String(p.assignedParticipantId)] = true;
       }
-      if (
-        !skipAssistant &&
-        p.assistantParticipantId !== null &&
-        !sameWeekConflictIds.includes(p.assistantParticipantId)
-      ) {
-        sameWeekConflictIds.push(p.assistantParticipantId);
+      if (!skipAssistant && p.assistantParticipantId !== null) {
+        sameWeekConflictIds[String(p.assistantParticipantId)] = true;
       }
     }
   }
@@ -132,7 +143,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   for (let i = 0; i < activeParticipants.length; i += 1) {
     const person = activeParticipants[i];
     if (!person) continue;
-    const hasConflict = sameWeekConflictIds.includes(person.id);
+    const hasConflict = hasId(sameWeekConflictIds, person.id);
     if (hasConflict && !includeSameWeekConflicts) {
       continue;
     }
@@ -149,7 +160,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     candidatesOut.push({
       id: person.participantUid,
       displayName: person.displayName,
-      workedPreviousWeek: workedPrevIds.includes(person.id),
+      workedPreviousWeek: hasId(workedPrevIds, person.id),
       groupId: null,
       sameWeekConflict: hasConflict,
       sameWeekConflictToken: conflictToken,
