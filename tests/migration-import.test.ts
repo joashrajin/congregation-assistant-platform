@@ -30,7 +30,14 @@ class InMemoryTable {
     let out = this.rows;
     if (opts?.where) {
       const entries = Object.entries(opts.where);
-      out = out.filter((row) => entries.every(([k, v]) => row[k] === v));
+      out = out.filter((row) =>
+        entries.every(([k, v]) => {
+          if (v !== null && typeof v === "object" && "in" in v && Array.isArray((v as { in: unknown[] }).in)) {
+            return (v as { in: unknown[] }).in.includes(row[k]);
+          }
+          return row[k] === v;
+        }),
+      );
     }
     if (typeof opts?.limit === "number") {
       out = out.slice(0, opts.limit);
@@ -303,7 +310,7 @@ describe("migration import device revocation preservation", () => {
       {
         deviceUid: "dev_brandnew_0003",
         participantUid: "part_admin_0001",
-        mode: "participant",
+        mode: "admin",
         platform: "android",
         deviceName: "New Phone",
         appVersion: "0.70.0",

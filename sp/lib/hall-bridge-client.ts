@@ -1,0 +1,580 @@
+import { randomBytes } from "node:crypto";
+import type { SystemDb } from "spacepress/server";
+import {
+  BRIDGE_VERSION,
+  buildBridgePathAndQuery,
+  buildDutyKey,
+  isValidAssignmentStatus,
+  isValidBridgeDate,
+  isValidBridgeId,
+  isValidBridgeMonth,
+  isValidPeerId,
+  mergeChecklistStates,
+  sanitizeChecklistState,
+  signBridgeRequest,
+  type BridgeDutyKind,
+} from "./hall-bridge";
+
+const ROTA_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+export interface ParsedPairingPayload {
+  hostBaseUrl: string;
+  hostPeerId: string;
+  hallUid: string;
+  hallName: string;
+  token: string;
+}
+
+export interface ParsedHallRotaLink {
+  origin: string;
+  endpointUrl: string;
+  key: string;
+}
+
+export function slugifyPeerId(name: string): string {
+  const lower = name.trim().toLowerCase();
+  const replaced = lower.replace(/[^a-z0-9]+/g, "-").replace(/^[-_]+|[-_]+$/g, "");
+  if (replaced.length < 2) {
+    return "congregation";
+  }
+  return replaced.slice(0, 62);
+}
+
+export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const obj = parsed as Record<string, unknown>;
+  const rawBase = typeof obj.hostBaseUrl === "string" ? obj.hostBaseUrl.trim() : "";
+  const hostBaseUrl = rawBase.replace(/\/+$/, "");
+  const hostPeerId = typeof obj.hostPeerId === "string" ? obj.hostPeerId.trim().toLowerCase() : "";
+  const hallUid = typeof obj.hallUid === "string" ? obj.hallUid.trim() : "";
+  const hallName =
+    typeof obj.hallName === "string" && obj.hallName.trim() !== ""
+      ? obj.hallName.trim()
+      : "Shared Kingdom Hall";
+  const token = typeof obj.token === "string" ? obj.token.trim() : "";
+
+  if (
+    !hostBaseUrl.startsWith("https://") ||
+    !isValidPeerId(hostPeerId) ||
+    !isValidBridgeId(hallUid) ||
+    hallName.length > 120 ||
+    token.length < 20
+  ) {
+    return null;
+  }
+
+  return { hostBaseUrl, hostPeerId, hallUid, hallName, token };
+}
+
+export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedHallRotaLink | null {
+  const trimmedUrl = rawUrl.trim();
+  if (!trimmedUrl.startsWith("https://")) {
+    return null;
+  }
+  const hashIndex = trimmedUrl.indexOf("#");
+  const withoutHash = hashIndex >= 0 ? trimmedUrl.slice(0, hashIndex) : trimmedUrl;
+  const fragment = hashIndex >= 0 ? trimmedUrl.slice(hashIndex + 1) : "";
+
+  let extractedKey = (keyOverride ?? "").trim();
+  if (extractedKey === "" && fragment !== "") {
+    const parts = fragment.split("&");
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i] ?? "";
+      if (part.startsWith("k=")) {
+        extractedKey = part.slice(2).trim();
+        break;
+      }
+    }
+  }
+
+  if (!ROTA_KEY_PATTERN.test(extractedKey)) {
+    return null;
+  }
+
+  const afterScheme = withoutHash.slice("https://".length);
+  const slashIndex = afterScheme.indexOf("/");
+  const host = slashIndex >= 0 ? afterScheme.slice(0, slashIndex) : afterScheme;
+  if (host === "" || host.indexOf(" ") >= 0) {
+    return null;
+  }
+  const origin = `https://${host}`;
+  return {
+    origin,
+    endpointUrl: `${origin}/wp-json/clm-mobile/v1/hall-rota`,
+    key: extractedKey,
+  };
+}
+
+export function extractBridgePath(baseUrl: string, subPath: string): string {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+  const cleanSub = subPath.startsWith("/") ? subPath : `/${subPath}`;
+  const afterScheme = cleanBase.startsWith("https://")
+    ? cleanBase.slice("https://".length)
+    : cleanBase;
+  const slashIndex = afterScheme.indexOf("/");
+  const basePath = slashIndex >= 0 ? afterScheme.slice(slashIndex) : "";
+  return `${basePath}${cleanSub}`;
+}
+
+export function buildSignedBridgeHeaders(params: {
+  secret: string;
+  peerId: string;
+  method: string;
+  pathAndQuery: string;
+  rawBody: string;
+  timestampSec?: number;
+  nonce?: string;
+}): Record<string, string> {
+  const timestamp = String(params.timestampSec ?? Math.floor(Date.now() / 1000));
+  const nonce = params.nonce ?? randomBytes(18).toString("base64url");
+  const signature = signBridgeRequest(
+    params.secret,
+    params.method,
+    params.pathAndQuery,
+    timestamp,
+    nonce,
+    params.rawBody,
+  );
+  return {
+    "x-clm-bridge-version": String(BRIDGE_VERSION),
+    "x-clm-bridge-peer": params.peerId,
+    "x-clm-bridge-timestamp": timestamp,
+    "x-clm-bridge-nonce": nonce,
+    "x-clm-bridge-signature": signature,
+    "content-type": "application/json",
+    accept: "application/json",
+  };
+}
+
+export async function applyBridgeBatchToDb(
+  db: SystemDb,
+  hallUid: string,
+  payload: {
+    hallDuties?: unknown[];
+    maintenanceCards?: unknown[];
+    maintenanceAssignments?: unknown[];
+  },
+): Promise<{ applied: number; skipped: number }> {
+  const dutiesInput: unknown[] = Array.isArray(payload.hallDuties)
+    ? (payload.hallDuties as unknown[])
+    : [];
+  const cardsInput: unknown[] = Array.isArray(payload.maintenanceCards)
+    ? (payload.maintenanceCards as unknown[])
+    : [];
+  const assignmentsInput: unknown[] = Array.isArray(payload.maintenanceAssignments)
+    ? (payload.maintenanceAssignments as unknown[])
+    : [];
+
+  let applied = 0;
+  let skipped = 0;
+
+  for (let i = 0; i < dutiesInput.length; i += 1) {
+    const raw = dutiesInput[i];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      skipped += 1;
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const weekStart = typeof item.weekStart === "string" ? item.weekStart.trim() : "";
+    const dutyRaw = typeof item.duty === "string" ? item.duty.trim() : "";
+    const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : 1;
+    const updatedAt =
+      typeof item.updatedAt === "string" && item.updatedAt.trim() !== ""
+        ? item.updatedAt.trim()
+        : new Date().toISOString();
+
+    if (
+      !isValidBridgeDate(weekStart) ||
+      (dutyRaw !== "cleaning" && dutyRaw !== "gardening") ||
+      !isValidPeerId(holderPeerId) ||
+      rowVersion < 1
+    ) {
+      skipped += 1;
+      continue;
+    }
+    const duty: BridgeDutyKind = dutyRaw === "gardening" ? "gardening" : "cleaning";
+    const dutyKey = buildDutyKey(weekStart, duty);
+    const existingRows = await db.hall_bridge_duties.list({
+      where: { dutyKey },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    if (existing) {
+      if (rowVersion < existing.rowVersion) {
+        skipped += 1;
+        continue;
+      }
+      if (
+        rowVersion === existing.rowVersion &&
+        existing.holderPeerId === holderPeerId &&
+        existing.updatedAtIso >= updatedAt
+      ) {
+        skipped += 1;
+        continue;
+      }
+      await db.hall_bridge_duties.update(existing.id, {
+        holderPeerId,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    } else {
+      await db.hall_bridge_duties.create({
+        dutyKey,
+        hallUid,
+        weekStart,
+        duty,
+        holderPeerId,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    }
+    applied += 1;
+  }
+
+  for (let i = 0; i < cardsInput.length; i += 1) {
+    const raw = cardsInput[i];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      skipped += 1;
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const bridgeCardId = typeof item.bridgeCardId === "string" ? item.bridgeCardId.trim() : "";
+    const code = typeof item.code === "string" ? item.code.trim() : "";
+    const title = typeof item.title === "string" ? item.title.trim() : "";
+    const category =
+      typeof item.category === "string" && item.category.trim() !== ""
+        ? item.category.trim()
+        : "general";
+    const frequencyMonths =
+      typeof item.frequencyMonths === "number" && item.frequencyMonths >= 1
+        ? Math.floor(item.frequencyMonths)
+        : 12;
+    const scheduledMonths: unknown[] = Array.isArray(item.scheduledMonths)
+      ? (item.scheduledMonths as unknown[])
+      : [];
+    const isHighRisk = item.isHighRisk === true;
+    const defaultHolderPeerId =
+      typeof item.defaultHolderPeerId === "string" ? item.defaultHolderPeerId.trim() : "";
+    const reminders: unknown[] = Array.isArray(item.reminders)
+      ? (item.reminders as unknown[])
+      : [];
+    const checklist: unknown[] = Array.isArray(item.checklist)
+      ? (item.checklist as unknown[])
+      : [];
+    const active = item.active !== false;
+    const sortOrder = typeof item.sortOrder === "number" ? Math.floor(item.sortOrder) : 0;
+    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : 1;
+    const updatedAt =
+      typeof item.updatedAt === "string" && item.updatedAt.trim() !== ""
+        ? item.updatedAt.trim()
+        : new Date().toISOString();
+
+    if (
+      !isValidBridgeId(bridgeCardId) ||
+      code === "" ||
+      title === "" ||
+      !isValidPeerId(defaultHolderPeerId) ||
+      rowVersion < 1
+    ) {
+      skipped += 1;
+      continue;
+    }
+
+    const existingRows = await db.hall_bridge_cards.list({
+      where: { bridgeCardId },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    if (existing) {
+      if (rowVersion <= existing.rowVersion) {
+        skipped += 1;
+        continue;
+      }
+      await db.hall_bridge_cards.update(existing.id, {
+        code,
+        title,
+        category,
+        frequencyMonths,
+        scheduledMonthsJson: JSON.stringify(scheduledMonths),
+        isHighRisk,
+        defaultHolderPeerId,
+        remindersJson: JSON.stringify(reminders),
+        checklistJson: JSON.stringify(checklist),
+        active,
+        sortOrder,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    } else {
+      await db.hall_bridge_cards.create({
+        bridgeCardId,
+        hallUid,
+        code,
+        title,
+        category,
+        frequencyMonths,
+        scheduledMonthsJson: JSON.stringify(scheduledMonths),
+        isHighRisk,
+        defaultHolderPeerId,
+        remindersJson: JSON.stringify(reminders),
+        checklistJson: JSON.stringify(checklist),
+        active,
+        sortOrder,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    }
+    applied += 1;
+  }
+
+  for (let i = 0; i < assignmentsInput.length; i += 1) {
+    const raw = assignmentsInput[i];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      skipped += 1;
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const bridgeAssignmentId =
+      typeof item.bridgeAssignmentId === "string" ? item.bridgeAssignmentId.trim() : "";
+    const bridgeCardId = typeof item.bridgeCardId === "string" ? item.bridgeCardId.trim() : "";
+    const code = typeof item.code === "string" ? item.code.trim() : "";
+    const scheduledMonth =
+      typeof item.scheduledMonth === "string" ? item.scheduledMonth.trim() : "";
+    const dueDate =
+      typeof item.dueDate === "string" && isValidBridgeDate(item.dueDate.trim())
+        ? item.dueDate.trim()
+        : null;
+    const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+    const previousHolderPeerId =
+      typeof item.previousHolderPeerId === "string" &&
+      isValidPeerId(item.previousHolderPeerId.trim())
+        ? item.previousHolderPeerId.trim()
+        : null;
+    const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
+    const incomingState = sanitizeChecklistState(item.checklistState);
+    const completedDate =
+      typeof item.completedDate === "string" && isValidBridgeDate(item.completedDate.trim())
+        ? item.completedDate.trim()
+        : null;
+    const durationMinutes =
+      typeof item.durationMinutes === "number" && item.durationMinutes >= 0
+        ? Math.floor(item.durationMinutes)
+        : null;
+    const volunteerCount =
+      typeof item.volunteerCount === "number" && item.volunteerCount >= 0
+        ? Math.floor(item.volunteerCount)
+        : null;
+    const repairNotes =
+      typeof item.repairNotes === "string" ? item.repairNotes.slice(0, 4000) : "";
+    const completedAt =
+      typeof item.completedAt === "string" && item.completedAt.trim() !== ""
+        ? item.completedAt.trim()
+        : null;
+    const recordedAt =
+      typeof item.recordedAt === "string" && item.recordedAt.trim() !== ""
+        ? item.recordedAt.trim()
+        : null;
+    const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : 1;
+    const updatedAt =
+      typeof item.updatedAt === "string" && item.updatedAt.trim() !== ""
+        ? item.updatedAt.trim()
+        : new Date().toISOString();
+
+    if (
+      !isValidBridgeId(bridgeAssignmentId) ||
+      !isValidBridgeId(bridgeCardId) ||
+      code === "" ||
+      !isValidBridgeMonth(scheduledMonth) ||
+      !isValidPeerId(holderPeerId) ||
+      !isValidAssignmentStatus(statusRaw) ||
+      rowVersion < 1
+    ) {
+      skipped += 1;
+      continue;
+    }
+
+    const assignmentStatus:
+      | "assigned"
+      | "in_progress"
+      | "completed"
+      | "recorded"
+      | "cancelled" =
+      statusRaw === "in_progress"
+        ? "in_progress"
+        : statusRaw === "completed"
+          ? "completed"
+          : statusRaw === "recorded"
+            ? "recorded"
+            : statusRaw === "cancelled"
+              ? "cancelled"
+              : "assigned";
+
+    const existingRows = await db.hall_bridge_assignments.list({
+      where: { bridgeAssignmentId },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    if (existing) {
+      if (rowVersion <= existing.rowVersion) {
+        skipped += 1;
+        continue;
+      }
+      let existingStateRaw: unknown = {};
+      try {
+        existingStateRaw = JSON.parse(existing.checklistStateJson);
+      } catch {
+        existingStateRaw = {};
+      }
+      const mergedState = mergeChecklistStates(
+        sanitizeChecklistState(existingStateRaw),
+        incomingState,
+      );
+      await db.hall_bridge_assignments.update(existing.id, {
+        bridgeCardId,
+        code,
+        scheduledMonth,
+        dueDate,
+        holderPeerId,
+        previousHolderPeerId:
+          previousHolderPeerId ??
+          (existing.holderPeerId !== holderPeerId
+            ? existing.holderPeerId
+            : existing.previousHolderPeerId),
+        status: assignmentStatus,
+        checklistStateJson: JSON.stringify(mergedState),
+        completedDate,
+        durationMinutes,
+        volunteerCount,
+        repairNotes,
+        completedAtIso: completedAt,
+        recordedAtIso: recordedAt,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    } else {
+      await db.hall_bridge_assignments.create({
+        bridgeAssignmentId,
+        hallUid,
+        bridgeCardId,
+        code,
+        scheduledMonth,
+        dueDate,
+        holderPeerId,
+        previousHolderPeerId,
+        status: assignmentStatus,
+        checklistStateJson: JSON.stringify(incomingState),
+        completedDate,
+        durationMinutes,
+        volunteerCount,
+        repairNotes,
+        completedAtIso: completedAt,
+        recordedAtIso: recordedAt,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    }
+    applied += 1;
+  }
+
+  return { applied, skipped };
+}
+
+export async function pullChangesFromHost(
+  db: SystemDb,
+  hostPeer: {
+    id: number;
+    peerId: string;
+    hallUid: string;
+    baseUrl: string | null;
+    secretEncrypted: string;
+    lastWatermark: string | null;
+  },
+  dataKey: Buffer,
+  localPeerId: string,
+  decryptFn: (payload: string, ctx: { purpose: string; recordId: string }, key: Buffer) => string,
+): Promise<{ applied: number; skipped: number; watermark: string }> {
+  const baseUrl = (hostPeer.baseUrl ?? "").trim().replace(/\/+$/, "");
+  if (!baseUrl.startsWith("https://")) {
+    throw new Error("Host peer has no https:// baseUrl configured.");
+  }
+
+  const secret = decryptFn(
+    hostPeer.secretEncrypted,
+    { purpose: "hall-bridge.secret", recordId: hostPeer.peerId },
+    dataKey,
+  );
+
+  const since = (hostPeer.lastWatermark ?? "").trim();
+  const subPath = since !== "" ? "/changes" : "/snapshot";
+  const queryEntries: [string, string][] = since !== "" ? [["since", since]] : [];
+  const rawPath = extractBridgePath(baseUrl, subPath);
+  const pathAndQuery = buildBridgePathAndQuery(rawPath, queryEntries);
+  const targetUrl =
+    since !== ""
+      ? `${baseUrl}/changes?since=${encodeURIComponent(since)}`
+      : `${baseUrl}/snapshot`;
+
+  const headers = buildSignedBridgeHeaders({
+    secret,
+    peerId: localPeerId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: "",
+  });
+
+  const response = await fetch(targetUrl, {
+    method: "GET",
+    headers,
+  });
+  if (!response.ok) {
+    throw new Error(`Bridge sync failed with HTTP ${response.status}.`);
+  }
+
+  const parsed: unknown = await response.json();
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Bridge sync returned invalid JSON.");
+  }
+  const data = parsed as Record<string, unknown>;
+
+  const appliedResult = await applyBridgeBatchToDb(db, hostPeer.hallUid, {
+    hallDuties: Array.isArray(data.hallDuties) ? (data.hallDuties as unknown[]) : [],
+    maintenanceCards: Array.isArray(data.maintenanceCards)
+      ? (data.maintenanceCards as unknown[])
+      : [],
+    maintenanceAssignments: Array.isArray(data.maintenanceAssignments)
+      ? (data.maintenanceAssignments as unknown[])
+      : [],
+  });
+
+  let watermark = new Date().toISOString();
+  if (typeof data.watermark === "string" && data.watermark.trim() !== "") {
+    watermark = data.watermark.trim();
+  } else if (typeof data.hall === "object" && data.hall !== null && !Array.isArray(data.hall)) {
+    const hallObj = data.hall as Record<string, unknown>;
+    if (typeof hallObj.watermark === "string" && hallObj.watermark.trim() !== "") {
+      watermark = hallObj.watermark.trim();
+    }
+  }
+
+  await db.hall_bridge_peers.update(hostPeer.id, {
+    lastWatermark: watermark,
+    lastSyncAt: new Date().toISOString(),
+  });
+
+  return {
+    applied: appliedResult.applied,
+    skipped: appliedResult.skipped,
+    watermark,
+  };
+}

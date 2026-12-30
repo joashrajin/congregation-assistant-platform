@@ -1,5 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
+  groupByWeekId,
+  type GroupedRecords,
+  type IndexedMeetingPart,
+} from "../../../../lib/collections";
+import {
   formatDayLabel,
   isValidIsoDate,
   roleLabelForRole,
@@ -40,11 +45,37 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  const [settingsRows, allWeeks, allParts] = await Promise.all([
+  const [settingsRows, allWeeks] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    db.system.meeting_weeks.list({ orderBy: { meetingDate: "asc" }, limit: 100 }),
-    db.system.meeting_parts.list({ orderBy: { partNumber: "asc" }, limit: 1000 }),
+    db.system.meeting_weeks.list({
+      where: { meetingDate: { gte: fromDate, lte: toDate } },
+      orderBy: { meetingDate: "asc" },
+      limit: 100,
+    }),
   ]);
+
+  const weekIds: number[] = [];
+  for (let i = 0; i < allWeeks.length; i += 1) {
+    const week = allWeeks[i];
+    if (week) {
+      weekIds.push(week.id);
+    }
+  }
+
+  const allParts =
+    weekIds.length > 0
+      ? await db.system.meeting_parts.list({
+          where: {
+            weekId: { in: weekIds },
+            OR: [
+              { assignedParticipantId: device.participantRowId },
+              { assistantParticipantId: device.participantRowId },
+            ],
+          },
+          orderBy: { partNumber: "asc" },
+          limit: 1000,
+        })
+      : [];
 
   const settings = settingsRows[0];
   const midweekDay = settings ? settings.midweekMeetingDay : "thursday";
@@ -52,6 +83,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const midweekLabel = formatDayLabel(midweekDay);
   const weekendLabel = formatDayLabel(weekendDay);
   const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
+
+  const partsByWeekId = groupByWeekId(allParts) as GroupedRecords<IndexedMeetingPart>;
+  const emptyParts: IndexedMeetingPart[] = [];
 
   const assignmentsOut: unknown[] = [];
   for (let i = 0; i < allWeeks.length; i += 1) {
@@ -61,9 +95,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       continue;
     }
 
-    for (let j = 0; j < allParts.length; j += 1) {
-      const part = allParts[j];
-      if (!part || part.weekId !== week.id) continue;
+    const weekParts = partsByWeekId[String(week.id)] ?? emptyParts;
+    for (let j = 0; j < weekParts.length; j += 1) {
+      const part = weekParts[j];
+      if (!part) continue;
 
       if (part.assignedParticipantId === device.participantRowId) {
         const primaryRole = part.partType === "chairman" ? "chairman" : "assignee";
