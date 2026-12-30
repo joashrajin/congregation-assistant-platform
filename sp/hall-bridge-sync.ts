@@ -1,6 +1,7 @@
 import { cron } from "spacepress";
 import { decryptEnvelope, readConfiguredKeys } from "./lib/crypto";
-import { pullChangesFromHost, slugifyPeerId } from "./lib/hall-bridge-client";
+import { slugifyPeerId } from "./lib/hall-bridge";
+import { pullChangesFromHost } from "./lib/hall-bridge-client";
 
 export const hallBridgeSyncCron = cron("*/30 * * * *", async ({ db }) => {
   const keys = readConfiguredKeys();

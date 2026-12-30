@@ -11,16 +11,18 @@ import {
 import {
   BRIDGE_PROTOCOL,
   BRIDGE_SECRET_PURPOSE,
+  buildDutyKey,
   hashBridgePairingToken,
   isValidBridgeId,
   isValidPeerId,
+  slugifyPeerId,
 } from "./lib/hall-bridge";
+import { hallBridgePushJob } from "./hall-bridge-push";
 import {
   applyBridgeBatchToDb,
   parseHallRotaLink,
   parsePairingPayload,
   pullChangesFromHost,
-  slugifyPeerId,
 } from "./lib/hall-bridge-client";
 import {
   MOBILE_PAIRING_TTL_MS,
@@ -1648,6 +1650,14 @@ export const reassignHallBridgeHolder = mutation(
         summary: `Reassigned card ${row.code} to ${newHolderPeerId}.`,
         createdAt: nowIso,
       });
+      try {
+        await hallBridgePushJob.enqueue(
+          { hallUid: row.hallUid, bridgeCardId: row.bridgeCardId },
+          { key: `card:${row.bridgeCardId}` },
+        );
+      } catch {
+        // Periodic sync cron remains the fallback if enqueue fails.
+      }
       return {
         ok: true,
         resourceKind: "card",
@@ -1682,6 +1692,14 @@ export const reassignHallBridgeHolder = mutation(
         summary: `Reassigned occurrence ${row.code} (${row.scheduledMonth}) to ${newHolderPeerId}.`,
         createdAt: nowIso,
       });
+      try {
+        await hallBridgePushJob.enqueue(
+          { hallUid: row.hallUid, bridgeAssignmentId: row.bridgeAssignmentId },
+          { key: `asg:${row.bridgeAssignmentId}` },
+        );
+      } catch {
+        // Periodic sync cron remains the fallback if enqueue fails.
+      }
       return {
         ok: true,
         resourceKind: "assignment",
@@ -1904,26 +1922,33 @@ export const syncHallRotaLink = mutation(
     const nowIso = new Date().toISOString();
 
     const dutiesBatch: unknown[] = [];
+    const seenWeeks: Record<string, true> = {};
+    const activeDutyKeys: Record<string, true> = {};
     for (let i = 0; i < weeksInput.length; i += 1) {
       const w = weeksInput[i];
       if (typeof w !== "object" || w === null || Array.isArray(w)) continue;
       const week = w as Record<string, unknown>;
       const weekStart = typeof week.weekStart === "string" ? week.weekStart.trim() : "";
       if (weekStart === "") continue;
-      if (typeof week.cleaning === "string" && week.cleaning.trim() !== "") {
+      seenWeeks[weekStart] = true;
+      const cleaningName = typeof week.cleaning === "string" ? week.cleaning.trim() : "";
+      if (cleaningName !== "") {
+        activeDutyKeys[buildDutyKey(weekStart, "cleaning")] = true;
         dutiesBatch.push({
           weekStart,
           duty: "cleaning",
-          holderPeerId: slugifyPeerId(week.cleaning),
+          holderPeerId: slugifyPeerId(cleaningName),
           rowVersion: 1,
           updatedAt: nowIso,
         });
       }
-      if (typeof week.gardening === "string" && week.gardening.trim() !== "") {
+      const gardeningName = typeof week.gardening === "string" ? week.gardening.trim() : "";
+      if (gardeningName !== "") {
+        activeDutyKeys[buildDutyKey(weekStart, "gardening")] = true;
         dutiesBatch.push({
           weekStart,
           duty: "gardening",
-          holderPeerId: slugifyPeerId(week.gardening),
+          holderPeerId: slugifyPeerId(gardeningName),
           rowVersion: 1,
           updatedAt: nowIso,
         });
@@ -1931,12 +1956,27 @@ export const syncHallRotaLink = mutation(
     }
 
     const appliedResult = await applyBridgeBatchToDb(db.system, hallUid, { hallDuties: dutiesBatch });
+
+    let removed = 0;
+    const existingDuties = await db.system.hall_bridge_duties.list({
+      where: { hallUid },
+      limit: 300,
+    });
+    for (let i = 0; i < existingDuties.length; i += 1) {
+      const row = existingDuties[i];
+      if (!row) continue;
+      if (Object.hasOwn(seenWeeks, row.weekStart) && !Object.hasOwn(activeDutyKeys, row.dutyKey)) {
+        await db.system.hall_bridge_duties.purge(row.id);
+        removed += 1;
+      }
+    }
+
     await db.system.audit_events.create({
       action: "hall_bridge.rota_link_synced",
       targetType: "hall_bridge",
       actorUserId: user.id,
       outcome: "ok",
-      summary: `Synced ${appliedResult.applied} cleaning/gardening duties from legacy WP view-only link.`,
+      summary: `Synced ${appliedResult.applied} cleaning/gardening duties (removed ${removed}) from legacy WP view-only link.`,
       createdAt: nowIso,
     });
 
@@ -1945,6 +1985,7 @@ export const syncHallRotaLink = mutation(
       congregation: hostCongName,
       applied: appliedResult.applied,
       skipped: appliedResult.skipped,
+      removed,
     };
   },
 );
