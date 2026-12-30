@@ -469,7 +469,6 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     expect(mock.waves[2]).toEqual([
       "workspace_settings.list",
       "meeting_weeks.list",
-      "meeting_parts.list",
       "participants.list",
     ]);
   });

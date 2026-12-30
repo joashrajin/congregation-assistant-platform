@@ -33,7 +33,10 @@ import {
   isValidIsoDate,
 } from "./lib/mobile-auth";
 import {
+  chunkUids,
   decryptAndValidateMigrationBundle,
+  hasMigrationUid,
+  migrationUidKey,
   type MigrationBundleV1,
 } from "./lib/migration-bundle";
 import { renderQrDataUri } from "./lib/qr-svg";
@@ -719,14 +722,22 @@ export interface ApplyMigrationBundleInput {
   confirmImport?: string;
 }
 
-function lookupRowIdByUid(entries: { uid: string; rowId: number }[], targetUid: string): number | null {
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
-    if (entry && entry.uid === targetUid) {
-      return entry.rowId;
-    }
+function lookupRowIdByUid(index: Record<string, number>, targetUid: string): number | null {
+  const key = migrationUidKey(targetUid);
+  if (!Object.hasOwn(index, key)) {
+    return null;
   }
-  return null;
+  const rowId = index[key];
+  return typeof rowId === "number" ? rowId : null;
+}
+
+function lookupRoleKindByUid(index: Record<string, string>, targetUid: string): string | null {
+  const key = migrationUidKey(targetUid);
+  if (!Object.hasOwn(index, key)) {
+    return null;
+  }
+  const roleKind = index[key];
+  return typeof roleKind === "string" ? roleKind : null;
 }
 
 function decodeBundleOrThrow(bundleJson: string, transferKey: string): MigrationBundleV1 {
@@ -754,32 +765,89 @@ export const previewMigrationBundle = mutation(
 
     const bundle = decodeBundleOrThrow(input.bundleJson, input.transferKey);
 
-    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
-      db.system.participants.list({ limit: 2500 }),
-      db.system.meeting_weeks.list({ limit: 1000 }),
-      db.system.meeting_parts.list({ limit: 6000 }),
-      db.system.mobile_devices.list({ limit: 1000 }),
-    ]);
+    const bundleParticipantUids: string[] = [];
+    for (let i = 0; i < bundle.participants.length; i += 1) {
+      const p = bundle.participants[i];
+      if (p) bundleParticipantUids.push(p.participantUid);
+    }
+    const bundleWeekUids: string[] = [];
+    for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
+      const w = bundle.meetingWeeks[i];
+      if (w) bundleWeekUids.push(w.weekUid);
+    }
+    const bundlePartUids: string[] = [];
+    for (let i = 0; i < bundle.meetingParts.length; i += 1) {
+      const pt = bundle.meetingParts[i];
+      if (pt) bundlePartUids.push(pt.partUid);
+    }
+    const bundleDeviceUids: string[] = [];
+    for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
+      const d = bundle.mobileDevices[i];
+      if (d) bundleDeviceUids.push(d.deviceUid);
+    }
 
-    const peopleUids: string[] = [];
-    for (let i = 0; i < existingPeople.length; i += 1) {
-      const r = existingPeople[i];
-      if (r) peopleUids.push(r.participantUid);
+    const peopleUids: Record<string, true> = {};
+    const participantChunks = chunkUids(bundleParticipantUids);
+    for (let c = 0; c < participantChunks.length; c += 1) {
+      const chunk = participantChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.participants.list({
+        where: { participantUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { participantUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) peopleUids[migrationUidKey(r.participantUid)] = true;
+      }
     }
-    const weekUids: string[] = [];
-    for (let i = 0; i < existingWeeks.length; i += 1) {
-      const r = existingWeeks[i];
-      if (r) weekUids.push(r.weekUid);
+
+    const weekUids: Record<string, true> = {};
+    const weekChunks = chunkUids(bundleWeekUids);
+    for (let c = 0; c < weekChunks.length; c += 1) {
+      const chunk = weekChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.meeting_weeks.list({
+        where: { weekUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { weekUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) weekUids[migrationUidKey(r.weekUid)] = true;
+      }
     }
-    const partUids: string[] = [];
-    for (let i = 0; i < existingParts.length; i += 1) {
-      const r = existingParts[i];
-      if (r) partUids.push(r.partUid);
+
+    const partUids: Record<string, true> = {};
+    const partChunks = chunkUids(bundlePartUids);
+    for (let c = 0; c < partChunks.length; c += 1) {
+      const chunk = partChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.meeting_parts.list({
+        where: { partUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { partUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) partUids[migrationUidKey(r.partUid)] = true;
+      }
     }
-    const deviceUids: string[] = [];
-    for (let i = 0; i < existingDevices.length; i += 1) {
-      const r = existingDevices[i];
-      if (r) deviceUids.push(r.deviceUid);
+
+    const deviceUids: Record<string, true> = {};
+    const deviceChunks = chunkUids(bundleDeviceUids);
+    for (let c = 0; c < deviceChunks.length; c += 1) {
+      const chunk = deviceChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.mobile_devices.list({
+        where: { deviceUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { deviceUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) deviceUids[migrationUidKey(r.deviceUid)] = true;
+      }
     }
 
     let participantsToCreate = 0;
@@ -787,7 +855,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.participants.length; i += 1) {
       const p = bundle.participants[i];
       if (!p) continue;
-      if (peopleUids.includes(p.participantUid)) {
+      if (hasMigrationUid(peopleUids, p.participantUid)) {
         participantsToUpdate += 1;
       } else {
         participantsToCreate += 1;
@@ -799,7 +867,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
       const w = bundle.meetingWeeks[i];
       if (!w) continue;
-      if (weekUids.includes(w.weekUid)) {
+      if (hasMigrationUid(weekUids, w.weekUid)) {
         weeksToUpdate += 1;
       } else {
         weeksToCreate += 1;
@@ -811,7 +879,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.meetingParts.length; i += 1) {
       const pt = bundle.meetingParts[i];
       if (!pt) continue;
-      if (partUids.includes(pt.partUid)) {
+      if (hasMigrationUid(partUids, pt.partUid)) {
         partsToUpdate += 1;
       } else {
         partsToCreate += 1;
@@ -825,7 +893,7 @@ export const previewMigrationBundle = mutation(
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
       if (!d) continue;
-      if (deviceUids.includes(d.deviceUid)) {
+      if (hasMigrationUid(deviceUids, d.deviceUid)) {
         devicesToUpdate += 1;
         if (d.mode === "admin") {
           adminDevicesToUpdate += 1;
@@ -857,6 +925,40 @@ export const previewMigrationBundle = mutation(
   },
 );
 
+export const MIGRATION_UPSERT_CHUNK_SIZE = 25;
+
+interface MigrationCreatedRowRef {
+  kind: "participant" | "week" | "none";
+  uid: string;
+  rowId: number;
+}
+
+async function runInBoundedChunks(
+  tasks: (() => Promise<MigrationCreatedRowRef>)[],
+  chunkSize: number,
+): Promise<MigrationCreatedRowRef[]> {
+  const results: MigrationCreatedRowRef[] = [];
+  const step = chunkSize > 0 ? chunkSize : 1;
+  for (let i = 0; i < tasks.length; i += step) {
+    const end = i + step < tasks.length ? i + step : tasks.length;
+    const batch: Promise<MigrationCreatedRowRef>[] = [];
+    for (let j = i; j < end; j += 1) {
+      const task = tasks[j];
+      if (task) {
+        batch.push(task());
+      }
+    }
+    const chunkResults = await Promise.all(batch);
+    for (let k = 0; k < chunkResults.length; k += 1) {
+      const item = chunkResults[k];
+      if (item) {
+        results.push(item);
+      }
+    }
+  }
+  return results;
+}
+
 export const applyMigrationBundle = mutation(
   { access: "admin", rateLimit: "10/min" },
   async ({ db, user }, input: ApplyMigrationBundleInput) => {
@@ -885,66 +987,198 @@ export const applyMigrationBundle = mutation(
 
     const nowIso = new Date().toISOString();
 
-    const settingsRows = await db.system.workspace_settings.list({
-      where: { singletonKey: "default" },
-      limit: 1,
-    });
+    const seenParticipantUids: Record<string, true> = {};
+    const bundleParticipantUids: string[] = [];
+    const addParticipantUid = (uid: string | null) => {
+      if (!uid) return;
+      const key = migrationUidKey(uid);
+      if (!Object.hasOwn(seenParticipantUids, key)) {
+        seenParticipantUids[key] = true;
+        bundleParticipantUids.push(uid);
+      }
+    };
+    for (let i = 0; i < bundle.participants.length; i += 1) {
+      const p = bundle.participants[i];
+      if (p) addParticipantUid(p.participantUid);
+    }
+    const seenWeekUids: Record<string, true> = {};
+    const bundleWeekUids: string[] = [];
+    const addWeekUid = (uid: string | null) => {
+      if (!uid) return;
+      const key = migrationUidKey(uid);
+      if (!Object.hasOwn(seenWeekUids, key)) {
+        seenWeekUids[key] = true;
+        bundleWeekUids.push(uid);
+      }
+    };
+    for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
+      const w = bundle.meetingWeeks[i];
+      if (w) addWeekUid(w.weekUid);
+    }
+    const bundlePartUids: string[] = [];
+    for (let i = 0; i < bundle.meetingParts.length; i += 1) {
+      const pt = bundle.meetingParts[i];
+      if (!pt) continue;
+      bundlePartUids.push(pt.partUid);
+      addWeekUid(pt.weekUid);
+      addParticipantUid(pt.assignedParticipantUid);
+      addParticipantUid(pt.assistantParticipantUid);
+    }
+    const bundleDeviceUids: string[] = [];
+    for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
+      const d = bundle.mobileDevices[i];
+      if (!d) continue;
+      bundleDeviceUids.push(d.deviceUid);
+      addParticipantUid(d.participantUid);
+    }
+
+    const participantChunks = chunkUids(bundleParticipantUids);
+    const weekChunks = chunkUids(bundleWeekUids);
+    const partChunks = chunkUids(bundlePartUids);
+    const deviceChunks = chunkUids(bundleDeviceUids);
+
+    const participantQueries = participantChunks.map((chunk) =>
+      db.system.participants.list({
+        where: { participantUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, participantUid: true, roleKind: true },
+      }),
+    );
+    const weekQueries = weekChunks.map((chunk) =>
+      db.system.meeting_weeks.list({
+        where: { weekUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, weekUid: true },
+      }),
+    );
+    const partQueries = partChunks.map((chunk) =>
+      db.system.meeting_parts.list({
+        where: { partUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, partUid: true },
+      }),
+    );
+    const deviceQueries = deviceChunks.map((chunk) =>
+      db.system.mobile_devices.list({
+        where: { deviceUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, deviceUid: true },
+      }),
+    );
+
+    const [settingsRows, participantRowSets, weekRowSets, partRowSets, deviceRowSets] =
+      await Promise.all([
+        db.system.workspace_settings.list({
+          where: { singletonKey: "default" },
+          limit: 1,
+        }),
+        Promise.all(participantQueries),
+        Promise.all(weekQueries),
+        Promise.all(partQueries),
+        Promise.all(deviceQueries),
+      ]);
+
+    const peopleMap: Record<string, number> = {};
+    const participantRoleByUid: Record<string, string> = {};
+    for (let c = 0; c < participantRowSets.length; c += 1) {
+      const rows = participantRowSets[c];
+      if (!rows) continue;
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) {
+          const key = migrationUidKey(r.participantUid);
+          if (!Object.hasOwn(peopleMap, key)) {
+            peopleMap[key] = r.id;
+          }
+          if (!Object.hasOwn(participantRoleByUid, key)) {
+            participantRoleByUid[key] = r.roleKind;
+          }
+        }
+      }
+    }
+
+    const weekMap: Record<string, number> = {};
+    for (let c = 0; c < weekRowSets.length; c += 1) {
+      const rows = weekRowSets[c];
+      if (!rows) continue;
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) {
+          const key = migrationUidKey(r.weekUid);
+          if (!Object.hasOwn(weekMap, key)) {
+            weekMap[key] = r.id;
+          }
+        }
+      }
+    }
+
+    const partMap: Record<string, number> = {};
+    for (let c = 0; c < partRowSets.length; c += 1) {
+      const rows = partRowSets[c];
+      if (!rows) continue;
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) {
+          const key = migrationUidKey(r.partUid);
+          if (!Object.hasOwn(partMap, key)) {
+            partMap[key] = r.id;
+          }
+        }
+      }
+    }
+
+    const deviceMap: Record<string, number> = {};
+    for (let c = 0; c < deviceRowSets.length; c += 1) {
+      const rows = deviceRowSets[c];
+      if (!rows) continue;
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) {
+          const key = migrationUidKey(r.deviceUid);
+          if (!Object.hasOwn(deviceMap, key)) {
+            deviceMap[key] = r.id;
+          }
+        }
+      }
+    }
+
+    const phase1Tasks: (() => Promise<MigrationCreatedRowRef>)[] = [];
+
     const existingSettings = settingsRows[0];
     if (!existingSettings) {
-      await db.system.workspace_settings.create({
-        singletonKey: "default",
-        congregationName: bundle.sourceSite.congregationName,
-        timezone: bundle.sourceSite.timezone,
-        midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
-        weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
-        publicTalkLabel: bundle.sourceSite.publicTalkLabel,
-        privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
-        privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
-        privacyNoticeText: bundle.sourceSite.privacyNoticeText,
-        privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
-        updatedAt: nowIso,
+      phase1Tasks.push(async () => {
+        await db.system.workspace_settings.create({
+          singletonKey: "default",
+          congregationName: bundle.sourceSite.congregationName,
+          timezone: bundle.sourceSite.timezone,
+          midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
+          weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
+          publicTalkLabel: bundle.sourceSite.publicTalkLabel,
+          privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
+          privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
+          privacyNoticeText: bundle.sourceSite.privacyNoticeText,
+          privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
+          updatedAt: nowIso,
+        });
+        return { kind: "none", uid: "", rowId: 0 };
       });
     } else {
-      await db.system.workspace_settings.update(existingSettings.id, {
-        congregationName: bundle.sourceSite.congregationName,
-        timezone: bundle.sourceSite.timezone,
-        midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
-        weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
-        publicTalkLabel: bundle.sourceSite.publicTalkLabel,
-        privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
-        privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
-        privacyNoticeText: bundle.sourceSite.privacyNoticeText,
-        privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
-        updatedAt: nowIso,
+      const existingSettingsId = existingSettings.id;
+      phase1Tasks.push(async () => {
+        await db.system.workspace_settings.update(existingSettingsId, {
+          congregationName: bundle.sourceSite.congregationName,
+          timezone: bundle.sourceSite.timezone,
+          midweekMeetingDay: bundle.sourceSite.midweekMeetingDay,
+          weekendMeetingDay: bundle.sourceSite.weekendMeetingDay,
+          publicTalkLabel: bundle.sourceSite.publicTalkLabel,
+          privacyNoticeEnabled: bundle.sourceSite.privacyNoticeEnabled,
+          privacyNoticeRevision: bundle.sourceSite.privacyNoticeRevision,
+          privacyNoticeText: bundle.sourceSite.privacyNoticeText,
+          privacyNoticeButtonLabel: bundle.sourceSite.privacyNoticeButtonLabel,
+          updatedAt: nowIso,
+        });
+        return { kind: "none", uid: "", rowId: 0 };
       });
-    }
-
-    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
-      db.system.participants.list({ limit: 2500 }),
-      db.system.meeting_weeks.list({ limit: 1000 }),
-      db.system.meeting_parts.list({ limit: 6000 }),
-      db.system.mobile_devices.list({ limit: 1000 }),
-    ]);
-
-    const peopleMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingPeople.length; i += 1) {
-      const r = existingPeople[i];
-      if (r) peopleMap.push({ uid: r.participantUid, rowId: r.id });
-    }
-    const weekMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingWeeks.length; i += 1) {
-      const r = existingWeeks[i];
-      if (r) weekMap.push({ uid: r.weekUid, rowId: r.id });
-    }
-    const partMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingParts.length; i += 1) {
-      const r = existingParts[i];
-      if (r) partMap.push({ uid: r.partUid, rowId: r.id });
-    }
-    const deviceMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingDevices.length; i += 1) {
-      const r = existingDevices[i];
-      if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
     }
 
     let participantsCreated = 0;
@@ -953,27 +1187,33 @@ export const applyMigrationBundle = mutation(
       const p = bundle.participants[i];
       if (!p) continue;
       const existingId = lookupRowIdByUid(peopleMap, p.participantUid);
+      participantRoleByUid[migrationUidKey(p.participantUid)] = p.roleKind;
       if (existingId !== null) {
-        await db.system.participants.update(existingId, {
-          displayName: p.displayName,
-          groupLabel: p.groupLabel,
-          roleKind: p.roleKind,
-          active: p.active,
-          privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
-        });
         participantsUpdated += 1;
-      } else {
-        const created = await db.system.participants.create({
-          participantUid: p.participantUid,
-          displayName: p.displayName,
-          groupLabel: p.groupLabel,
-          roleKind: p.roleKind,
-          active: p.active,
-          privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
-          createdAt: nowIso,
+        phase1Tasks.push(async () => {
+          await db.system.participants.update(existingId, {
+            displayName: p.displayName,
+            groupLabel: p.groupLabel,
+            roleKind: p.roleKind,
+            active: p.active,
+            privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
+          });
+          return { kind: "none", uid: "", rowId: 0 };
         });
-        peopleMap.push({ uid: p.participantUid, rowId: created.id });
+      } else {
         participantsCreated += 1;
+        phase1Tasks.push(async () => {
+          const created = await db.system.participants.create({
+            participantUid: p.participantUid,
+            displayName: p.displayName,
+            groupLabel: p.groupLabel,
+            roleKind: p.roleKind,
+            active: p.active,
+            privacyNoticeRevisionAck: p.privacyNoticeRevisionAck,
+            createdAt: nowIso,
+          });
+          return { kind: "participant", uid: p.participantUid, rowId: created.id };
+        });
       }
     }
 
@@ -984,38 +1224,56 @@ export const applyMigrationBundle = mutation(
       if (!w) continue;
       const existingId = lookupRowIdByUid(weekMap, w.weekUid);
       if (existingId !== null) {
-        await db.system.meeting_weeks.update(existingId, {
-          weekDate: w.weekDate,
-          bibleReading: w.bibleReading,
-          meetingDate: w.meetingDate,
-          weekendDate: w.weekendDate,
-          scheduleMonth: w.scheduleMonth,
-          cancelled: w.cancelled,
-          circuitVisit: w.circuitVisit,
-          rescheduled: w.rescheduled,
-          archived: w.archived,
-          rowVersion: w.rowVersion,
-        });
         weeksUpdated += 1;
-      } else {
-        const created = await db.system.meeting_weeks.create({
-          weekUid: w.weekUid,
-          weekDate: w.weekDate,
-          bibleReading: w.bibleReading,
-          meetingDate: w.meetingDate,
-          weekendDate: w.weekendDate,
-          scheduleMonth: w.scheduleMonth,
-          cancelled: w.cancelled,
-          circuitVisit: w.circuitVisit,
-          rescheduled: w.rescheduled,
-          archived: w.archived,
-          rowVersion: w.rowVersion,
-          createdAt: nowIso,
+        phase1Tasks.push(async () => {
+          await db.system.meeting_weeks.update(existingId, {
+            weekDate: w.weekDate,
+            bibleReading: w.bibleReading,
+            meetingDate: w.meetingDate,
+            weekendDate: w.weekendDate,
+            scheduleMonth: w.scheduleMonth,
+            cancelled: w.cancelled,
+            circuitVisit: w.circuitVisit,
+            rescheduled: w.rescheduled,
+            archived: w.archived,
+            rowVersion: w.rowVersion,
+          });
+          return { kind: "none", uid: "", rowId: 0 };
         });
-        weekMap.push({ uid: w.weekUid, rowId: created.id });
+      } else {
         weeksCreated += 1;
+        phase1Tasks.push(async () => {
+          const created = await db.system.meeting_weeks.create({
+            weekUid: w.weekUid,
+            weekDate: w.weekDate,
+            bibleReading: w.bibleReading,
+            meetingDate: w.meetingDate,
+            weekendDate: w.weekendDate,
+            scheduleMonth: w.scheduleMonth,
+            cancelled: w.cancelled,
+            circuitVisit: w.circuitVisit,
+            rescheduled: w.rescheduled,
+            archived: w.archived,
+            rowVersion: w.rowVersion,
+            createdAt: nowIso,
+          });
+          return { kind: "week", uid: w.weekUid, rowId: created.id };
+        });
       }
     }
+
+    const phase1Results = await runInBoundedChunks(phase1Tasks, MIGRATION_UPSERT_CHUNK_SIZE);
+    for (let i = 0; i < phase1Results.length; i += 1) {
+      const ref = phase1Results[i];
+      if (!ref) continue;
+      if (ref.kind === "participant") {
+        peopleMap[migrationUidKey(ref.uid)] = ref.rowId;
+      } else if (ref.kind === "week") {
+        weekMap[migrationUidKey(ref.uid)] = ref.rowId;
+      }
+    }
+
+    const phase2Tasks: (() => Promise<MigrationCreatedRowRef>)[] = [];
 
     let partsCreated = 0;
     let partsUpdated = 0;
@@ -1036,34 +1294,39 @@ export const applyMigrationBundle = mutation(
           : null;
       const existingId = lookupRowIdByUid(partMap, pt.partUid);
       if (existingId !== null) {
-        await db.system.meeting_parts.update(existingId, {
-          weekId,
-          section: pt.section,
-          partNumber: pt.partNumber,
-          title: pt.title,
-          duration: pt.duration,
-          partType: pt.partType,
-          requiresAssistant: pt.requiresAssistant,
-          assignedParticipantId: assignedId,
-          assistantParticipantId: assistantId,
-        });
         partsUpdated += 1;
-      } else {
-        const created = await db.system.meeting_parts.create({
-          partUid: pt.partUid,
-          weekId,
-          section: pt.section,
-          partNumber: pt.partNumber,
-          title: pt.title,
-          duration: pt.duration,
-          partType: pt.partType,
-          requiresAssistant: pt.requiresAssistant,
-          assignedParticipantId: assignedId,
-          assistantParticipantId: assistantId,
-          createdAt: nowIso,
+        phase2Tasks.push(async () => {
+          await db.system.meeting_parts.update(existingId, {
+            weekId,
+            section: pt.section,
+            partNumber: pt.partNumber,
+            title: pt.title,
+            duration: pt.duration,
+            partType: pt.partType,
+            requiresAssistant: pt.requiresAssistant,
+            assignedParticipantId: assignedId,
+            assistantParticipantId: assistantId,
+          });
+          return { kind: "none", uid: "", rowId: 0 };
         });
-        partMap.push({ uid: pt.partUid, rowId: created.id });
+      } else {
         partsCreated += 1;
+        phase2Tasks.push(async () => {
+          await db.system.meeting_parts.create({
+            partUid: pt.partUid,
+            weekId,
+            section: pt.section,
+            partNumber: pt.partNumber,
+            title: pt.title,
+            duration: pt.duration,
+            partType: pt.partType,
+            requiresAssistant: pt.requiresAssistant,
+            assignedParticipantId: assignedId,
+            assistantParticipantId: assistantId,
+            createdAt: nowIso,
+          });
+          return { kind: "none", uid: "", rowId: 0 };
+        });
       }
     }
 
@@ -1076,11 +1339,11 @@ export const applyMigrationBundle = mutation(
       if (participantId === null) {
         throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
       }
-      const resolvedParticipant = await db.system.participants.get(participantId);
-      if (!resolvedParticipant) {
+      const resolvedRoleKind = lookupRoleKindByUid(participantRoleByUid, d.participantUid);
+      if (resolvedRoleKind === null) {
         throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
       }
-      const allowedPlan = defaultPlanForParticipant(resolvedParticipant.roleKind, d.platform);
+      const allowedPlan = defaultPlanForParticipant(resolvedRoleKind, d.platform);
       if (d.mode !== allowedPlan.mode) {
         throw new HttpError(
           422,
@@ -1105,45 +1368,52 @@ export const applyMigrationBundle = mutation(
       const scopesJson = JSON.stringify(d.scopes);
       const existingId = lookupRowIdByUid(deviceMap, d.deviceUid);
       if (existingId !== null) {
-        await db.system.mobile_devices.update(existingId, {
-          participantId,
-          mode: d.mode,
-          platform: d.platform,
-          deviceName: d.deviceName,
-          appVersion: d.appVersion,
-          publicKeySpkiB64: d.publicKeySpkiB64,
-          scopesJson,
-          accessTokenHash: d.accessTokenHash,
-          accessExpiresAt: d.accessExpiresAt,
-          refreshTokenHash: d.refreshTokenHash,
-          refreshExpiresAt: d.refreshExpiresAt,
-          inboxVersionTokenHash,
-          revokedAt: null,
-          lastSeenAt: d.lastSeenAt,
-        });
         devicesUpdated += 1;
-      } else {
-        const created = await db.system.mobile_devices.create({
-          deviceUid: d.deviceUid,
-          participantId,
-          mode: d.mode,
-          platform: d.platform,
-          deviceName: d.deviceName,
-          appVersion: d.appVersion,
-          publicKeySpkiB64: d.publicKeySpkiB64,
-          scopesJson,
-          accessTokenHash: d.accessTokenHash,
-          accessExpiresAt: d.accessExpiresAt,
-          refreshTokenHash: d.refreshTokenHash,
-          refreshExpiresAt: d.refreshExpiresAt,
-          inboxVersionTokenHash,
-          lastSeenAt: d.lastSeenAt,
-          createdAt: nowIso,
+        phase2Tasks.push(async () => {
+          await db.system.mobile_devices.update(existingId, {
+            participantId,
+            mode: d.mode,
+            platform: d.platform,
+            deviceName: d.deviceName,
+            appVersion: d.appVersion,
+            publicKeySpkiB64: d.publicKeySpkiB64,
+            scopesJson,
+            accessTokenHash: d.accessTokenHash,
+            accessExpiresAt: d.accessExpiresAt,
+            refreshTokenHash: d.refreshTokenHash,
+            refreshExpiresAt: d.refreshExpiresAt,
+            inboxVersionTokenHash,
+            revokedAt: null,
+            lastSeenAt: d.lastSeenAt,
+          });
+          return { kind: "none", uid: "", rowId: 0 };
         });
-        deviceMap.push({ uid: d.deviceUid, rowId: created.id });
+      } else {
         devicesCreated += 1;
+        phase2Tasks.push(async () => {
+          await db.system.mobile_devices.create({
+            deviceUid: d.deviceUid,
+            participantId,
+            mode: d.mode,
+            platform: d.platform,
+            deviceName: d.deviceName,
+            appVersion: d.appVersion,
+            publicKeySpkiB64: d.publicKeySpkiB64,
+            scopesJson,
+            accessTokenHash: d.accessTokenHash,
+            accessExpiresAt: d.accessExpiresAt,
+            refreshTokenHash: d.refreshTokenHash,
+            refreshExpiresAt: d.refreshExpiresAt,
+            inboxVersionTokenHash,
+            lastSeenAt: d.lastSeenAt,
+            createdAt: nowIso,
+          });
+          return { kind: "none", uid: "", rowId: 0 };
+        });
       }
     }
+
+    await runInBoundedChunks(phase2Tasks, MIGRATION_UPSERT_CHUNK_SIZE);
 
     await db.system.audit_events.create({
       action: "workspace.migration_imported",

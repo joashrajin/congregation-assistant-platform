@@ -1,0 +1,1 @@
+-- Forward-only schema metadata migration (20261229180156_4g8zgn_update); no SQL DDL required.

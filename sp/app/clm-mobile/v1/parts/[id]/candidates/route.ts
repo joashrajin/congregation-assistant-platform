@@ -62,9 +62,23 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(404, "not_found", "Meeting week not found.");
   }
 
-  const [allWeeks, allParts, activeParticipants] = await Promise.all([
-    db.system.meeting_weeks.list({ limit: 200 }),
-    db.system.meeting_parts.list({ limit: 1500 }),
+  const targetDate = week.meetingDate;
+  const targetMs = isValidIsoDate(targetDate)
+    ? Date.parse(`${targetDate}T00:00:00.000Z`)
+    : NaN;
+  const prevWindowStartDate = Number.isFinite(targetMs)
+    ? new Date(targetMs - 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    : targetDate;
+
+  const [allWeeks, activeParticipants] = await Promise.all([
+    db.system.meeting_weeks.list({
+      where: {
+        meetingDate: { gte: prevWindowStartDate, lt: targetDate },
+        cancelled: false,
+      },
+      orderBy: { meetingDate: "asc" },
+      limit: 200,
+    }),
     db.system.participants.list({
       where: { active: true },
       orderBy: { displayName: "asc" },
@@ -72,16 +86,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }),
   ]);
 
-  const targetDate = week.meetingDate;
-  const targetMs = isValidIsoDate(targetDate)
-    ? Date.parse(`${targetDate}T00:00:00.000Z`)
-    : NaN;
-  const prevWindowStartDate = Number.isFinite(targetMs)
-    ? new Date(targetMs - 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-    : "";
-
   const prevWeekIds: IdMembershipMap = {};
-  if (prevWindowStartDate !== "") {
+  const targetWeekIds: number[] = [week.id];
+  if (Number.isFinite(targetMs)) {
     for (let i = 0; i < allWeeks.length; i += 1) {
       const w = allWeeks[i];
       if (!w || w.id === week.id || w.cancelled) continue;
@@ -91,9 +98,17 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         isValidIsoDate(w.meetingDate)
       ) {
         prevWeekIds[String(w.id)] = true;
+        if (!targetWeekIds.includes(w.id)) {
+          targetWeekIds.push(w.id);
+        }
       }
     }
   }
+
+  const allParts = await db.system.meeting_parts.list({
+    where: { weekId: { in: targetWeekIds } },
+    limit: 1500,
+  });
 
   const workedPrevIds: IdMembershipMap = {};
   const sameWeekConflictIds: IdMembershipMap = {};
