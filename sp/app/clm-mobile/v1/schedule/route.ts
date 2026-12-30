@@ -44,12 +44,32 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  const [settingsRows, allWeeks, allParts, allParticipants] = await Promise.all([
+  const [settingsRows, allWeeks, allParticipants] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    db.system.meeting_weeks.list({ orderBy: { meetingDate: "asc" }, limit: 100 }),
-    db.system.meeting_parts.list({ orderBy: { partNumber: "asc" }, limit: 1000 }),
+    db.system.meeting_weeks.list({
+      where: { meetingDate: { gte: fromDate, lte: toDate } },
+      orderBy: { meetingDate: "asc" },
+      limit: 100,
+    }),
     db.system.participants.list({ limit: 500 }),
   ]);
+
+  const weekIds: number[] = [];
+  for (let i = 0; i < allWeeks.length; i += 1) {
+    const week = allWeeks[i];
+    if (week) {
+      weekIds.push(week.id);
+    }
+  }
+
+  const allParts =
+    weekIds.length > 0
+      ? await db.system.meeting_parts.list({
+          where: { weekId: { in: weekIds } },
+          orderBy: { partNumber: "asc" },
+          limit: 1000,
+        })
+      : [];
 
   const settings = settingsRows[0];
   const congregationName = settings ? settings.congregationName : "Congregation Assistant";
