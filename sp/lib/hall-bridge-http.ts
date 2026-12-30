@@ -8,16 +8,12 @@ import {
   hashBridgeNonce,
   isBridgeTimestampFresh,
   isValidPeerId,
-  safeJsonParseArray,
-  safeJsonParseNumberArray,
-  safeJsonParseStringArray,
-  sanitizeChecklistState,
   verifyBridgeSignature,
-  type BridgeAssignmentPayload,
-  type BridgeAssignmentStatus,
-  type BridgeCardPayload,
-  type BridgeDutyKind,
-  type BridgeDutyPayload,
+} from "./hall-bridge";
+export {
+  serializeAssignmentRow,
+  serializeCardRow,
+  serializeDutyRow,
 } from "./hall-bridge";
 import { getHeader, type QueryLike } from "./mobile-http";
 
@@ -199,102 +195,6 @@ export async function authenticateBridgeRequest(params: {
       platform: peerRow.platform,
     },
     error: null,
-  };
-}
-
-export function serializeDutyRow(row: {
-  weekStart: string;
-  duty: BridgeDutyKind;
-  holderPeerId: string;
-  rowVersion: number;
-  updatedAtIso: string;
-}): BridgeDutyPayload {
-  return {
-    weekStart: row.weekStart,
-    duty: row.duty,
-    holderPeerId: row.holderPeerId,
-    rowVersion: row.rowVersion,
-    updatedAt: row.updatedAtIso,
-  };
-}
-
-export function serializeCardRow(row: {
-  bridgeCardId: string;
-  code: string;
-  title: string;
-  category: string;
-  frequencyMonths: number;
-  scheduledMonthsJson: string;
-  isHighRisk: boolean;
-  defaultHolderPeerId: string;
-  remindersJson: string;
-  checklistJson: string;
-  active: boolean;
-  sortOrder: number;
-  rowVersion: number;
-  updatedAtIso: string;
-}): BridgeCardPayload {
-  return {
-    bridgeCardId: row.bridgeCardId,
-    code: row.code,
-    title: row.title,
-    category: row.category,
-    frequencyMonths: row.frequencyMonths,
-    scheduledMonths: safeJsonParseNumberArray(row.scheduledMonthsJson),
-    isHighRisk: row.isHighRisk,
-    defaultHolderPeerId: row.defaultHolderPeerId,
-    reminders: safeJsonParseStringArray(row.remindersJson),
-    checklist: safeJsonParseArray(row.checklistJson),
-    active: row.active,
-    sortOrder: row.sortOrder,
-    rowVersion: row.rowVersion,
-    updatedAt: row.updatedAtIso,
-  };
-}
-
-export function serializeAssignmentRow(row: {
-  bridgeAssignmentId: string;
-  bridgeCardId: string;
-  code: string;
-  scheduledMonth: string;
-  dueDate: string | null;
-  holderPeerId: string;
-  previousHolderPeerId: string | null;
-  status: BridgeAssignmentStatus;
-  checklistStateJson: string;
-  completedDate: string | null;
-  durationMinutes: number | null;
-  volunteerCount: number | null;
-  repairNotes: string;
-  completedAtIso: string | null;
-  recordedAtIso: string | null;
-  rowVersion: number;
-  updatedAtIso: string;
-}): BridgeAssignmentPayload {
-  let parsedState: unknown = {};
-  try {
-    parsedState = JSON.parse(row.checklistStateJson);
-  } catch {
-    parsedState = {};
-  }
-  return {
-    bridgeAssignmentId: row.bridgeAssignmentId,
-    bridgeCardId: row.bridgeCardId,
-    code: row.code,
-    scheduledMonth: row.scheduledMonth,
-    dueDate: row.dueDate ?? null,
-    holderPeerId: row.holderPeerId,
-    previousHolderPeerId: row.previousHolderPeerId ?? null,
-    status: row.status,
-    checklistState: sanitizeChecklistState(parsedState),
-    completedDate: row.completedDate ?? null,
-    durationMinutes: row.durationMinutes ?? null,
-    volunteerCount: row.volunteerCount ?? null,
-    repairNotes: row.repairNotes,
-    completedAt: row.completedAtIso ?? null,
-    recordedAt: row.recordedAtIso ?? null,
-    rowVersion: row.rowVersion,
-    updatedAt: row.updatedAtIso,
   };
 }
 

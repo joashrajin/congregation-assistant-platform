@@ -24,6 +24,14 @@ const { MockHttpError } = vi.hoisted(() => {
 
 vi.mock("spacepress", () => ({
   mutation: (_opts: unknown, handler: unknown) => handler,
+  cron: (_schedule: string, handler: unknown) => ({
+    handler,
+    enqueue: async () => ({ id: "stub" }),
+  }),
+  job: (_optsOrHandler: unknown, maybeHandler?: unknown) => {
+    const handler = typeof _optsOrHandler === "function" ? _optsOrHandler : maybeHandler;
+    return { handler, enqueue: async () => ({ id: "stub" }) };
+  },
 }));
 
 vi.mock("spacepress/server", () => ({
