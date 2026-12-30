@@ -104,6 +104,13 @@ export default function WorkspaceImportPage(_props: PageProps) {
               </span>
             </div>
           </div>
+          {previewState.result.adminDevicesToCreate + previewState.result.adminDevicesToUpdate >
+            0 && (
+            <p className="eyebrow-note">
+              Includes privileged admin devices: +{previewState.result.adminDevicesToCreate} / ~
+              {previewState.result.adminDevicesToUpdate}.
+            </p>
+          )}
           {previewState.result.deferredModules.length > 0 && (
             <div className="section">
               <h4>Legacy modules not yet imported on this platform</h4>

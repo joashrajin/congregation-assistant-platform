@@ -793,13 +793,21 @@ export const previewMigrationBundle = mutation(
 
     let devicesToCreate = 0;
     let devicesToUpdate = 0;
+    let adminDevicesToCreate = 0;
+    let adminDevicesToUpdate = 0;
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
       if (!d) continue;
       if (deviceUids.includes(d.deviceUid)) {
         devicesToUpdate += 1;
+        if (d.mode === "admin") {
+          adminDevicesToUpdate += 1;
+        }
       } else {
         devicesToCreate += 1;
+        if (d.mode === "admin") {
+          adminDevicesToCreate += 1;
+        }
       }
     }
 
@@ -815,6 +823,8 @@ export const previewMigrationBundle = mutation(
       partsToUpdate,
       devicesToCreate,
       devicesToUpdate,
+      adminDevicesToCreate,
+      adminDevicesToUpdate,
       deferredModules: bundle.deferredModules,
     };
   },
@@ -1038,6 +1048,28 @@ export const applyMigrationBundle = mutation(
       const participantId = lookupRowIdByUid(peopleMap, d.participantUid);
       if (participantId === null) {
         throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+      }
+      const resolvedParticipant = await db.system.participants.get(participantId);
+      if (!resolvedParticipant) {
+        throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+      }
+      const allowedPlan = defaultPlanForParticipant(resolvedParticipant.roleKind, d.platform);
+      if (d.mode !== allowedPlan.mode) {
+        throw new HttpError(
+          422,
+          "invalid_bundle",
+          "Mobile device mode is not permitted for the linked participant role.",
+        );
+      }
+      for (let s = 0; s < d.scopes.length; s += 1) {
+        const scope = d.scopes[s];
+        if (!scope || !allowedPlan.scopes.includes(scope)) {
+          throw new HttpError(
+            422,
+            "invalid_bundle",
+            "Mobile device scopes exceed what is permitted for the linked participant role.",
+          );
+        }
       }
       const inboxVersionTokenHash =
         d.inboxVersionTokenHash !== null
