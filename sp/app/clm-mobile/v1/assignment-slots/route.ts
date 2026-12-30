@@ -28,6 +28,14 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
   }
 
+  if (device.mode !== "admin") {
+    return mobileError(
+      403,
+      "forbidden",
+      "Only administrator devices can update assignment slots.",
+    );
+  }
+
   const body = parseJsonObject(request.body);
   if (!body) {
     return mobileError(400, "invalid_request", "Request body must be a JSON object.");

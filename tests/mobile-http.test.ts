@@ -76,6 +76,7 @@ interface ParticipantRow {
   id: number;
   participantUid: string;
   displayName: string;
+  roleKind: "publisher" | "group_overseer" | "ministerial_servant" | "elder" | "secretary" | "coordinator";
   active: boolean;
   privacyNoticeRevisionAck: number;
 }
@@ -275,6 +276,7 @@ function makeSignedRequestFixture(opts: {
   lastSeenAt?: string | null;
   scopes?: string[];
   participantActive?: boolean;
+  participantRoleKind?: ParticipantRow["roleKind"];
   queryEntries?: [string, string][];
   body?: string;
 }) {
@@ -331,6 +333,7 @@ function makeSignedRequestFixture(opts: {
     id: 42,
     participantUid: "prt_test_042",
     displayName: "Test Publisher",
+    roleKind: opts.participantRoleKind ?? "coordinator",
     active: opts.participantActive ?? true,
     privacyNoticeRevisionAck: 1,
   };
@@ -549,18 +552,19 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     ).rejects.toThrow("Database connection lost");
   });
 
-  it("preserves exact error precedence: replay (401) > scope denied (403) > inactive participant (403)", async () => {
-    // 1. Replay + missing scope + inactive participant -> 401 clm_mobile_replay
+  it("preserves exact error precedence: replay (401) > inactive participant (403) > scope denied (403)", async () => {
+    // 1. Replay + missing scope + inactive participant -> first hits inactive participant, replay hits 401
     const replayFixture = makeSignedRequestFixture({
       tokenKey,
       scopes: ["assignments:self"],
+      participantRoleKind: "publisher",
       participantActive: false,
     });
     const replayMock = makeMockDb({
       devices: [replayFixture.device],
       participants: [replayFixture.participant],
     });
-    // First call consumes nonce (fails scope check, which is expected)
+    // First call consumes nonce (fails inactive participant check before scope clamping)
     const firstRes = await authenticateMobileRequest({
       method: replayFixture.method,
       routePath: replayFixture.routePath,
@@ -573,7 +577,7 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     expect(firstRes.ok).toBe(false);
     expect(firstRes.error?.status).toBe(403);
     expect(parseResponseBody(firstRes.error)).toMatchObject({
-      code: "clm_mobile_scope_denied",
+      code: "clm_participant_required",
     });
 
     // Second call with same nonce hits replay FIRST despite missing scope and inactive participant
@@ -592,29 +596,30 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
       code: "clm_mobile_replay",
     });
 
-    // 2. Fresh nonce + valid scope + inactive participant -> 403 clm_participant_required
-    const inactiveFixture = makeSignedRequestFixture({
+    // 2. Active publisher with stored schedule:swap scope -> clamped out -> 403 clm_mobile_scope_denied
+    const scopeFixture = makeSignedRequestFixture({
       tokenKey,
-      scopes: ["schedule:read"],
-      participantActive: false,
+      scopes: ["schedule:swap", "assignments:self"],
+      participantRoleKind: "publisher",
+      participantActive: true,
     });
-    const inactiveMock = makeMockDb({
-      devices: [inactiveFixture.device],
-      participants: [inactiveFixture.participant],
+    const scopeMock = makeMockDb({
+      devices: [scopeFixture.device],
+      participants: [scopeFixture.participant],
     });
-    const inactiveRes = await authenticateMobileRequest({
-      method: inactiveFixture.method,
-      routePath: inactiveFixture.routePath,
-      headers: inactiveFixture.headers,
-      query: inactiveFixture.query,
-      body: inactiveFixture.body,
-      db: inactiveMock.db,
-      requiredScopes: ["schedule:read"],
+    const scopeRes = await authenticateMobileRequest({
+      method: scopeFixture.method,
+      routePath: scopeFixture.routePath,
+      headers: scopeFixture.headers,
+      query: scopeFixture.query,
+      body: scopeFixture.body,
+      db: scopeMock.db,
+      requiredScopes: ["schedule:swap"],
     });
-    expect(inactiveRes.ok).toBe(false);
-    expect(inactiveRes.error?.status).toBe(403);
-    expect(parseResponseBody(inactiveRes.error)).toMatchObject({
-      code: "clm_participant_required",
+    expect(scopeRes.ok).toBe(false);
+    expect(scopeRes.error?.status).toBe(403);
+    expect(parseResponseBody(scopeRes.error)).toMatchObject({
+      code: "clm_mobile_scope_denied",
     });
   });
 

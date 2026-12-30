@@ -7,6 +7,7 @@ import {
   MOBILE_TIMESTAMP_SKEW_SEC,
   buildCanonicalRequest,
   computeInboxVersion,
+  defaultPlanForParticipant,
   deriveInboxVersionToken,
   formatMobileDateTime,
   hashMobileSecret,
@@ -297,7 +298,28 @@ export async function authenticateMobileRequest(params: {
     };
   }
 
-  const scopes = parseScopesJson(device.scopesJson);
+  if (!participant || !participant.active) {
+    return {
+      ok: false,
+      device: null,
+      error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
+    };
+  }
+
+  const platformValue: "android" | "web" = device.platform === "web" ? "web" : "android";
+  const allowedPlan = defaultPlanForParticipant(participant.roleKind, platformValue);
+  const modeValue: "participant" | "admin" =
+    device.mode === "admin" && allowedPlan.mode === "admin" ? "admin" : "participant";
+
+  const storedScopes = parseScopesJson(device.scopesJson);
+  const scopes: string[] = [];
+  for (let i = 0; i < storedScopes.length; i += 1) {
+    const entry = storedScopes[i];
+    if (entry && allowedPlan.scopes.includes(entry) && !scopes.includes(entry)) {
+      scopes.push(entry);
+    }
+  }
+
   if (params.requiredScopes.length > 0) {
     let hasScope = false;
     for (let i = 0; i < params.requiredScopes.length; i += 1) {
@@ -313,14 +335,6 @@ export async function authenticateMobileRequest(params: {
         error: mobileError(403, "mobile_scope_denied", "This device does not have permission for this action."),
       };
     }
-  }
-
-  if (!participant || !participant.active) {
-    return {
-      ok: false,
-      device: null,
-      error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
-    };
   }
 
   if (params.skipLastSeenUpdate !== true) {
@@ -344,9 +358,6 @@ export async function authenticateMobileRequest(params: {
       // Lazy pruning is best-effort and must never fail an authenticated response.
     }
   }
-
-  const modeValue: "participant" | "admin" = device.mode === "admin" ? "admin" : "participant";
-  const platformValue: "android" | "web" = device.platform === "web" ? "web" : "android";
 
   const accessExpMs = parseMobileDateTimeMs(device.accessExpiresAt);
   const accessExpiresAt = Number.isFinite(accessExpMs)

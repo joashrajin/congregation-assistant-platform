@@ -2,13 +2,26 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
-import { generateOpaqueToken, readConfiguredKeys } from "./lib/crypto";
+import {
+  decryptEnvelope,
+  encryptEnvelope,
+  generateOpaqueToken,
+  readConfiguredKeys,
+} from "./lib/crypto";
 import {
   BRIDGE_PROTOCOL,
+  BRIDGE_SECRET_PURPOSE,
   hashBridgePairingToken,
   isValidBridgeId,
   isValidPeerId,
 } from "./lib/hall-bridge";
+import {
+  applyBridgeBatchToDb,
+  parseHallRotaLink,
+  parsePairingPayload,
+  pullChangesFromHost,
+  slugifyPeerId,
+} from "./lib/hall-bridge-client";
 import {
   MOBILE_PAIRING_TTL_MS,
   PAIRING_CONTRACT_VERSION,
@@ -780,13 +793,21 @@ export const previewMigrationBundle = mutation(
 
     let devicesToCreate = 0;
     let devicesToUpdate = 0;
+    let adminDevicesToCreate = 0;
+    let adminDevicesToUpdate = 0;
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
       if (!d) continue;
       if (deviceUids.includes(d.deviceUid)) {
         devicesToUpdate += 1;
+        if (d.mode === "admin") {
+          adminDevicesToUpdate += 1;
+        }
       } else {
         devicesToCreate += 1;
+        if (d.mode === "admin") {
+          adminDevicesToCreate += 1;
+        }
       }
     }
 
@@ -802,6 +823,8 @@ export const previewMigrationBundle = mutation(
       partsToUpdate,
       devicesToCreate,
       devicesToUpdate,
+      adminDevicesToCreate,
+      adminDevicesToUpdate,
       deferredModules: bundle.deferredModules,
     };
   },
@@ -1025,6 +1048,28 @@ export const applyMigrationBundle = mutation(
       const participantId = lookupRowIdByUid(peopleMap, d.participantUid);
       if (participantId === null) {
         throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+      }
+      const resolvedParticipant = await db.system.participants.get(participantId);
+      if (!resolvedParticipant) {
+        throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+      }
+      const allowedPlan = defaultPlanForParticipant(resolvedParticipant.roleKind, d.platform);
+      if (d.mode !== allowedPlan.mode) {
+        throw new HttpError(
+          422,
+          "invalid_bundle",
+          "Mobile device mode is not permitted for the linked participant role.",
+        );
+      }
+      for (let s = 0; s < d.scopes.length; s += 1) {
+        const scope = d.scopes[s];
+        if (!scope || !allowedPlan.scopes.includes(scope)) {
+          throw new HttpError(
+            422,
+            "invalid_bundle",
+            "Mobile device scopes exceed what is permitted for the linked participant role.",
+          );
+        }
       }
       const inboxVersionTokenHash =
         d.inboxVersionTokenHash !== null
@@ -1352,4 +1397,259 @@ export const reassignHallBridgeHolder = mutation(
     throw new HttpError(422, "invalid_input", "resourceKind must be 'card' or 'assignment'.");
   },
 );
+
+export interface JoinHallBridgeInput {
+  pairingPayload: string;
+  partnerPeerId: string;
+  partnerName: string;
+}
+
+export const joinHallBridge = mutation(
+  { access: "admin", rateLimit: "10/min" },
+  async ({ db, user }, input: JoinHallBridgeInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const keys = readConfiguredKeys();
+    const dataKey = keys.dataKey;
+    if (!dataKey || !keys.tokenKey || !keys.keysDistinct) {
+      throw new HttpError(
+        503,
+        "keys_unavailable",
+        "Set distinct CLM_DATA_KEY and CLM_TOKEN_KEY before joining a hall.",
+      );
+    }
+
+    const parsed = parsePairingPayload(input.pairingPayload);
+    if (!parsed) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Paste the complete https:// pairing JSON provided by the Hall Host.",
+        "/pairingPayload",
+      );
+    }
+
+    const partnerPeerId = input.partnerPeerId.trim().toLowerCase();
+    const partnerName = input.partnerName.trim();
+    if (!isValidPeerId(partnerPeerId) || partnerName.length < 2 || partnerName.length > 120) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a valid lowercase peer ID and congregation display name.",
+      );
+    }
+
+    const partnerBaseUrl = home_url("/clm-hall-bridge/v1").replace(/\/+$/, "");
+    const response = await fetch(`${parsed.hostBaseUrl}/pair/complete`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        token: parsed.token,
+        partnerPeerId,
+        partnerName,
+        partnerPlatform: "spacefast",
+        partnerBaseUrl,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new HttpError(
+        502,
+        "bridge_pair_failed",
+        `Hall Host rejected pairing (HTTP ${response.status}). Request a fresh pairing code.`,
+      );
+    }
+
+    const bodyRaw: unknown = await response.json();
+    if (typeof bodyRaw !== "object" || bodyRaw === null || Array.isArray(bodyRaw)) {
+      throw new HttpError(502, "bridge_pair_failed", "Hall Host returned invalid JSON.");
+    }
+    const body = bodyRaw as Record<string, unknown>;
+    const bridgeSecret = typeof body.bridgeSecret === "string" ? body.bridgeSecret.trim() : "";
+    if (bridgeSecret.length < 20) {
+      throw new HttpError(502, "bridge_pair_failed", "Hall Host did not return a valid shared secret.");
+    }
+
+    const secretEncrypted = encryptEnvelope(
+      bridgeSecret,
+      { purpose: BRIDGE_SECRET_PURPOSE, recordId: parsed.hostPeerId },
+      dataKey,
+    );
+
+    const existingRows = await db.system.hall_bridge_peers.list({
+      where: { peerId: parsed.hostPeerId },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    const hostPlatform = parsed.hostBaseUrl.includes("/wp-json/") ? "wordpress" : "spacefast";
+    if (existing) {
+      await db.system.hall_bridge_peers.update(existing.id, {
+        hallUid: parsed.hallUid,
+        hallName: parsed.hallName,
+        displayName: parsed.hallName,
+        role: "host",
+        platform: hostPlatform,
+        baseUrl: parsed.hostBaseUrl,
+        secretEncrypted,
+        revokedAt: null,
+      });
+    } else {
+      await db.system.hall_bridge_peers.create({
+        peerId: parsed.hostPeerId,
+        hallUid: parsed.hallUid,
+        hallName: parsed.hallName,
+        displayName: parsed.hallName,
+        role: "host",
+        platform: hostPlatform,
+        baseUrl: parsed.hostBaseUrl,
+        secretEncrypted,
+      });
+    }
+
+    await db.system.audit_events.create({
+      action: "hall_bridge.joined",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Joined shared hall ${parsed.hallName} (host: ${parsed.hostPeerId}).`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return {
+      ok: true,
+      hostPeerId: parsed.hostPeerId,
+      hallUid: parsed.hallUid,
+      hallName: parsed.hallName,
+    };
+  },
+);
+
+export interface SyncHallBridgeNowInput {
+  hostPeerId: string;
+}
+
+export const syncHallBridgeNow = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: SyncHallBridgeNowInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const keys = readConfiguredKeys();
+    const dataKey = keys.dataKey;
+    if (!dataKey || !keys.tokenKey || !keys.keysDistinct) {
+      throw new HttpError(503, "keys_unavailable", "Bridge keys are not configured.");
+    }
+
+    const hostPeerId = input.hostPeerId.trim().toLowerCase();
+    if (!isValidPeerId(hostPeerId)) {
+      throw new HttpError(422, "invalid_input", "Invalid host peer ID.");
+    }
+
+    const [peerRows, settingsRows] = await Promise.all([
+      db.system.hall_bridge_peers.list({ where: { peerId: hostPeerId }, limit: 1 }),
+      db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    ]);
+    const peer = peerRows[0];
+    if (!peer || peer.revokedAt || peer.role !== "host") {
+      throw new HttpError(404, "not_found", "Active host peer not found.");
+    }
+    const settings = settingsRows[0];
+    const localPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
+
+    const result = await pullChangesFromHost(db.system, peer, dataKey, localPeerId, decryptEnvelope);
+    return {
+      ok: true,
+      hostPeerId,
+      applied: result.applied,
+      skipped: result.skipped,
+      watermark: result.watermark,
+    };
+  },
+);
+
+export interface SyncHallRotaLinkInput {
+  rotaLinkUrl: string;
+  rotaKey?: string;
+}
+
+export const syncHallRotaLink = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: SyncHallRotaLinkInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const parsed = parseHallRotaLink(input.rotaLinkUrl, input.rotaKey);
+    if (!parsed) {
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Paste a valid https://.../clm/hall-rota/#k=<key> view-only link from WordPress.",
+        "/rotaLinkUrl",
+      );
+    }
+
+    const response = await fetch(parsed.endpointUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ key: parsed.key }),
+    });
+    if (!response.ok) {
+      throw new HttpError(
+        502,
+        "rota_link_failed",
+        `Could not read the view-only rota link (HTTP ${response.status}).`,
+      );
+    }
+
+    const dataRaw: unknown = await response.json();
+    if (typeof dataRaw !== "object" || dataRaw === null || Array.isArray(dataRaw)) {
+      throw new HttpError(502, "rota_link_failed", "The view-only rota link returned invalid JSON.");
+    }
+    const data = dataRaw as Record<string, unknown>;
+    const hostCongName = typeof data.congregation === "string" ? data.congregation : "host";
+    const hallUid = `hall_${slugifyPeerId(hostCongName)}`;
+    const weeksInput: unknown[] = Array.isArray(data.weeks) ? (data.weeks as unknown[]) : [];
+    const nowIso = new Date().toISOString();
+
+    const dutiesBatch: unknown[] = [];
+    for (let i = 0; i < weeksInput.length; i += 1) {
+      const w = weeksInput[i];
+      if (typeof w !== "object" || w === null || Array.isArray(w)) continue;
+      const week = w as Record<string, unknown>;
+      const weekStart = typeof week.weekStart === "string" ? week.weekStart.trim() : "";
+      if (weekStart === "") continue;
+      if (typeof week.cleaning === "string" && week.cleaning.trim() !== "") {
+        dutiesBatch.push({
+          weekStart,
+          duty: "cleaning",
+          holderPeerId: slugifyPeerId(week.cleaning),
+          rowVersion: 1,
+          updatedAt: nowIso,
+        });
+      }
+      if (typeof week.gardening === "string" && week.gardening.trim() !== "") {
+        dutiesBatch.push({
+          weekStart,
+          duty: "gardening",
+          holderPeerId: slugifyPeerId(week.gardening),
+          rowVersion: 1,
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    const appliedResult = await applyBridgeBatchToDb(db.system, hallUid, { hallDuties: dutiesBatch });
+    await db.system.audit_events.create({
+      action: "hall_bridge.rota_link_synced",
+      targetType: "hall_bridge",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Synced ${appliedResult.applied} cleaning/gardening duties from legacy WP view-only link.`,
+      createdAt: nowIso,
+    });
+
+    return {
+      ok: true,
+      congregation: hostCongName,
+      applied: appliedResult.applied,
+      skipped: appliedResult.skipped,
+    };
+  },
+);
+
 
