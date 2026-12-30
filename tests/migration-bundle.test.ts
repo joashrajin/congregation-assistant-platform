@@ -238,4 +238,178 @@ describe("clm-migration-v1 encrypted bundle", () => {
       { module: "territories", count: 12 },
     ]);
   });
+
+  it("rejects publisher and non-admin devices claiming admin mode or privileged scopes", () => {
+    const key = randomBytes(32).toString("hex");
+    const base = makeSampleBundle();
+    const publisherParticipant = {
+      ...base.participants[0]!,
+      participantUid: "part_pub_0001",
+      displayName: "Pat Publisher",
+      roleKind: "publisher" as const,
+    };
+
+    const escalatedModeBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_pub_esc_01",
+          participantUid: "part_pub_0001",
+          mode: "admin",
+          platform: "android",
+          scopes: ["schedule:read", "schedule:candidates", "schedule:swap"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(escalatedModeBundle, key), key),
+    ).toThrow(/migration_bundle_invalid.*mode/i);
+
+    const escalatedScopesBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_pub_esc_02",
+          participantUid: "part_pub_0001",
+          mode: "participant",
+          platform: "android",
+          scopes: ["schedule:read", "schedule:swap"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(escalatedScopesBundle, key), key),
+    ).toThrow(/migration_bundle_invalid.*scope/i);
+
+    const elderAdminBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [
+        base.participants[0]!,
+        {
+          ...publisherParticipant,
+          participantUid: "part_elder_01",
+          roleKind: "elder",
+        },
+      ],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_elder_01",
+          participantUid: "part_elder_01",
+          mode: "admin",
+          platform: "android",
+          scopes: ["schedule:read", "assignments:self"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(encryptMigrationBundle(elderAdminBundle, key), key),
+    ).toThrow(/migration_bundle_invalid.*mode/i);
+  });
+
+  it("enforces secretary vs coordinator scopes and web vs android platform scopes", () => {
+    const key = randomBytes(32).toString("hex");
+    const base = makeSampleBundle();
+    const secretaryParticipant = {
+      ...base.participants[0]!,
+      participantUid: "part_sec_0001",
+      displayName: "Sam Secretary",
+      roleKind: "secretary" as const,
+    };
+    const publisherParticipant = {
+      ...base.participants[0]!,
+      participantUid: "part_pub_0002",
+      displayName: "Pat Publisher",
+      roleKind: "publisher" as const,
+    };
+
+    const secretaryWithCoordinatorScope: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, secretaryParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_sec_bad_01",
+          participantUid: "part_sec_0001",
+          mode: "admin",
+          platform: "android",
+          scopes: ["schedule:read", "schedule:swap", "public-talks:swap"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(
+        encryptMigrationBundle(secretaryWithCoordinatorScope, key),
+        key,
+      ),
+    ).toThrow(/migration_bundle_invalid.*scope/i);
+
+    const webPublisherWithAndroidScope: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_web_bad_01",
+          participantUid: "part_pub_0002",
+          mode: "participant",
+          platform: "web",
+          scopes: ["schedule:read", "assignments:self"],
+        },
+      ],
+    };
+    expect(() =>
+      decryptAndValidateMigrationBundle(
+        encryptMigrationBundle(webPublisherWithAndroidScope, key),
+        key,
+      ),
+    ).toThrow(/migration_bundle_invalid.*scope/i);
+
+    const validMixedBundle: MigrationBundleV1 = {
+      ...base,
+      participants: [base.participants[0]!, secretaryParticipant, publisherParticipant],
+      mobileDevices: [
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_coord_01",
+          participantUid: "part_person_01",
+          mode: "admin",
+          platform: "android",
+          scopes: [
+            "schedule:read",
+            "assignments:self",
+            "schedule:candidates",
+            "schedule:swap",
+            "public-talks:candidates",
+            "public-talks:swap",
+          ],
+        },
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_sec_ok_01",
+          participantUid: "part_sec_0001",
+          mode: "admin",
+          platform: "web",
+          scopes: ["session:self", "schedule:read", "schedule:candidates", "schedule:swap"],
+        },
+        {
+          ...base.mobileDevices[0]!,
+          deviceUid: "dev_pub_ok_01",
+          participantUid: "part_pub_0002",
+          mode: "participant",
+          platform: "web",
+          scopes: ["session:self", "assignments:self"],
+        },
+      ],
+    };
+    const opened = decryptAndValidateMigrationBundle(
+      encryptMigrationBundle(validMixedBundle, key),
+      key,
+    );
+    expect(opened.mobileDevices).toHaveLength(3);
+  });
 });

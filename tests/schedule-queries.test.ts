@@ -329,6 +329,7 @@ describe("indexed schedule where predicates", () => {
         id: i,
         participantUid: `p-${String(i).padStart(4, "0")}`,
         displayName: `Participant ${String(i).padStart(3, "0")}`,
+        roleKind: i === 1 ? "coordinator" : "publisher",
         active: true,
         privacyNoticeRevisionAck: 1,
       });
