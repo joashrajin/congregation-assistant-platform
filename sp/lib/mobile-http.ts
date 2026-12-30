@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { Db, RouteResponse } from "spacepress/server";
 import { constantTimeEqualHex, readConfiguredKeys } from "./crypto";
 import {
@@ -6,6 +7,7 @@ import {
   MOBILE_TIMESTAMP_SKEW_SEC,
   buildCanonicalRequest,
   computeInboxVersion,
+  defaultPlanForParticipant,
   deriveInboxVersionToken,
   formatMobileDateTime,
   hashMobileSecret,
@@ -13,6 +15,10 @@ import {
   parseScopesJson,
   verifyMobileSignature,
 } from "./mobile-auth";
+
+export const MOBILE_LAST_SEEN_THROTTLE_MS = 5 * 60 * 1000;
+export const MOBILE_NONCE_PRUNE_BATCH_SIZE = 20;
+export const MOBILE_NONCE_PRUNE_THRESHOLD = 10;
 
 export interface QueryLike {
   entries(): [string, string][];
@@ -103,6 +109,50 @@ export type MobileAuthResult =
   | { ok: true; device: AuthenticatedMobileDevice; error: null }
   | { ok: false; device: null; error: RouteResponse };
 
+async function recordMobileNonce(
+  db: Db,
+  deviceUid: string,
+  nonceHash: string,
+  expiresAt: string,
+): Promise<boolean> {
+  try {
+    await db.system.mobile_request_nonces.create({
+      deviceUid,
+      nonceHash,
+      expiresAt,
+    });
+    return true;
+  } catch (err) {
+    const raw: unknown = err;
+    if (typeof raw === "object" && raw !== null) {
+      const candidate = raw as { status?: unknown; code?: unknown };
+      if (candidate.status === 409 && candidate.code === "unique_violation") {
+        return false;
+      }
+    }
+    throw err;
+  }
+}
+
+export async function pruneExpiredMobileNonces(db: Db, nowIso: string): Promise<number> {
+  const expired = await db.system.mobile_request_nonces.list({
+    where: { expiresAt: { lt: nowIso } },
+    limit: MOBILE_NONCE_PRUNE_BATCH_SIZE,
+  });
+  let purged = 0;
+  for (let i = 0; i < expired.length; i += 1) {
+    const row = expired[i];
+    if (!row) continue;
+    try {
+      await db.system.mobile_request_nonces.purge(row.id);
+      purged += 1;
+    } catch {
+      // Ignore individual purge failures (e.g. concurrent cleanup of the same row).
+    }
+  }
+  return purged;
+}
+
 export async function authenticateMobileRequest(params: {
   method: string;
   routePath: string;
@@ -112,6 +162,7 @@ export async function authenticateMobileRequest(params: {
   db: Db;
   requiredScopes: readonly string[];
   isRefresh?: boolean;
+  skipLastSeenUpdate?: boolean;
 }): Promise<MobileAuthResult> {
   const keys = readConfiguredKeys();
   if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
@@ -230,11 +281,16 @@ export async function authenticateMobileRequest(params: {
     `${device.deviceUid}\0${nonce}`,
     keys.tokenKey,
   );
-  const seenNonces = await params.db.system.mobile_request_nonces.list({
-    where: { deviceUid: device.deviceUid, nonceHash },
-    limit: 1,
-  });
-  if (seenNonces.length > 0) {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const nonceExpiresAt = new Date(nowMs + MOBILE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString();
+
+  const [nonceAccepted, participant] = await Promise.all([
+    recordMobileNonce(params.db, device.deviceUid, nonceHash, nonceExpiresAt),
+    params.db.system.participants.get(device.participantId),
+  ]);
+
+  if (!nonceAccepted) {
     return {
       ok: false,
       device: null,
@@ -242,13 +298,28 @@ export async function authenticateMobileRequest(params: {
     };
   }
 
-  await params.db.system.mobile_request_nonces.create({
-    deviceUid: device.deviceUid,
-    nonceHash,
-    expiresAt: new Date(Date.now() + MOBILE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString(),
-  });
+  if (!participant || !participant.active) {
+    return {
+      ok: false,
+      device: null,
+      error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
+    };
+  }
 
-  const scopes = parseScopesJson(device.scopesJson);
+  const platformValue: "android" | "web" = device.platform === "web" ? "web" : "android";
+  const allowedPlan = defaultPlanForParticipant(participant.roleKind, platformValue);
+  const modeValue: "participant" | "admin" =
+    device.mode === "admin" && allowedPlan.mode === "admin" ? "admin" : "participant";
+
+  const storedScopes = parseScopesJson(device.scopesJson);
+  const scopes: string[] = [];
+  for (let i = 0; i < storedScopes.length; i += 1) {
+    const entry = storedScopes[i];
+    if (entry && allowedPlan.scopes.includes(entry) && !scopes.includes(entry)) {
+      scopes.push(entry);
+    }
+  }
+
   if (params.requiredScopes.length > 0) {
     let hasScope = false;
     for (let i = 0; i < params.requiredScopes.length; i += 1) {
@@ -266,21 +337,27 @@ export async function authenticateMobileRequest(params: {
     }
   }
 
-  const participant = await params.db.system.participants.get(device.participantId);
-  if (!participant || !participant.active) {
-    return {
-      ok: false,
-      device: null,
-      error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
-    };
+  if (params.skipLastSeenUpdate !== true) {
+    let shouldUpdateLastSeen = !device.lastSeenAt;
+    if (!shouldUpdateLastSeen && device.lastSeenAt) {
+      const lastSeenMs = parseMobileDateTimeMs(device.lastSeenAt);
+      shouldUpdateLastSeen = !Number.isFinite(lastSeenMs) || nowMs - lastSeenMs >= MOBILE_LAST_SEEN_THROTTLE_MS;
+    }
+    if (shouldUpdateLastSeen) {
+      await params.db.system.mobile_devices.update(device.id, {
+        lastSeenAt: nowIso,
+      });
+    }
   }
 
-  await params.db.system.mobile_devices.update(device.id, {
-    lastSeenAt: new Date().toISOString(),
-  });
-
-  const modeValue: "participant" | "admin" = device.mode === "admin" ? "admin" : "participant";
-  const platformValue: "android" | "web" = device.platform === "web" ? "web" : "android";
+  const pruneRoll = randomBytes(1)[0] ?? 255;
+  if (pruneRoll < MOBILE_NONCE_PRUNE_THRESHOLD) {
+    try {
+      await pruneExpiredMobileNonces(params.db, nowIso);
+    } catch {
+      // Lazy pruning is best-effort and must never fail an authenticated response.
+    }
+  }
 
   const accessExpMs = parseMobileDateTimeMs(device.accessExpiresAt);
   const accessExpiresAt = Number.isFinite(accessExpMs)
