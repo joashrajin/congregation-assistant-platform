@@ -279,7 +279,7 @@ function buildSizedBundle(counts: {
       deviceName: `Phone ${i}`,
       appVersion: "0.69.0",
       publicKeySpkiB64: spki,
-      scopes: ["schedule:read"],
+      scopes: i % 2 === 0 ? ["schedule:read"] : ["assignments:self"],
       accessTokenHash: "a".repeat(64),
       accessExpiresAt: "2026-12-25 12:15:00",
       refreshTokenHash: "b".repeat(64),

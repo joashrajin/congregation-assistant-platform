@@ -12,6 +12,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     body: request.body,
     db,
     requiredScopes: [],
+    skipLastSeenUpdate: true,
   });
   const device = auth.device;
   if (!auth.ok || !device) {
@@ -21,6 +22,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const nowIso = new Date().toISOString();
   await db.system.mobile_devices.update(device.deviceRowId, {
     revokedAt: nowIso,
+    lastSeenAt: nowIso,
   });
 
   await db.system.audit_events.create({

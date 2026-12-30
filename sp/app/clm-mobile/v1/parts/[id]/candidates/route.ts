@@ -28,6 +28,14 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
   }
 
+  if (device.mode !== "admin") {
+    return mobileError(
+      403,
+      "forbidden",
+      "Only administrator devices can view assignment candidates.",
+    );
+  }
+
   if (!PART_UID_PATTERN.test(partUid)) {
     return mobileError(400, "invalid_request", "Invalid meeting part ID.");
   }
