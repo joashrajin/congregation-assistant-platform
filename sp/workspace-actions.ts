@@ -977,25 +977,49 @@ export const applyMigrationBundle = mutation(
       });
     }
 
+    const seenParticipantUids: Record<string, true> = {};
     const bundleParticipantUids: string[] = [];
+    const addParticipantUid = (uid: string | null) => {
+      if (!uid) return;
+      const key = `u:${uid}`;
+      if (!seenParticipantUids[key]) {
+        seenParticipantUids[key] = true;
+        bundleParticipantUids.push(uid);
+      }
+    };
     for (let i = 0; i < bundle.participants.length; i += 1) {
       const p = bundle.participants[i];
-      if (p) bundleParticipantUids.push(p.participantUid);
+      if (p) addParticipantUid(p.participantUid);
     }
+    const seenWeekUids: Record<string, true> = {};
     const bundleWeekUids: string[] = [];
+    const addWeekUid = (uid: string | null) => {
+      if (!uid) return;
+      const key = `u:${uid}`;
+      if (!seenWeekUids[key]) {
+        seenWeekUids[key] = true;
+        bundleWeekUids.push(uid);
+      }
+    };
     for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
       const w = bundle.meetingWeeks[i];
-      if (w) bundleWeekUids.push(w.weekUid);
+      if (w) addWeekUid(w.weekUid);
     }
     const bundlePartUids: string[] = [];
     for (let i = 0; i < bundle.meetingParts.length; i += 1) {
       const pt = bundle.meetingParts[i];
-      if (pt) bundlePartUids.push(pt.partUid);
+      if (!pt) continue;
+      bundlePartUids.push(pt.partUid);
+      addWeekUid(pt.weekUid);
+      addParticipantUid(pt.assignedParticipantUid);
+      addParticipantUid(pt.assistantParticipantUid);
     }
     const bundleDeviceUids: string[] = [];
     for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
       const d = bundle.mobileDevices[i];
-      if (d) bundleDeviceUids.push(d.deviceUid);
+      if (!d) continue;
+      bundleDeviceUids.push(d.deviceUid);
+      addParticipantUid(d.participantUid);
     }
 
     const peopleMap: { uid: string; rowId: number }[] = [];
