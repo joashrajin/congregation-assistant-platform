@@ -683,6 +683,30 @@ export function decryptAndValidateMigrationBundle(
   };
 }
 
+export const MIGRATION_UID_QUERY_CHUNK_SIZE = 250;
+
+export function chunkUids(
+  uids: string[],
+  chunkSize: number = MIGRATION_UID_QUERY_CHUNK_SIZE,
+): string[][] {
+  const size = chunkSize > 0 ? Math.floor(chunkSize) : MIGRATION_UID_QUERY_CHUNK_SIZE;
+  const chunks: string[][] = [];
+  for (let i = 0; i < uids.length; i += size) {
+    const chunk: string[] = [];
+    const end = i + size < uids.length ? i + size : uids.length;
+    for (let j = i; j < end; j += 1) {
+      const uid = uids[j];
+      if (uid !== undefined) {
+        chunk.push(uid);
+      }
+    }
+    if (chunk.length > 0) {
+      chunks.push(chunk);
+    }
+  }
+  return chunks;
+}
+
 export function summarizeMigrationBundle(bundle: MigrationBundleV1): MigrationBundleSummary {
   return {
     congregationName: bundle.sourceSite.congregationName,

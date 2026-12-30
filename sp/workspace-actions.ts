@@ -33,6 +33,7 @@ import {
   isValidIsoDate,
 } from "./lib/mobile-auth";
 import {
+  chunkUids,
   decryptAndValidateMigrationBundle,
   type MigrationBundleV1,
 } from "./lib/migration-bundle";
@@ -754,32 +755,89 @@ export const previewMigrationBundle = mutation(
 
     const bundle = decodeBundleOrThrow(input.bundleJson, input.transferKey);
 
-    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
-      db.system.participants.list({ limit: 2500 }),
-      db.system.meeting_weeks.list({ limit: 1000 }),
-      db.system.meeting_parts.list({ limit: 6000 }),
-      db.system.mobile_devices.list({ limit: 1000 }),
-    ]);
+    const bundleParticipantUids: string[] = [];
+    for (let i = 0; i < bundle.participants.length; i += 1) {
+      const p = bundle.participants[i];
+      if (p) bundleParticipantUids.push(p.participantUid);
+    }
+    const bundleWeekUids: string[] = [];
+    for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
+      const w = bundle.meetingWeeks[i];
+      if (w) bundleWeekUids.push(w.weekUid);
+    }
+    const bundlePartUids: string[] = [];
+    for (let i = 0; i < bundle.meetingParts.length; i += 1) {
+      const pt = bundle.meetingParts[i];
+      if (pt) bundlePartUids.push(pt.partUid);
+    }
+    const bundleDeviceUids: string[] = [];
+    for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
+      const d = bundle.mobileDevices[i];
+      if (d) bundleDeviceUids.push(d.deviceUid);
+    }
 
     const peopleUids: string[] = [];
-    for (let i = 0; i < existingPeople.length; i += 1) {
-      const r = existingPeople[i];
-      if (r) peopleUids.push(r.participantUid);
+    const participantChunks = chunkUids(bundleParticipantUids);
+    for (let c = 0; c < participantChunks.length; c += 1) {
+      const chunk = participantChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.participants.list({
+        where: { participantUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { participantUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) peopleUids.push(r.participantUid);
+      }
     }
+
     const weekUids: string[] = [];
-    for (let i = 0; i < existingWeeks.length; i += 1) {
-      const r = existingWeeks[i];
-      if (r) weekUids.push(r.weekUid);
+    const weekChunks = chunkUids(bundleWeekUids);
+    for (let c = 0; c < weekChunks.length; c += 1) {
+      const chunk = weekChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.meeting_weeks.list({
+        where: { weekUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { weekUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) weekUids.push(r.weekUid);
+      }
     }
+
     const partUids: string[] = [];
-    for (let i = 0; i < existingParts.length; i += 1) {
-      const r = existingParts[i];
-      if (r) partUids.push(r.partUid);
+    const partChunks = chunkUids(bundlePartUids);
+    for (let c = 0; c < partChunks.length; c += 1) {
+      const chunk = partChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.meeting_parts.list({
+        where: { partUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { partUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) partUids.push(r.partUid);
+      }
     }
+
     const deviceUids: string[] = [];
-    for (let i = 0; i < existingDevices.length; i += 1) {
-      const r = existingDevices[i];
-      if (r) deviceUids.push(r.deviceUid);
+    const deviceChunks = chunkUids(bundleDeviceUids);
+    for (let c = 0; c < deviceChunks.length; c += 1) {
+      const chunk = deviceChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.mobile_devices.list({
+        where: { deviceUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { deviceUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) deviceUids.push(r.deviceUid);
+      }
     }
 
     let participantsToCreate = 0;
@@ -919,32 +977,113 @@ export const applyMigrationBundle = mutation(
       });
     }
 
-    const [existingPeople, existingWeeks, existingParts, existingDevices] = await Promise.all([
-      db.system.participants.list({ limit: 2500 }),
-      db.system.meeting_weeks.list({ limit: 1000 }),
-      db.system.meeting_parts.list({ limit: 6000 }),
-      db.system.mobile_devices.list({ limit: 1000 }),
-    ]);
+    const seenParticipantUids: Record<string, true> = {};
+    const bundleParticipantUids: string[] = [];
+    const addParticipantUid = (uid: string | null) => {
+      if (!uid) return;
+      const key = `u:${uid}`;
+      if (!seenParticipantUids[key]) {
+        seenParticipantUids[key] = true;
+        bundleParticipantUids.push(uid);
+      }
+    };
+    for (let i = 0; i < bundle.participants.length; i += 1) {
+      const p = bundle.participants[i];
+      if (p) addParticipantUid(p.participantUid);
+    }
+    const seenWeekUids: Record<string, true> = {};
+    const bundleWeekUids: string[] = [];
+    const addWeekUid = (uid: string | null) => {
+      if (!uid) return;
+      const key = `u:${uid}`;
+      if (!seenWeekUids[key]) {
+        seenWeekUids[key] = true;
+        bundleWeekUids.push(uid);
+      }
+    };
+    for (let i = 0; i < bundle.meetingWeeks.length; i += 1) {
+      const w = bundle.meetingWeeks[i];
+      if (w) addWeekUid(w.weekUid);
+    }
+    const bundlePartUids: string[] = [];
+    for (let i = 0; i < bundle.meetingParts.length; i += 1) {
+      const pt = bundle.meetingParts[i];
+      if (!pt) continue;
+      bundlePartUids.push(pt.partUid);
+      addWeekUid(pt.weekUid);
+      addParticipantUid(pt.assignedParticipantUid);
+      addParticipantUid(pt.assistantParticipantUid);
+    }
+    const bundleDeviceUids: string[] = [];
+    for (let i = 0; i < bundle.mobileDevices.length; i += 1) {
+      const d = bundle.mobileDevices[i];
+      if (!d) continue;
+      bundleDeviceUids.push(d.deviceUid);
+      addParticipantUid(d.participantUid);
+    }
 
     const peopleMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingPeople.length; i += 1) {
-      const r = existingPeople[i];
-      if (r) peopleMap.push({ uid: r.participantUid, rowId: r.id });
+    const participantChunks = chunkUids(bundleParticipantUids);
+    for (let c = 0; c < participantChunks.length; c += 1) {
+      const chunk = participantChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.participants.list({
+        where: { participantUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, participantUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) peopleMap.push({ uid: r.participantUid, rowId: r.id });
+      }
     }
+
     const weekMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingWeeks.length; i += 1) {
-      const r = existingWeeks[i];
-      if (r) weekMap.push({ uid: r.weekUid, rowId: r.id });
+    const weekChunks = chunkUids(bundleWeekUids);
+    for (let c = 0; c < weekChunks.length; c += 1) {
+      const chunk = weekChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.meeting_weeks.list({
+        where: { weekUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, weekUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) weekMap.push({ uid: r.weekUid, rowId: r.id });
+      }
     }
+
     const partMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingParts.length; i += 1) {
-      const r = existingParts[i];
-      if (r) partMap.push({ uid: r.partUid, rowId: r.id });
+    const partChunks = chunkUids(bundlePartUids);
+    for (let c = 0; c < partChunks.length; c += 1) {
+      const chunk = partChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.meeting_parts.list({
+        where: { partUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, partUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) partMap.push({ uid: r.partUid, rowId: r.id });
+      }
     }
+
     const deviceMap: { uid: string; rowId: number }[] = [];
-    for (let i = 0; i < existingDevices.length; i += 1) {
-      const r = existingDevices[i];
-      if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
+    const deviceChunks = chunkUids(bundleDeviceUids);
+    for (let c = 0; c < deviceChunks.length; c += 1) {
+      const chunk = deviceChunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      const rows = await db.system.mobile_devices.list({
+        where: { deviceUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { id: true, deviceUid: true },
+      });
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i];
+        if (r) deviceMap.push({ uid: r.deviceUid, rowId: r.id });
+      }
     }
 
     let participantsCreated = 0;

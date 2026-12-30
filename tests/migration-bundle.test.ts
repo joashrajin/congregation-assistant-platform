@@ -1,6 +1,8 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  MIGRATION_UID_QUERY_CHUNK_SIZE,
+  chunkUids,
   decryptAndValidateMigrationBundle,
   encryptMigrationBundle,
   summarizeMigrationBundle,
@@ -411,5 +413,58 @@ describe("clm-migration-v1 encrypted bundle", () => {
       key,
     );
     expect(opened.mobileDevices).toHaveLength(3);
+  });
+});
+
+describe("chunkUids", () => {
+  it("returns an empty array for an empty UID list", () => {
+    expect(chunkUids([])).toEqual([]);
+  });
+
+  it("returns a single partial chunk when fewer than 250 UIDs are provided", () => {
+    const uids = ["uid_0001", "uid_0002", "uid_0003"];
+    const chunks = chunkUids(uids);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toEqual(uids);
+  });
+
+  it("splits exact chunk boundaries cleanly without trailing empty chunks", () => {
+    const exactOne = Array.from({ length: MIGRATION_UID_QUERY_CHUNK_SIZE }, (_, i) => `uid_${i}`);
+    const oneChunks = chunkUids(exactOne);
+    expect(oneChunks).toHaveLength(1);
+    expect(oneChunks[0]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+    expect(oneChunks[0]?.[0]).toBe("uid_0");
+    expect(oneChunks[0]?.[MIGRATION_UID_QUERY_CHUNK_SIZE - 1]).toBe(
+      `uid_${MIGRATION_UID_QUERY_CHUNK_SIZE - 1}`,
+    );
+
+    const exactTwo = Array.from(
+      { length: MIGRATION_UID_QUERY_CHUNK_SIZE * 2 },
+      (_, i) => `uid_${i}`,
+    );
+    const twoChunks = chunkUids(exactTwo);
+    expect(twoChunks).toHaveLength(2);
+    expect(twoChunks[0]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+    expect(twoChunks[1]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+
+    const boundaryPlusOne = Array.from(
+      { length: MIGRATION_UID_QUERY_CHUNK_SIZE + 1 },
+      (_, i) => `uid_${i}`,
+    );
+    const plusOneChunks = chunkUids(boundaryPlusOne);
+    expect(plusOneChunks).toHaveLength(2);
+    expect(plusOneChunks[0]).toHaveLength(MIGRATION_UID_QUERY_CHUNK_SIZE);
+    expect(plusOneChunks[1]).toEqual([`uid_${MIGRATION_UID_QUERY_CHUNK_SIZE}`]);
+  });
+
+  it("splits a 5,000-item meetingParts UID list into 20 chunks of 250 preserving order", () => {
+    const partUids = Array.from({ length: 5000 }, (_, i) => `mpart_${String(i).padStart(4, "0")}`);
+    const chunks = chunkUids(partUids);
+
+    expect(chunks).toHaveLength(20);
+    for (const chunk of chunks) {
+      expect(chunk).toHaveLength(250);
+    }
+    expect(chunks.flat()).toEqual(partUids);
   });
 });
