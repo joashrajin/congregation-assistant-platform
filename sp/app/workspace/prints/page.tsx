@@ -39,7 +39,7 @@ const PRINT_SHEETS = [
     title: "Territory record sheet",
     description: "Territory codes, categories, current assignees, checkout dates, due dates, and last worked dates.",
   },
-];
+] as const;
 
 export default function WorkspacePrintsIndexPage(_props: PageProps) {
   return (

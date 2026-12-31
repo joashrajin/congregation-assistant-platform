@@ -42,13 +42,9 @@ function uidKey(uid: string): string {
 
 function parseOrThrow(rawJson: string): { weeks: NormalizedImportWeek[]; totalParts: number } {
   const res = parseScheduleImportJson(rawJson);
-  if (!res.ok || !res.data) {
-    throw new HttpError(
-      422,
-      "invalid_input",
-      res.error ?? "Invalid schedule import JSON.",
-      "/scheduleJson",
-    );
+  if (!res.ok) {
+    const errMsg = typeof res.error === "string" ? res.error : "Invalid schedule import JSON.";
+    throw new HttpError(422, "invalid_input", errMsg, "/scheduleJson");
   }
   return res.data;
 }
