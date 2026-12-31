@@ -213,6 +213,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     effectiveMode = "admin";
   }
 
+  const resolvedTarget = target;
+  if (!resolvedTarget) {
+    return mobileError(404, "not_found", "Selected person was not found or is inactive.");
+  }
+
   const nowMs = Date.now();
   const waitingCount = await countWaitingGrantsForMaker(db, caller.participantRowId, nowMs);
   if (waitingCount >= MAX_WAITING_GRANTS_PER_MAKER) {
@@ -225,7 +230,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   const plan =
     effectiveMode === "admin"
-      ? defaultPlanForParticipant(target.roleKind, clientType)
+      ? defaultPlanForParticipant(resolvedTarget.roleKind, clientType)
       : defaultPlanForParticipant("publisher", clientType);
   const pairingCode = generateMobileToken();
   const tokenHash = hashMobileSecret("mobile.pairing", pairingCode, keys.tokenKey);
@@ -236,7 +241,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   const created = await db.system.mobile_pairing_grants.create({
     grantUid: randomUUID() as string,
-    participantId: target.id,
+    participantId: resolvedTarget.id,
     mode: effectiveMode,
     clientType,
     scopesJson: JSON.stringify(plan.scopes),
@@ -265,7 +270,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       expiresFormatted,
       pairingCode,
       isAutoMode: modeRaw === "auto",
-      roleKind: target.roleKind,
+      roleKind: resolvedTarget.roleKind,
     }),
   );
 }
