@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { indexById } from "../sp/lib/collections";
+import {
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../sp/lib/participant-lookup";
 
 interface VNode {
   type: string | symbol | ((props: Record<string, unknown>) => unknown);
@@ -130,7 +133,8 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     "f",
     "Link",
     "useFormState",
-    "indexById",
+    "indexParticipantsById",
+    "lookupParticipantDisplayName",
     "addMeetingPart",
     "assignMeetingPart",
     "createMeetingWeek",
@@ -152,7 +156,8 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     f,
     Link,
     useFormState,
-    indexById,
+    indexParticipantsById,
+    lookupParticipantDisplayName,
     mockAddMeetingPart,
     mockAssignMeetingPart,
     mockCreateMeetingWeek,

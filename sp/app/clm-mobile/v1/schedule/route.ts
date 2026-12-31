@@ -1,14 +1,15 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
   groupByWeekId,
-  indexById,
   type GroupedRecords,
-  type IdIndex,
   type IndexedMeetingPart,
-  type IndexedParticipant,
 } from "../../../../lib/collections";
 import { formatDayLabel, isValidIsoDate } from "../../../../lib/mobile-auth";
 import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../lib/mobile-http";
+import {
+  indexParticipantsById,
+  lookupParticipantById,
+} from "../../../../lib/participant-lookup";
 
 export const access = "anyone";
 
@@ -80,10 +81,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const weekendLabel = formatDayLabel(weekendDay);
   const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
 
-  const participantsById = indexById(allParticipants) as IdIndex<IndexedParticipant>;
+  const participantsById = indexParticipantsById(allParticipants);
   const partsByWeekId = groupByWeekId(allParts) as GroupedRecords<IndexedMeetingPart>;
   const emptyParts: IndexedMeetingPart[] = [];
-
   const canSwap = device.mode === "admin" && device.scopes.includes("schedule:swap");
 
   const weeksOut: unknown[] = [];
@@ -126,7 +126,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       const primaryRole = part.partType === "chairman" ? "chairman" : "assignee";
       const primary =
         part.assignedParticipantId !== null
-          ? (participantsById[String(part.assignedParticipantId)] ?? null)
+          ? lookupParticipantById(participantsById, part.assignedParticipantId)
           : null;
       let primaryEntry: {
         id: string;
@@ -155,7 +155,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
       const assistant =
         part.assistantParticipantId !== null
-          ? (participantsById[String(part.assistantParticipantId)] ?? null)
+          ? lookupParticipantById(participantsById, part.assistantParticipantId)
           : null;
       let assistantEntry: {
         id: string;
