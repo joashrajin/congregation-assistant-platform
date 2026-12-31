@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
-import { isValidIsoDate } from "./lib/mobile-auth";
 import {
   isValidMeetingType,
   isValidTimeHHMM,
@@ -9,6 +8,11 @@ import {
   parseMeetingType,
   sanitizeHttpsUrl,
 } from "./lib/mobile-ministry";
+
+function isValidIsoDate(raw: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  return !isNaN(Date.parse(`${raw}T00:00:00Z`));
+}
 
 function newUid(prefix: string): string {
   const suffix = randomBytes(8).toString("hex") as string;
