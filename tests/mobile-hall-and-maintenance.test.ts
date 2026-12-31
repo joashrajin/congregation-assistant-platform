@@ -2134,12 +2134,15 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(res.status).toBe(200);
     expect(mock.tables.hall_bridge_duties).toHaveLength(120);
 
-    // Filter out auth waves (before workspace_settings initial read wave)
+    // Filter out auth waves (before workspace_settings initial read wave) and
+    // probabilistic lazy nonce-pruning waves triggered by authenticateMobileRequest.
     const initialReadIdx = waves.findIndex((w) =>
       w.some((op) => op.table === "workspace_settings" && op.op === "list"),
     );
     expect(initialReadIdx).toBeGreaterThanOrEqual(0);
-    const routeWaves = waves.slice(initialReadIdx);
+    const routeWaves = waves
+      .slice(initialReadIdx)
+      .filter((w) => !w.every((op) => op.table === "mobile_request_nonces"));
 
     // 1 initial read wave + 5 write waves (25, 25, 25, 25, 20) + 1 refresh read wave (+1 combined auth wave from privacy-notice enforcement)
     expect(routeWaves.length).toBeLessThanOrEqual(8);

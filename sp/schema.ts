@@ -892,6 +892,16 @@ export const schedule_draft_publications = table(
   },
 ).index(["kind", "month"]);
 
-
-
-
+// Forward-only view-only hall rota link (token stored strictly as HMAC-SHA256 digest)
+export const hall_rota_links = table(
+  {
+    singletonKey: f.text().min(1).max(32).unique(),
+    tokenHash: f.text().min(32).max(128).unique(),
+    createdByUserId: f.integer().optional(),
+    createdAt: f.timestamp().defaultNow(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+);
