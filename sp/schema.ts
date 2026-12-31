@@ -301,7 +301,9 @@ export const hall_bridge_duties = table(
   {
     access: { read: "admin", create: false, update: false, delete: false },
   },
-).index(["hallUid", "weekStart"]);
+)
+  .index(["hallUid", "weekStart"])
+  .index(["hallUid", "updatedAtIso"]);
 
 export const hall_bridge_cards = table(
   {
@@ -326,7 +328,8 @@ export const hall_bridge_cards = table(
   },
 )
   .index(["hallUid", "active"])
-  .index(["code"]);
+  .index(["code"])
+  .index(["hallUid", "updatedAtIso"]);
 
 export const hall_bridge_assignments = table(
   {
@@ -357,5 +360,6 @@ export const hall_bridge_assignments = table(
   },
 )
   .index(["hallUid", "scheduledMonth"])
-  .index(["holderPeerId", "status"]);
+  .index(["holderPeerId", "status"])
+  .index(["hallUid", "updatedAtIso"]);
 
