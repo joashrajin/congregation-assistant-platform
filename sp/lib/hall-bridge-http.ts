@@ -1,4 +1,4 @@
-import type { Db, RouteResponse } from "spacepress/server";
+import type { Db, RouteRequest, RouteResponse } from "spacepress/server";
 import { decryptEnvelope, readConfiguredKeys } from "./crypto";
 import {
   BRIDGE_SECRET_PURPOSE,
@@ -7,15 +7,23 @@ import {
   buildBridgePathAndQuery,
   hashBridgeNonce,
   isBridgeTimestampFresh,
+  isValidBridgeId,
   isValidPeerId,
+  serializeAssignmentRow,
+  serializeCardRow,
+  serializeDutyRow,
   verifyBridgeSignature,
+  type BridgeAssignmentPayload,
+  type BridgeAssignmentStatus,
+  type BridgeCardPayload,
+  type BridgeDutyPayload,
 } from "./hall-bridge";
 export {
   serializeAssignmentRow,
   serializeCardRow,
   serializeDutyRow,
 } from "./hall-bridge";
-import { getHeader, type QueryLike } from "./mobile-http";
+import { getHeader, parseJsonObject, type QueryLike } from "./mobile-http";
 
 export const BRIDGE_SECURITY_HEADERS: Record<string, string> = {
   "content-type": "application/json; charset=utf-8",
@@ -207,4 +215,185 @@ export function maxIsoWatermark(values: string[]): string {
     }
   }
   return latest !== "" ? latest : new Date().toISOString();
+}
+
+export async function authenticateBridgeRoute(
+  request: RouteRequest,
+  db: Db,
+  method: string,
+  routePath: string,
+): Promise<BridgeAuthResult> {
+  return authenticateBridgeRequest({
+    method,
+    routePath,
+    headers: request.headers,
+    query: request.query,
+    body: request.body,
+    db,
+  });
+}
+
+export type ParseAssignmentMutationResult =
+  | {
+      ok: true;
+      peer: AuthenticatedBridgePeer;
+      bridgeAssignmentId: string;
+      body: Record<string, unknown>;
+      expectedVersion: number;
+    }
+  | { ok: false; error: RouteResponse };
+
+export async function parseAssignmentMutationRequest(
+  request: RouteRequest,
+  db: Db,
+  action: string,
+): Promise<ParseAssignmentMutationResult> {
+  const bridgeAssignmentId = (request.params.id ?? "").trim();
+  const routePath = `/clm-hall-bridge/v1/maintenance/assignments/${bridgeAssignmentId}/${action}`;
+
+  const auth = await authenticateBridgeRoute(request, db, "POST", routePath);
+  if (!auth.ok) return { ok: false, error: auth.error! };
+
+  if (!isValidBridgeId(bridgeAssignmentId)) {
+    return {
+      ok: false,
+      error: bridgeError(400, "invalid_request", "Valid assignment ID is required."),
+    };
+  }
+
+  const body = parseJsonObject(request.body);
+  if (!body) {
+    return {
+      ok: false,
+      error: bridgeError(400, "invalid_request", "Request body must be a JSON object."),
+    };
+  }
+
+  const expectedVersion =
+    typeof body.expectedVersion === "number" ? Math.floor(body.expectedVersion) : 0;
+
+  return { ok: true, peer: auth.peer!, bridgeAssignmentId, body, expectedVersion };
+}
+
+export interface BridgeAssignmentRow {
+  id: number;
+  hallUid: string;
+  bridgeAssignmentId: string;
+  bridgeCardId: string;
+  code: string;
+  scheduledMonth: string;
+  dueDate: string | null;
+  holderPeerId: string;
+  previousHolderPeerId: string | null;
+  status: BridgeAssignmentStatus;
+  checklistStateJson: string;
+  completedDate: string | null;
+  durationMinutes: number | null;
+  volunteerCount: number | null;
+  repairNotes: string;
+  completedAtIso: string | null;
+  recordedAtIso: string | null;
+  rowVersion: number;
+  updatedAtIso: string;
+}
+
+export type LoadAssignmentForMutationResult =
+  | { ok: true; row: BridgeAssignmentRow }
+  | { ok: false; error: RouteResponse };
+
+export async function loadAssignmentForMutation(
+  db: Db,
+  hallUid: string,
+  bridgeAssignmentId: string,
+  expectedVersion: number,
+): Promise<LoadAssignmentForMutationResult> {
+  const rows = await db.system.hall_bridge_assignments.list({
+    where: { bridgeAssignmentId },
+    limit: 1,
+  });
+  const row = rows[0];
+  if (!row || row.hallUid !== hallUid) {
+    return { ok: false, error: bridgeError(404, "not_found", "Bridge assignment not found.") };
+  }
+
+  if (expectedVersion > 0 && row.rowVersion > expectedVersion) {
+    return {
+      ok: false,
+      error: bridgeError(
+        409,
+        "bridge_version_conflict",
+        "A newer version of this assignment exists on the hall host.",
+        { expectedVersion, currentVersion: row.rowVersion, current: serializeAssignmentRow(row) },
+      ),
+    };
+  }
+
+  return { ok: true, row };
+}
+
+export interface LoadBridgeCollectionsOptions {
+  ordered?: boolean;
+  since?: string;
+}
+
+export interface BridgeCollectionsResult {
+  hallDuties: BridgeDutyPayload[];
+  maintenanceCards: BridgeCardPayload[];
+  maintenanceAssignments: BridgeAssignmentPayload[];
+  watermark: string;
+}
+
+export async function loadBridgeCollections(
+  db: Db,
+  hallUid: string,
+  options?: LoadBridgeCollectionsOptions,
+): Promise<BridgeCollectionsResult> {
+  const ordered = options?.ordered === true;
+  const since = options?.since ?? "";
+
+  const [dutyRows, cardRows, assignmentRows] = await Promise.all([
+    ordered
+      ? db.system.hall_bridge_duties.list({ where: { hallUid }, orderBy: { weekStart: "asc" }, limit: 500 })
+      : db.system.hall_bridge_duties.list({ where: { hallUid }, limit: 500 }),
+    ordered
+      ? db.system.hall_bridge_cards.list({ where: { hallUid }, orderBy: { sortOrder: "asc" }, limit: 200 })
+      : db.system.hall_bridge_cards.list({ where: { hallUid }, limit: 200 }),
+    ordered
+      ? db.system.hall_bridge_assignments.list({ where: { hallUid }, orderBy: { scheduledMonth: "desc" }, limit: 500 })
+      : db.system.hall_bridge_assignments.list({ where: { hallUid }, limit: 500 }),
+  ]);
+
+  const timestamps: string[] = [];
+  const hallDuties: BridgeDutyPayload[] = [];
+  for (let i = 0; i < dutyRows.length; i += 1) {
+    const row = dutyRows[i];
+    if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+    timestamps.push(row.updatedAtIso);
+    hallDuties.push(serializeDutyRow(row));
+  }
+
+  const maintenanceCards: BridgeCardPayload[] = [];
+  for (let i = 0; i < cardRows.length; i += 1) {
+    const row = cardRows[i];
+    if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+    timestamps.push(row.updatedAtIso);
+    maintenanceCards.push(serializeCardRow(row));
+  }
+
+  const maintenanceAssignments: BridgeAssignmentPayload[] = [];
+  for (let i = 0; i < assignmentRows.length; i += 1) {
+    const row = assignmentRows[i];
+    if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+    timestamps.push(row.updatedAtIso);
+    maintenanceAssignments.push(serializeAssignmentRow(row));
+  }
+
+  const watermark =
+    timestamps.length > 0
+      ? maxIsoWatermark(timestamps)
+      : since !== ""
+        ? since
+        : new Date().toISOString();
+
+  return { hallDuties, maintenanceCards, maintenanceAssignments, watermark };
 }

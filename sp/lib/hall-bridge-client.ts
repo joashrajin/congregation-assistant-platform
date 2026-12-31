@@ -347,22 +347,19 @@ export async function applyBridgeBatchToDb(
     const code = typeof item.code === "string" ? item.code.trim() : "";
     const scheduledMonth =
       typeof item.scheduledMonth === "string" ? item.scheduledMonth.trim() : "";
-    const dueDate =
-      typeof item.dueDate === "string" && isValidBridgeDate(item.dueDate.trim())
-        ? item.dueDate.trim()
-        : null;
+    const dueDateRaw = typeof item.dueDate === "string" ? item.dueDate.trim() : "";
+    const dueDate = isValidBridgeDate(dueDateRaw) ? dueDateRaw : null;
     const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
-    const previousHolderPeerId =
-      typeof item.previousHolderPeerId === "string" &&
-      isValidPeerId(item.previousHolderPeerId.trim())
-        ? item.previousHolderPeerId.trim()
-        : null;
+    const previousHolderPeerIdRaw =
+      typeof item.previousHolderPeerId === "string" ? item.previousHolderPeerId.trim() : "";
+    const previousHolderPeerId = isValidPeerId(previousHolderPeerIdRaw)
+      ? previousHolderPeerIdRaw
+      : null;
     const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
     const incomingState = sanitizeChecklistState(item.checklistState);
-    const completedDate =
-      typeof item.completedDate === "string" && isValidBridgeDate(item.completedDate.trim())
-        ? item.completedDate.trim()
-        : null;
+    const completedDateRaw =
+      typeof item.completedDate === "string" ? item.completedDate.trim() : "";
+    const completedDate = isValidBridgeDate(completedDateRaw) ? completedDateRaw : null;
     const durationMinutes =
       typeof item.durationMinutes === "number" && item.durationMinutes >= 0
         ? Math.floor(item.durationMinutes)

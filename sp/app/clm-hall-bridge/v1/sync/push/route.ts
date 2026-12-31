@@ -1,7 +1,7 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { applyBridgeBatchToDb } from "../../../../../lib/hall-bridge-client";
 import {
-  authenticateBridgeRequest,
+  authenticateBridgeRoute,
   bridgeError,
   bridgeJson,
 } from "../../../../../lib/hall-bridge-http";
@@ -10,18 +10,9 @@ import { parseJsonObject } from "../../../../../lib/mobile-http";
 export const access = "anyone";
 
 export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateBridgeRequest({
-    method: "POST",
-    routePath: "/clm-hall-bridge/v1/sync/push",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
-  });
-  const peer = auth.peer;
-  if (!auth.ok || !peer) {
-    return auth.error ?? bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request.");
-  }
+  const auth = await authenticateBridgeRoute(request, db, "POST", "/clm-hall-bridge/v1/sync/push");
+  if (!auth.ok) return auth.error!;
+  const peer = auth.peer!;
 
   const body = parseJsonObject(request.body);
   if (!body) {
