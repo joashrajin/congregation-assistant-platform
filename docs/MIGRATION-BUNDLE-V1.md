@@ -136,3 +136,23 @@ Administrators can export a congregation back out from **`/workspace/export`** (
 - Never exports revoked devices, nonces, pairing grants, passwords, or raw access/refresh tokens.
 - Records counts of extended modules (`field_service_reports`, `meeting_attendance`, `notices`, `special_events`, `public_talks`, `territories`, `field_service_arrangements`, `group_visits`, `web_push_subscriptions`) and key-bound encrypted modules (`shepherding_calls_encrypted`, `emergency_records_encrypted`) in `deferredModules`.
 - Transfer keys are never stored on the server.
+
+## Optional `extended` section (backwards-compatible)
+
+Bundles may optionally include an `extended` object containing the 8 non-encrypted congregation modules. Existing WordPress or Spacefast `clm-migration-v1` bundles that omit `extended` remain 100% valid.
+
+| Field | Table | Max rows | Natural key / UID |
+| --- | --- | --- | --- |
+| `fieldServiceReports` | `service_reports` | 5,000 | `reportKey` |
+| `meetingAttendance` | `attendance_records` | 2,000 | `recordKey` |
+| `notices` | `notices` | 500 | `noticeUid` |
+| `specialEvents` | `special_events` | 500 | `eventUid` |
+| `publicTalks` | `public_talks` | 500 | `talkUid` |
+| `territories` | `territories` | 500 | `territoryUid` |
+| `fieldServiceArrangements` | `field_service_arrangements` | 200 | `arrangementUid` |
+| `groupVisits` | `group_visits` | 200 | `visitUid` |
+
+- Participant foreign keys are serialized strictly as `participantUid` strings and validated against the bundle's `participants` list, then mapped back to local `participantId` values on import via `applyMigrationExtendedModules` in `sp/lib/migration-extended.ts`.
+- Duplicate natural keys/UIDs within any array are rejected during validation.
+- Encrypted or key-bound tables (`shepherding_calls`, `emergency_families`), `web_push_subscriptions`, revoked devices, raw tokens, and nonces are **never** included in `extended` and remain counted only in `deferredModules`.
+

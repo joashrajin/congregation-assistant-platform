@@ -9,6 +9,7 @@ import {
   type MigrationParticipant,
   type MigrationSourceSite,
 } from "./migration-bundle";
+import { hasAnyExtendedRows, serializeExtendedModulesFromRows } from "./migration-extended";
 
 export interface MigrationExportResult {
   bundle: MigrationBundleV1;
@@ -212,6 +213,20 @@ export async function buildMigrationBundleFromDb(
     }
   }
 
+  const extended = serializeExtendedModulesFromRows(
+    {
+      reportRows: reportRows as ReadonlyArray<Record<string, unknown>>,
+      attendanceRows: attendanceRows as ReadonlyArray<Record<string, unknown>>,
+      noticeRows: noticeRows as ReadonlyArray<Record<string, unknown>>,
+      eventRows: eventRows as ReadonlyArray<Record<string, unknown>>,
+      talkRows: talkRows as ReadonlyArray<Record<string, unknown>>,
+      territoryRows: territoryRows as ReadonlyArray<Record<string, unknown>>,
+      fsmRows: fsmRows as ReadonlyArray<Record<string, unknown>>,
+      visitRows: visitRows as ReadonlyArray<Record<string, unknown>>,
+    },
+    participantUidById,
+  );
+
   const bundle: MigrationBundleV1 = {
     schemaVersion: 1,
     exportedAt,
@@ -222,6 +237,9 @@ export async function buildMigrationBundleFromDb(
     mobileDevices,
     deferredModules,
   };
+  if (hasAnyExtendedRows(extended)) {
+    bundle.extended = extended;
+  }
 
   return {
     bundle,

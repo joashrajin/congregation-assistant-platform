@@ -36,6 +36,15 @@ const MAX_DEVICES = 500;
 const MAX_DEFERRED_MODULES = 50;
 const MAX_SCOPES_PER_DEVICE = 40;
 
+const MAX_EXTENDED_SERVICE_REPORTS = 5000;
+const MAX_EXTENDED_ATTENDANCE_RECORDS = 2000;
+const MAX_EXTENDED_NOTICES = 500;
+const MAX_EXTENDED_SPECIAL_EVENTS = 500;
+const MAX_EXTENDED_PUBLIC_TALKS = 500;
+const MAX_EXTENDED_TERRITORIES = 500;
+const MAX_EXTENDED_FSM_ARRANGEMENTS = 200;
+const MAX_EXTENDED_GROUP_VISITS = 200;
+
 export type MigrationMidweekDay = "monday" | "tuesday" | "wednesday" | "thursday" | "friday";
 export type MigrationWeekendDay = "saturday" | "sunday";
 export type MigrationRoleKind =
@@ -117,6 +126,134 @@ export interface MigrationDeferredModule {
   count: number;
 }
 
+export interface MigrationFieldServiceReport {
+  reportKey: string;
+  participantUid: string;
+  month: number;
+  year: number;
+  sharedInMinistry: boolean;
+  bibleStudies: number;
+  auxiliaryPioneer: boolean;
+  hoursTenths: number | null;
+  creditHoursTenths: number | null;
+  remarks: string | null;
+  submittedBy: "self" | "leader" | "congregation";
+  submittedByParticipantUid: string | null;
+  locked: boolean;
+}
+
+export interface MigrationAttendanceRecord {
+  recordKey: string;
+  weekStart: string;
+  kind: "midweek" | "weekend";
+  meetingDate: string;
+  attendance: number | null;
+  inPersonAttendance: number | null;
+  onlineAttendance: number | null;
+  skipped: boolean;
+  skipReason: string | null;
+  circuitVisit: boolean;
+}
+
+export interface MigrationNotice {
+  noticeUid: string;
+  title: string;
+  body: string;
+  category: "general" | "letters" | "accounts" | "schedules" | "field_service";
+  isPinned: boolean;
+  isStanding: boolean;
+  audienceType: "all" | "elders" | "ministerial_servants" | "pioneers" | "group";
+  audienceGroupLabel: string | null;
+  authorParticipantUid: string | null;
+  authorName: string;
+  expiresAt: string;
+  turnedOffAt: string | null;
+  revision: string;
+}
+
+export interface MigrationSpecialEvent {
+  eventUid: string;
+  eventType: "assembly" | "convention" | "circuit-visit" | "memorial" | "branch-visit" | "other";
+  label: string;
+  startDate: string;
+  endDate: string;
+  notes: string | null;
+  circuitOverseerName: string | null;
+  serviceTalkTitle: string | null;
+  closingSongNumber: number | null;
+  publicTalkTitle: string | null;
+  concludingTalkTitle: string | null;
+  weekendClosingSongNumber: number | null;
+  cancelsMidweek: boolean;
+  cancelsWeekend: boolean;
+}
+
+export interface MigrationPublicTalk {
+  talkUid: string;
+  talkDate: string;
+  outlineNumber: number | null;
+  title: string;
+  songNumber: number | null;
+  speakerName: string;
+  speakerCongregation: string;
+  chairmanParticipantUid: string | null;
+  chairmanName: string | null;
+  watchtowerReaderParticipantUid: string | null;
+  watchtowerReaderName: string | null;
+  hospitalityGroup: string | null;
+  hospitalityHostName: string | null;
+  hospitalityHostParticipantUid: string | null;
+  notes: string | null;
+  isDraft: boolean;
+}
+
+export interface MigrationTerritory {
+  territoryUid: string;
+  code: string;
+  label: string;
+  category: string;
+  assigneeParticipantUid: string | null;
+  assigneeName: string | null;
+  checkedOutDate: string | null;
+  dueDate: string | null;
+  lastWorkedDate: string | null;
+  notes: string | null;
+}
+
+export interface MigrationFieldServiceArrangement {
+  arrangementUid: string;
+  groupLabel: string;
+  weekday: number;
+  startTime: string;
+  locationLabel: string;
+  locationNotes: string | null;
+  zoomUrl: string | null;
+  meetingType: "midweek" | "weekend" | "special";
+  active: boolean;
+}
+
+export interface MigrationGroupVisit {
+  visitUid: string;
+  groupLabel: string;
+  visitDate: string;
+  endDate: string | null;
+  overseerParticipantUid: string | null;
+  overseerName: string | null;
+  status: "scheduled" | "completed" | "cancelled";
+  notes: string | null;
+}
+
+export interface MigrationExtendedModules {
+  fieldServiceReports: MigrationFieldServiceReport[];
+  meetingAttendance: MigrationAttendanceRecord[];
+  notices: MigrationNotice[];
+  specialEvents: MigrationSpecialEvent[];
+  publicTalks: MigrationPublicTalk[];
+  territories: MigrationTerritory[];
+  fieldServiceArrangements: MigrationFieldServiceArrangement[];
+  groupVisits: MigrationGroupVisit[];
+}
+
 export interface MigrationBundleV1 {
   schemaVersion: 1;
   exportedAt: string;
@@ -126,6 +263,7 @@ export interface MigrationBundleV1 {
   meetingParts: MigrationMeetingPart[];
   mobileDevices: MigrationMobileDevice[];
   deferredModules: MigrationDeferredModule[];
+  extended?: MigrationExtendedModules;
 }
 
 export interface MigrationBundleSummary {
@@ -679,7 +817,7 @@ export function decryptAndValidateMigrationBundle(
 
   const deferredModules = normalizeDeferredModules(root.deferredModules);
 
-  return {
+  const baseBundle: MigrationBundleV1 = {
     schemaVersion: 1,
     exportedAt,
     sourceSite,
@@ -688,6 +826,453 @@ export function decryptAndValidateMigrationBundle(
     meetingParts,
     mobileDevices,
     deferredModules,
+  };
+
+  if (root.extended !== undefined && root.extended !== null) {
+    baseBundle.extended = validateExtendedModules(root.extended, participantUids);
+  }
+
+  return baseBundle;
+}
+
+const EXT_KEY_PATTERN = /^[A-Za-z0-9_.:-]{4,80}$/;
+const EXT_TIME_PATTERN = /^\d{2}:\d{2}$/;
+
+function optIntOrNull(
+  obj: Record<string, unknown>,
+  key: string,
+  minVal: number,
+  maxVal: number,
+  label: string,
+): number | null {
+  const raw = obj[key];
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < minVal || raw > maxVal) {
+    throw new Error(`migration_bundle_invalid: ${label} must be an integer between ${String(minVal)} and ${String(maxVal)} or null.`);
+  }
+  return raw;
+}
+
+function reqIntInRange(
+  obj: Record<string, unknown>,
+  key: string,
+  minVal: number,
+  maxVal: number,
+  label: string,
+): number {
+  const raw = obj[key];
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < minVal || raw > maxVal) {
+    throw new Error(`migration_bundle_invalid: ${label} must be an integer between ${String(minVal)} and ${String(maxVal)}.`);
+  }
+  return raw;
+}
+
+function reqExtKey(obj: Record<string, unknown>, key: string, minLen: number, maxLen: number, label: string): string {
+  const val = reqString(obj, key, minLen, maxLen, label);
+  if (!EXT_KEY_PATTERN.test(val)) {
+    throw new Error(`migration_bundle_invalid: Invalid ${label} format.`);
+  }
+  return val;
+}
+
+function reqExtIsoDate(obj: Record<string, unknown>, key: string, label: string): string {
+  const val = reqString(obj, key, 10, 10, label);
+  if (!isValidIsoDate(val)) {
+    throw new Error(`migration_bundle_invalid: ${label} must be YYYY-MM-DD.`);
+  }
+  return val;
+}
+
+function optExtIsoDate(obj: Record<string, unknown>, key: string, label: string): string | null {
+  const val = optString(obj, key, 10, label);
+  if (val === null) return null;
+  if (!isValidIsoDate(val)) {
+    throw new Error(`migration_bundle_invalid: ${label} must be YYYY-MM-DD or null.`);
+  }
+  return val;
+}
+
+function optExtParticipantUid(
+  obj: Record<string, unknown>,
+  key: string,
+  label: string,
+  participantUids: Record<string, true>,
+): string | null {
+  const uid = optString(obj, key, 64, label);
+  if (uid === null) return null;
+  if (!UID_PATTERN.test(uid)) {
+    throw new Error(`migration_bundle_invalid: Invalid ${label} format.`);
+  }
+  if (!hasMigrationUid(participantUids, uid)) {
+    throw new Error(`migration_bundle_invalid: ${label} references an unknown participantUid.`);
+  }
+  return uid;
+}
+
+function optStrDefaultEmpty(obj: Record<string, unknown>, key: string, maxLen: number, label: string): string {
+  const val = optString(obj, key, maxLen, label);
+  return val ?? "";
+}
+
+function parseSubmittedBy(raw: unknown): "self" | "leader" | "congregation" {
+  if (raw === undefined || raw === null) return "self";
+  if (raw === "self" || raw === "leader" || raw === "congregation") return raw;
+  throw new Error("migration_bundle_invalid: fieldServiceReport.submittedBy is invalid.");
+}
+
+function parseAttendanceKind(raw: unknown): "midweek" | "weekend" {
+  if (raw === "midweek" || raw === "weekend") return raw;
+  throw new Error("migration_bundle_invalid: meetingAttendance.kind must be midweek or weekend.");
+}
+
+function parseNoticeCategory(raw: unknown): MigrationNotice["category"] {
+  if (raw === undefined || raw === null) return "general";
+  if (
+    raw === "general" ||
+    raw === "letters" ||
+    raw === "accounts" ||
+    raw === "schedules" ||
+    raw === "field_service"
+  ) {
+    return raw;
+  }
+  throw new Error("migration_bundle_invalid: notices.category is invalid.");
+}
+
+function parseNoticeAudience(raw: unknown): MigrationNotice["audienceType"] {
+  if (raw === undefined || raw === null) return "all";
+  if (
+    raw === "all" ||
+    raw === "elders" ||
+    raw === "ministerial_servants" ||
+    raw === "pioneers" ||
+    raw === "group"
+  ) {
+    return raw;
+  }
+  throw new Error("migration_bundle_invalid: notices.audienceType is invalid.");
+}
+
+function parseSpecialEventType(raw: unknown): MigrationSpecialEvent["eventType"] {
+  if (raw === undefined || raw === null) return "other";
+  if (
+    raw === "assembly" ||
+    raw === "convention" ||
+    raw === "circuit-visit" ||
+    raw === "memorial" ||
+    raw === "branch-visit" ||
+    raw === "other"
+  ) {
+    return raw;
+  }
+  throw new Error("migration_bundle_invalid: specialEvents.eventType is invalid.");
+}
+
+function parseFsmMeetingType(raw: unknown): MigrationFieldServiceArrangement["meetingType"] {
+  if (raw === undefined || raw === null) return "midweek";
+  if (raw === "midweek" || raw === "weekend" || raw === "special") return raw;
+  throw new Error("migration_bundle_invalid: fieldServiceArrangements.meetingType is invalid.");
+}
+
+function parseGroupVisitStatus(raw: unknown): MigrationGroupVisit["status"] {
+  if (raw === undefined || raw === null) return "scheduled";
+  if (raw === "scheduled" || raw === "completed" || raw === "cancelled") return raw;
+  throw new Error("migration_bundle_invalid: groupVisits.status is invalid.");
+}
+
+function validateExtendedModules(
+  raw: unknown,
+  participantUids: Record<string, true>,
+): MigrationExtendedModules {
+  const ext = asObject(raw, "extended");
+
+  const fieldServiceReports: MigrationFieldServiceReport[] = [];
+  if (ext.fieldServiceReports !== undefined && ext.fieldServiceReports !== null) {
+    const items = asArray(ext.fieldServiceReports, "extended.fieldServiceReports", MAX_EXTENDED_SERVICE_REPORTS);
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.fieldServiceReports item");
+      const reportKey = reqExtKey(obj, "reportKey", 10, 80, "fieldServiceReport.reportKey");
+      if (hasMigrationUid(seen, reportKey)) {
+        throw new Error("migration_bundle_invalid: Duplicate reportKey in extended.fieldServiceReports.");
+      }
+      seen[migrationUidKey(reportKey)] = true;
+      const participantUid = reqString(obj, "participantUid", 8, 64, "fieldServiceReport.participantUid");
+      if (!UID_PATTERN.test(participantUid) || !hasMigrationUid(participantUids, participantUid)) {
+        throw new Error("migration_bundle_invalid: fieldServiceReport references an unknown participantUid.");
+      }
+      fieldServiceReports.push({
+        reportKey,
+        participantUid,
+        month: reqIntInRange(obj, "month", 1, 12, "fieldServiceReport.month"),
+        year: reqIntInRange(obj, "year", 2000, 2100, "fieldServiceReport.year"),
+        sharedInMinistry: optBool(obj, "sharedInMinistry", false),
+        bibleStudies: optNonNegInt(obj, "bibleStudies", 0, 500),
+        auxiliaryPioneer: optBool(obj, "auxiliaryPioneer", false),
+        hoursTenths: optIntOrNull(obj, "hoursTenths", 0, 10000, "fieldServiceReport.hoursTenths"),
+        creditHoursTenths: optIntOrNull(obj, "creditHoursTenths", 0, 10000, "fieldServiceReport.creditHoursTenths"),
+        remarks: optString(obj, "remarks", 1000, "fieldServiceReport.remarks"),
+        submittedBy: parseSubmittedBy(obj.submittedBy),
+        submittedByParticipantUid: optExtParticipantUid(
+          obj,
+          "submittedByParticipantUid",
+          "fieldServiceReport.submittedByParticipantUid",
+          participantUids,
+        ),
+        locked: optBool(obj, "locked", false),
+      });
+    }
+  }
+
+  const meetingAttendance: MigrationAttendanceRecord[] = [];
+  if (ext.meetingAttendance !== undefined && ext.meetingAttendance !== null) {
+    const items = asArray(ext.meetingAttendance, "extended.meetingAttendance", MAX_EXTENDED_ATTENDANCE_RECORDS);
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.meetingAttendance item");
+      const recordKey = reqExtKey(obj, "recordKey", 10, 32, "meetingAttendance.recordKey");
+      if (hasMigrationUid(seen, recordKey)) {
+        throw new Error("migration_bundle_invalid: Duplicate recordKey in extended.meetingAttendance.");
+      }
+      seen[migrationUidKey(recordKey)] = true;
+      meetingAttendance.push({
+        recordKey,
+        weekStart: reqExtIsoDate(obj, "weekStart", "meetingAttendance.weekStart"),
+        kind: parseAttendanceKind(obj.kind),
+        meetingDate: reqExtIsoDate(obj, "meetingDate", "meetingAttendance.meetingDate"),
+        attendance: optIntOrNull(obj, "attendance", 0, 10000, "meetingAttendance.attendance"),
+        inPersonAttendance: optIntOrNull(obj, "inPersonAttendance", 0, 10000, "meetingAttendance.inPersonAttendance"),
+        onlineAttendance: optIntOrNull(obj, "onlineAttendance", 0, 10000, "meetingAttendance.onlineAttendance"),
+        skipped: optBool(obj, "skipped", false),
+        skipReason: optString(obj, "skipReason", 240, "meetingAttendance.skipReason"),
+        circuitVisit: optBool(obj, "circuitVisit", false),
+      });
+    }
+  }
+
+  const notices: MigrationNotice[] = [];
+  if (ext.notices !== undefined && ext.notices !== null) {
+    const items = asArray(ext.notices, "extended.notices", MAX_EXTENDED_NOTICES);
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.notices item");
+      const noticeUid = reqExtKey(obj, "noticeUid", 4, 64, "notice.noticeUid");
+      if (hasMigrationUid(seen, noticeUid)) {
+        throw new Error("migration_bundle_invalid: Duplicate noticeUid in extended.notices.");
+      }
+      seen[migrationUidKey(noticeUid)] = true;
+      const turnedOffRaw = optString(obj, "turnedOffAt", 64, "notice.turnedOffAt");
+      const turnedOffAt =
+        turnedOffRaw !== null ? normalizeTimestampToIso(turnedOffRaw, "notice.turnedOffAt", false) : null;
+      const expiresAtRaw = optString(obj, "expiresAt", 32, "notice.expiresAt") ?? MOBILE_NEVER_EXPIRES;
+      notices.push({
+        noticeUid,
+        title: optStrDefaultEmpty(obj, "title", 120, "notice.title"),
+        body: optStrDefaultEmpty(obj, "body", 4000, "notice.body"),
+        category: parseNoticeCategory(obj.category),
+        isPinned: optBool(obj, "isPinned", false),
+        isStanding: optBool(obj, "isStanding", false),
+        audienceType: parseNoticeAudience(obj.audienceType),
+        audienceGroupLabel: optString(obj, "audienceGroupLabel", 60, "notice.audienceGroupLabel"),
+        authorParticipantUid: optExtParticipantUid(
+          obj,
+          "authorParticipantUid",
+          "notice.authorParticipantUid",
+          participantUids,
+        ),
+        authorName: optString(obj, "authorName", 120, "notice.authorName") ?? "Congregation",
+        expiresAt: expiresAtRaw,
+        turnedOffAt,
+        revision: reqExtKey(obj, "revision", 8, 64, "notice.revision"),
+      });
+    }
+  }
+
+  const specialEvents: MigrationSpecialEvent[] = [];
+  if (ext.specialEvents !== undefined && ext.specialEvents !== null) {
+    const items = asArray(ext.specialEvents, "extended.specialEvents", MAX_EXTENDED_SPECIAL_EVENTS);
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.specialEvents item");
+      const eventUid = reqExtKey(obj, "eventUid", 4, 64, "specialEvent.eventUid");
+      if (hasMigrationUid(seen, eventUid)) {
+        throw new Error("migration_bundle_invalid: Duplicate eventUid in extended.specialEvents.");
+      }
+      seen[migrationUidKey(eventUid)] = true;
+      specialEvents.push({
+        eventUid,
+        eventType: parseSpecialEventType(obj.eventType),
+        label: reqString(obj, "label", 1, 190, "specialEvent.label"),
+        startDate: reqExtIsoDate(obj, "startDate", "specialEvent.startDate"),
+        endDate: reqExtIsoDate(obj, "endDate", "specialEvent.endDate"),
+        notes: optString(obj, "notes", 2000, "specialEvent.notes"),
+        circuitOverseerName: optString(obj, "circuitOverseerName", 190, "specialEvent.circuitOverseerName"),
+        serviceTalkTitle: optString(obj, "serviceTalkTitle", 500, "specialEvent.serviceTalkTitle"),
+        closingSongNumber: optIntOrNull(obj, "closingSongNumber", 1, 300, "specialEvent.closingSongNumber"),
+        publicTalkTitle: optString(obj, "publicTalkTitle", 500, "specialEvent.publicTalkTitle"),
+        concludingTalkTitle: optString(obj, "concludingTalkTitle", 500, "specialEvent.concludingTalkTitle"),
+        weekendClosingSongNumber: optIntOrNull(
+          obj,
+          "weekendClosingSongNumber",
+          1,
+          300,
+          "specialEvent.weekendClosingSongNumber",
+        ),
+        cancelsMidweek: optBool(obj, "cancelsMidweek", false),
+        cancelsWeekend: optBool(obj, "cancelsWeekend", false),
+      });
+    }
+  }
+
+  const publicTalks: MigrationPublicTalk[] = [];
+  if (ext.publicTalks !== undefined && ext.publicTalks !== null) {
+    const items = asArray(ext.publicTalks, "extended.publicTalks", MAX_EXTENDED_PUBLIC_TALKS);
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.publicTalks item");
+      const talkUid = reqExtKey(obj, "talkUid", 4, 64, "publicTalk.talkUid");
+      if (hasMigrationUid(seen, talkUid)) {
+        throw new Error("migration_bundle_invalid: Duplicate talkUid in extended.publicTalks.");
+      }
+      seen[migrationUidKey(talkUid)] = true;
+      publicTalks.push({
+        talkUid,
+        talkDate: reqExtIsoDate(obj, "talkDate", "publicTalk.talkDate"),
+        outlineNumber: optIntOrNull(obj, "outlineNumber", 1, 300, "publicTalk.outlineNumber"),
+        title: optStrDefaultEmpty(obj, "title", 240, "publicTalk.title"),
+        songNumber: optIntOrNull(obj, "songNumber", 1, 300, "publicTalk.songNumber"),
+        speakerName: optStrDefaultEmpty(obj, "speakerName", 120, "publicTalk.speakerName"),
+        speakerCongregation: optStrDefaultEmpty(obj, "speakerCongregation", 120, "publicTalk.speakerCongregation"),
+        chairmanParticipantUid: optExtParticipantUid(
+          obj,
+          "chairmanParticipantUid",
+          "publicTalk.chairmanParticipantUid",
+          participantUids,
+        ),
+        chairmanName: optString(obj, "chairmanName", 120, "publicTalk.chairmanName"),
+        watchtowerReaderParticipantUid: optExtParticipantUid(
+          obj,
+          "watchtowerReaderParticipantUid",
+          "publicTalk.watchtowerReaderParticipantUid",
+          participantUids,
+        ),
+        watchtowerReaderName: optString(obj, "watchtowerReaderName", 120, "publicTalk.watchtowerReaderName"),
+        hospitalityGroup: optString(obj, "hospitalityGroup", 60, "publicTalk.hospitalityGroup"),
+        hospitalityHostName: optString(obj, "hospitalityHostName", 120, "publicTalk.hospitalityHostName"),
+        hospitalityHostParticipantUid: optExtParticipantUid(
+          obj,
+          "hospitalityHostParticipantUid",
+          "publicTalk.hospitalityHostParticipantUid",
+          participantUids,
+        ),
+        notes: optString(obj, "notes", 1000, "publicTalk.notes"),
+        isDraft: optBool(obj, "isDraft", false),
+      });
+    }
+  }
+
+  const territories: MigrationTerritory[] = [];
+  if (ext.territories !== undefined && ext.territories !== null) {
+    const items = asArray(ext.territories, "extended.territories", MAX_EXTENDED_TERRITORIES);
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.territories item");
+      const territoryUid = reqExtKey(obj, "territoryUid", 4, 64, "territory.territoryUid");
+      if (hasMigrationUid(seen, territoryUid)) {
+        throw new Error("migration_bundle_invalid: Duplicate territoryUid in extended.territories.");
+      }
+      seen[migrationUidKey(territoryUid)] = true;
+      territories.push({
+        territoryUid,
+        code: reqString(obj, "code", 1, 32, "territory.code"),
+        label: reqString(obj, "label", 1, 160, "territory.label"),
+        category: optString(obj, "category", 60, "territory.category") ?? "general",
+        assigneeParticipantUid: optExtParticipantUid(
+          obj,
+          "assigneeParticipantUid",
+          "territory.assigneeParticipantUid",
+          participantUids,
+        ),
+        assigneeName: optString(obj, "assigneeName", 120, "territory.assigneeName"),
+        checkedOutDate: optExtIsoDate(obj, "checkedOutDate", "territory.checkedOutDate"),
+        dueDate: optExtIsoDate(obj, "dueDate", "territory.dueDate"),
+        lastWorkedDate: optExtIsoDate(obj, "lastWorkedDate", "territory.lastWorkedDate"),
+        notes: optString(obj, "notes", 1000, "territory.notes"),
+      });
+    }
+  }
+
+  const fieldServiceArrangements: MigrationFieldServiceArrangement[] = [];
+  if (ext.fieldServiceArrangements !== undefined && ext.fieldServiceArrangements !== null) {
+    const items = asArray(
+      ext.fieldServiceArrangements,
+      "extended.fieldServiceArrangements",
+      MAX_EXTENDED_FSM_ARRANGEMENTS,
+    );
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.fieldServiceArrangements item");
+      const arrangementUid = reqExtKey(obj, "arrangementUid", 4, 64, "fieldServiceArrangement.arrangementUid");
+      if (hasMigrationUid(seen, arrangementUid)) {
+        throw new Error("migration_bundle_invalid: Duplicate arrangementUid in extended.fieldServiceArrangements.");
+      }
+      seen[migrationUidKey(arrangementUid)] = true;
+      const startTime = reqString(obj, "startTime", 5, 5, "fieldServiceArrangement.startTime");
+      if (!EXT_TIME_PATTERN.test(startTime)) {
+        throw new Error("migration_bundle_invalid: fieldServiceArrangement.startTime must be HH:MM.");
+      }
+      fieldServiceArrangements.push({
+        arrangementUid,
+        groupLabel: optString(obj, "groupLabel", 60, "fieldServiceArrangement.groupLabel") ?? "Congregation",
+        weekday: reqIntInRange(obj, "weekday", 0, 6, "fieldServiceArrangement.weekday"),
+        startTime,
+        locationLabel: reqString(obj, "locationLabel", 1, 160, "fieldServiceArrangement.locationLabel"),
+        locationNotes: optString(obj, "locationNotes", 500, "fieldServiceArrangement.locationNotes"),
+        zoomUrl: optString(obj, "zoomUrl", 500, "fieldServiceArrangement.zoomUrl"),
+        meetingType: parseFsmMeetingType(obj.meetingType),
+        active: optBool(obj, "active", true),
+      });
+    }
+  }
+
+  const groupVisits: MigrationGroupVisit[] = [];
+  if (ext.groupVisits !== undefined && ext.groupVisits !== null) {
+    const items = asArray(ext.groupVisits, "extended.groupVisits", MAX_EXTENDED_GROUP_VISITS);
+    const seen: Record<string, true> = {};
+    for (let i = 0; i < items.length; i += 1) {
+      const obj = asObject(items[i], "extended.groupVisits item");
+      const visitUid = reqExtKey(obj, "visitUid", 4, 64, "groupVisit.visitUid");
+      if (hasMigrationUid(seen, visitUid)) {
+        throw new Error("migration_bundle_invalid: Duplicate visitUid in extended.groupVisits.");
+      }
+      seen[migrationUidKey(visitUid)] = true;
+      groupVisits.push({
+        visitUid,
+        groupLabel: reqString(obj, "groupLabel", 1, 60, "groupVisit.groupLabel"),
+        visitDate: reqExtIsoDate(obj, "visitDate", "groupVisit.visitDate"),
+        endDate: optExtIsoDate(obj, "endDate", "groupVisit.endDate"),
+        overseerParticipantUid: optExtParticipantUid(
+          obj,
+          "overseerParticipantUid",
+          "groupVisit.overseerParticipantUid",
+          participantUids,
+        ),
+        overseerName: optString(obj, "overseerName", 120, "groupVisit.overseerName"),
+        status: parseGroupVisitStatus(obj.status),
+        notes: optString(obj, "notes", 1000, "groupVisit.notes"),
+      });
+    }
+  }
+
+  return {
+    fieldServiceReports,
+    meetingAttendance,
+    notices,
+    specialEvents,
+    publicTalks,
+    territories,
+    fieldServiceArrangements,
+    groupVisits,
   };
 }
 
