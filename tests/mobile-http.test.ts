@@ -49,12 +49,16 @@ import {
   MOBILE_LAST_SEEN_THROTTLE_MS,
   MOBILE_NONCE_PRUNE_BATCH_SIZE,
   MOBILE_SECURITY_HEADERS,
+  type MobileAuthResult,
   authenticateMobileRequest,
   buildMobileTerminology,
   parseMobileDateRange,
   pruneExpiredMobileNonces,
+  requireMobileAuth,
+  resolveMobileAuthResult,
 } from "../sp/lib/mobile-http";
 import {
+  MOBILE_NEVER_EXPIRES,
   MOBILE_NEVER_EXPIRES_ISO,
   buildCanonicalRequest,
   hashMobileSecret,
@@ -958,5 +962,231 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
       requiredScopes: ["schedule:read"],
     });
     expect(resilientRes.ok).toBe(true);
+  });
+});
+
+describe("requireMobileAuth", () => {
+  const originalDataKey = process.env.CLM_DATA_KEY;
+  const originalTokenKey = process.env.CLM_TOKEN_KEY;
+  const dataKey = realRandomBytes(32);
+  const tokenKey = realRandomBytes(32);
+
+  beforeEach(() => {
+    process.env.CLM_DATA_KEY = dataKey.toString("base64");
+    process.env.CLM_TOKEN_KEY = tokenKey.toString("base64");
+    mockState.nextPruneRoll = 200;
+  });
+
+  afterEach(() => {
+    mockState.nextPruneRoll = null;
+    if (originalDataKey === undefined) {
+      delete process.env.CLM_DATA_KEY;
+    } else {
+      process.env.CLM_DATA_KEY = originalDataKey;
+    }
+    if (originalTokenKey === undefined) {
+      delete process.env.CLM_TOKEN_KEY;
+    } else {
+      process.env.CLM_TOKEN_KEY = originalTokenKey;
+    }
+  });
+
+  it("returns ok with authenticated device on valid signed request", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/assignments",
+      scopes: ["assignments:self", "schedule:read"],
+      queryEntries: [["from", "2026-12-01"]],
+      lastSeenAt: null,
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const result = await requireMobileAuth(
+      { headers: fixture.headers, query: fixture.query, body: fixture.body },
+      mock.db,
+      {
+        method: "GET",
+        routePath: "/clm-mobile/v1/assignments",
+        requiredScopes: ["assignments:self"],
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.device.deviceRowId).toBe(10);
+      expect(result.device.deviceUid).toBe("dev_test_001");
+      expect(result.device.participantUid).toBe("prt_test_042");
+      expect(result.device.participantDisplayName).toBe("Test Publisher");
+      expect(result.device.scopes).toEqual(["assignments:self", "schedule:read"]);
+      expect(result.device.refreshExpiresAt).toBe(MOBILE_NEVER_EXPIRES);
+    }
+    expect(mock.nonces).toHaveLength(1);
+    expect(mock.getDeviceUpdateCalls()).toBe(1);
+  });
+
+  it("returns 403 clm_mobile_scope_denied when device lacks required scopes", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "PUT",
+      routePath: "/clm-mobile/v1/assignment-slots",
+      scopes: ["assignments:self"],
+      body: '{"meetingPartId":"p1"}',
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const result = await requireMobileAuth(
+      { headers: fixture.headers, query: fixture.query, body: fixture.body },
+      mock.db,
+      {
+        method: "PUT",
+        routePath: "/clm-mobile/v1/assignment-slots",
+        requiredScopes: ["schedule:swap"],
+      },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      expect(result.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(result.response)).toEqual({
+        code: "clm_mobile_scope_denied",
+        message: "This device does not have permission for this action.",
+        data: { status: 403 },
+      });
+    }
+  });
+
+  it("authenticates refresh tokens when isRefresh is true and forwards skipLastSeenUpdate", async () => {
+    const refreshFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "POST",
+      routePath: "/clm-mobile/v1/token/refresh",
+      isRefresh: true,
+      scopes: [],
+      lastSeenAt: null,
+    });
+    const refreshMock = makeMockDb({
+      devices: [refreshFixture.device],
+      participants: [refreshFixture.participant],
+    });
+
+    const refreshResult = await requireMobileAuth(
+      { headers: refreshFixture.headers, query: refreshFixture.query, body: refreshFixture.body },
+      refreshMock.db,
+      {
+        method: "POST",
+        routePath: "/clm-mobile/v1/token/refresh",
+        isRefresh: true,
+        skipLastSeenUpdate: true,
+      },
+    );
+
+    expect(refreshResult.ok).toBe(true);
+    if (refreshResult.ok) {
+      expect(refreshResult.device.deviceUid).toBe("dev_test_001");
+    }
+    expect(refreshMock.getDeviceUpdateCalls()).toBe(0);
+
+    const accessOnRefreshFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "POST",
+      routePath: "/clm-mobile/v1/token/refresh",
+      isRefresh: false,
+      scopes: [],
+    });
+    const accessMock = makeMockDb({
+      devices: [accessOnRefreshFixture.device],
+      participants: [accessOnRefreshFixture.participant],
+    });
+    const rejected = await requireMobileAuth(
+      {
+        headers: accessOnRefreshFixture.headers,
+        query: accessOnRefreshFixture.query,
+        body: accessOnRefreshFixture.body,
+      },
+      accessMock.db,
+      {
+        method: "POST",
+        routePath: "/clm-mobile/v1/token/refresh",
+        isRefresh: true,
+      },
+    );
+
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) {
+      expect(rejected.response.status).toBe(401);
+      expect(rejected.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(rejected.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Mobile authentication failed.",
+        data: { status: 401 },
+      });
+    }
+  });
+
+  it("returns 401 response on missing auth headers and on the 401 fallback path", async () => {
+    const mock = makeMockDb({});
+    const missingAuthResult = await requireMobileAuth(
+      {
+        headers: {},
+        query: makeQuery(),
+        body: "",
+      },
+      mock.db,
+      {
+        method: "GET",
+        routePath: "/clm-mobile/v1/me",
+      },
+    );
+
+    expect(missingAuthResult.ok).toBe(false);
+    if (!missingAuthResult.ok) {
+      expect(missingAuthResult.response.status).toBe(401);
+      expect(missingAuthResult.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(missingAuthResult.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Mobile authentication failed.",
+        data: { status: 401 },
+      });
+    }
+
+    const nullErrorFallback = resolveMobileAuthResult({
+      ok: false,
+      device: null,
+      error: null,
+    } as unknown as MobileAuthResult);
+    expect(nullErrorFallback.ok).toBe(false);
+    if (!nullErrorFallback.ok) {
+      expect(nullErrorFallback.response.status).toBe(401);
+      expect(nullErrorFallback.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(nullErrorFallback.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Unauthorized",
+        data: { status: 401 },
+      });
+    }
+
+    const nullDeviceFallback = resolveMobileAuthResult({
+      ok: true,
+      device: null,
+      error: null,
+    } as unknown as MobileAuthResult);
+    expect(nullDeviceFallback.ok).toBe(false);
+    if (!nullDeviceFallback.ok) {
+      expect(nullDeviceFallback.response.status).toBe(401);
+      expect(nullDeviceFallback.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(nullDeviceFallback.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Unauthorized",
+        data: { status: 401 },
+      });
+    }
   });
 });

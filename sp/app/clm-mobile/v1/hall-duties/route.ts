@@ -19,10 +19,10 @@ import {
   type HallDutyGroup,
 } from "../../../../lib/mobile-hall-duties";
 import {
-  authenticateMobileRequest,
   mobileError,
   mobileJson,
   parseJsonObject,
+  requireMobileAuth,
 } from "../../../../lib/mobile-http";
 
 export const access = "anyone";
@@ -161,19 +161,15 @@ function resolveDutyChoice(
 }
 
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/hall-duties",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["schedule:read", "session:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const thisWeek = mondayOfDate(todayIso);
@@ -235,19 +231,15 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 }
 
 export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "PUT",
     routePath: "/clm-mobile/v1/hall-duties",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["schedule:read", "session:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
   if (device.mode !== "admin") {
     return mobileError(403, "forbidden", "Only an administrator can edit hall cleaning duties.");
   }

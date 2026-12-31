@@ -5,11 +5,11 @@ import {
   type IndexedMeetingPart,
 } from "../../../../lib/collections";
 import {
-  authenticateMobileRequest,
   buildMobileTerminology,
   mobileError,
   mobileJson,
   parseMobileDateRange,
+  requireMobileAuth,
 } from "../../../../lib/mobile-http";
 import {
   indexParticipantsById,
@@ -19,19 +19,15 @@ import {
 export const access = "anyone";
 
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/schedule",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["schedule:read", "assignments:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   const dateRange = parseMobileDateRange(request.query);
   const range = dateRange.range;

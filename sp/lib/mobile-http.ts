@@ -209,6 +209,54 @@ export type MobileAuthResult =
   | { ok: true; device: AuthenticatedMobileDevice; error: null }
   | { ok: false; device: null; error: RouteResponse };
 
+export interface MobileAuthRequest {
+  headers: Record<string, string>;
+  query: QueryLike;
+  body: string;
+}
+
+export interface RequireMobileAuthOptions {
+  method: string;
+  routePath: string;
+  requiredScopes?: readonly string[];
+  isRefresh?: boolean;
+  skipLastSeenUpdate?: boolean;
+}
+
+export type RequireMobileAuthResult =
+  | { ok: true; device: AuthenticatedMobileDevice }
+  | { ok: false; response: RouteResponse };
+
+export function resolveMobileAuthResult(auth: MobileAuthResult): RequireMobileAuthResult {
+  if (!auth.ok || !auth.device) {
+    return {
+      ok: false,
+      response: auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized"),
+    };
+  }
+  return { ok: true, device: auth.device };
+}
+
+export async function requireMobileAuth(
+  request: MobileAuthRequest,
+  db: Db,
+  options: RequireMobileAuthOptions,
+): Promise<RequireMobileAuthResult> {
+  const defaultScopes: readonly string[] = [];
+  const auth = await authenticateMobileRequest({
+    method: options.method,
+    routePath: options.routePath,
+    headers: request.headers,
+    query: request.query,
+    body: request.body,
+    db,
+    requiredScopes: options.requiredScopes ?? defaultScopes,
+    isRefresh: options.isRefresh,
+    skipLastSeenUpdate: options.skipLastSeenUpdate,
+  });
+  return resolveMobileAuthResult(auth);
+}
+
 async function recordMobileNonce(
   db: Db,
   deviceUid: string,
