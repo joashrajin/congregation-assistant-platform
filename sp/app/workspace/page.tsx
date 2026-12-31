@@ -54,6 +54,12 @@ export default async function WorkspacePage({ db }: PageProps) {
         <Link className="pill-link" href="/workspace/schedule">
           Schedule
         </Link>
+        <Link className="pill-link" href="/workspace/notices">
+          Notices &amp; events
+        </Link>
+        <Link className="pill-link" href="/workspace/attendance">
+          Attendance
+        </Link>
         <Link className="pill-link" href="/workspace/devices">
           Mobile devices
         </Link>
