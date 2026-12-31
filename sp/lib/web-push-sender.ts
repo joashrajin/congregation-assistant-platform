@@ -28,7 +28,7 @@ export interface PushSendResult {
 }
 
 function base64UrlEncode(buf: Buffer): string {
-  return buf.toString("base64url");
+  return buf.toString("base64url") as string;
 }
 
 function base64UrlDecode(str: string): Buffer {

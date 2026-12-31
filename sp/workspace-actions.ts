@@ -2067,11 +2067,29 @@ export interface ExportMigrationBundleInput {
   transferKey?: string;
 }
 
+export interface ExportMigrationBundleResult {
+  ok: true;
+  exportedAt: string;
+  envelopeJson: string;
+  transferKey: string;
+  generatedKey: boolean;
+  counts: {
+    participants: number;
+    meetingWeeks: number;
+    meetingParts: number;
+    mobileDevices: number;
+    skippedRevokedDevices: number;
+  };
+  deferredModules: { module: string; count: number }[];
+}
+
 export const exportMigrationBundle = mutation(
-  { access: "admin" },
-  async ({ db, user }, input: ExportMigrationBundleInput) => {
+  { access: "admin", rateLimit: "10/min" },
+  async ({ db, user }, input: ExportMigrationBundleInput): Promise<ExportMigrationBundleResult> => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const rawKeyInput = typeof input.transferKey === "string" ? input.transferKey.trim() : "";
-    const transferKey = rawKeyInput !== "" ? rawKeyInput : randomBytes(32).toString("hex");
+    const generatedHex = randomBytes(32).toString("hex") as string;
+    const transferKey = rawKeyInput !== "" ? rawKeyInput : generatedHex;
     const generatedKey = rawKeyInput === "";
 
     const { bundle, counts } = await buildMigrationBundleFromDb(db.system);
@@ -2080,7 +2098,7 @@ export const exportMigrationBundle = mutation(
       envelopeJson = encryptMigrationBundle(bundle, transferKey);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not encrypt migration bundle.";
-      throw new Error(message);
+      throw new HttpError(400, "invalid_request", message);
     }
 
     await db.system.audit_events.create({

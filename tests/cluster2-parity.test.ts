@@ -296,6 +296,36 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
     expect(pubRes.status).toBe(200);
     expect(db.tables.public_talks[0]?.isDraft).toBe(false);
 
+    // Non-admin coordinator cannot publish non-publicTalks drafts
+    const coordPubDeviceKeys = makeKeypair();
+    const coordPubToken = randomBytes(24).toString("base64url");
+    db.tables.mobile_devices.push({
+      id: 12,
+      deviceUid: "dev-coord-part",
+      participantId: 1,
+      mode: "participant",
+      platform: "android",
+      scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+      publicKeySpkiB64: coordPubDeviceKeys.spkiB64,
+      accessTokenHash: hashMobileSecret("mobile.access", coordPubToken, tokenKeyBuf),
+      accessExpiresAt: futureExp,
+      refreshExpiresAt: futureExp,
+      revokedAt: null,
+    });
+    expect(
+      (await postPublishDraft(
+        signRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/schedule-drafts/publish",
+          body: JSON.stringify({ kind: "midweek", month: "2027-02" }),
+          deviceId: "dev-coord-part",
+          token: coordPubToken,
+          privateKey: coordPubDeviceKeys.privateKey,
+        }) as never,
+        ctx,
+      )).status,
+    ).toBe(403);
+
     // Web Push aliases fail closed without VAPID keys
     expect(
       (await putWpSub(

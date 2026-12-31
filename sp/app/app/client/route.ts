@@ -21,7 +21,7 @@ export async function GET(): Promise<RouteResponse> {
     .muted { color:var(--muted); font-size:0.875rem; margin:0 0 12px; }
     .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:12px; }
     label { display:block; font-size:0.85rem; font-weight:600; margin-bottom:4px; }
-    input { width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; font-size:1rem; margin-bottom:10px; }
+    input, select { width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; font-size:1rem; margin-bottom:10px; background:#fff; color:var(--ink); }
     button { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:10px 14px; font-size:0.95rem; font-weight:600; cursor:pointer; }
     button.secondary { background:#fff; color:var(--ink); border:1px solid var(--border); }
     button.danger { background:var(--danger); }
@@ -45,6 +45,11 @@ export async function GET(): Promise<RouteResponse> {
     <section id="pair-view" class="card">
       <h2>Connect this device</h2>
       <p class="muted">Generates a local P-256 device key in this browser. Your private key never leaves this device.</p>
+      <label for="pair-mode">Mode</label>
+      <select id="pair-mode">
+        <option value="participant">Participant</option>
+        <option value="admin">Administrator</option>
+      </select>
       <label for="pair-code">One-time pairing code</label>
       <input id="pair-code" type="text" autocomplete="off" placeholder="Enter pairing code" />
       <label for="device-name">Device label</label>

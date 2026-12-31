@@ -190,12 +190,14 @@ const CLIENT_JS = `"use strict";
       if (tab === "home") {
         var me = await signedFetch("GET", "/clm-mobile/v1/me");
         clearChildren(contentEl);
-        addHeading(me.participant ? me.participant.name : "Connected");
+        var displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
+        addHeading(displayName);
         addItem("Mode", me.mode || "participant");
-        if (me.participant && me.participant.groupLabel) {
-          addItem("Group", me.participant.groupLabel);
+        var firstGroup = me.groupLeader && me.groupLeader.groups && me.groupLeader.groups[0] ? me.groupLeader.groups[0].label : "";
+        if (firstGroup) {
+          addItem("Group", firstGroup);
         }
-        statusEl.textContent = "Paired as " + (me.participant ? me.participant.name : "device");
+        statusEl.textContent = "Paired as " + displayName;
       } else if (tab === "schedule") {
         var data = await signedFetch("GET", "/clm-mobile/v1/assignments");
         clearChildren(contentEl);
@@ -203,7 +205,9 @@ const CLIENT_JS = `"use strict";
         var list = data.assignments || [];
         if (list.length === 0) addItem("No upcoming parts", "Check back after the next schedule update.");
         for (var j = 0; j < list.length; j += 1) {
-          addItem(list[j].title || "Assignment", list[j].date || "");
+          var item = list[j];
+          var meta = [item.meetingDate || item.date || "", item.roleLabel || ""].filter(Boolean).join(" • ");
+          addItem(item.title || "Assignment", meta);
         }
       } else if (tab === "notices") {
         var msgs = await signedFetch("GET", "/clm-mobile/v1/messages");
@@ -218,11 +222,14 @@ const CLIENT_JS = `"use strict";
         var rep = await signedFetch("GET", "/clm-mobile/v1/reports");
         clearChildren(contentEl);
         addHeading("Field Service Reports");
-        var months = rep.months || [];
+        var selfPerson = rep.people && rep.people[0] ? rep.people[0] : null;
+        var months = selfPerson && selfPerson.reports ? selfPerson.reports : (rep.months || []);
         if (months.length === 0) addItem("No open report months", "");
         for (var m = 0; m < months.length; m += 1) {
           var row = months[m];
-          addItem(row.label || (row.year + "-" + row.month), row.report ? "Submitted" : "Not submitted yet");
+          var mLabel = row.label || (row.year + "-" + String(row.month).padStart(2, "0"));
+          var mStatus = row.report ? "Submitted" : (row.due ? "Due now" : "Not submitted yet");
+          addItem(mLabel, mStatus);
         }
       } else if (tab === "hall") {
         var hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties");
@@ -231,7 +238,11 @@ const CLIENT_JS = `"use strict";
         var weeks = hall.weeks || [];
         if (weeks.length === 0) addItem("No duties scheduled", "");
         for (var w = 0; w < weeks.length; w += 1) {
-          addItem(weeks[w].weekStart || "Week", "Cleaning: " + (weeks[w].cleaning || "-") + " | Gardening: " + (weeks[w].gardening || "-"));
+          var c = weeks[w].cleaning;
+          var g = weeks[w].gardening;
+          var cLabel = c && typeof c === "object" ? (c.label || "-") : (c || "-");
+          var gLabel = g && typeof g === "object" ? (g.label || "-") : (g || "-");
+          addItem(weeks[w].weekStart || "Week", "Cleaning: " + cLabel + " | Gardening: " + gLabel);
         }
       }
     } catch (err) {
@@ -252,6 +263,8 @@ const CLIENT_JS = `"use strict";
   document.getElementById("pair-btn").addEventListener("click", async function () {
     showErr(pairError, "");
     var code = document.getElementById("pair-code").value.trim();
+    var modeEl = document.getElementById("pair-mode");
+    var mode = modeEl && modeEl.value === "admin" ? "admin" : "participant";
     var deviceName = document.getElementById("device-name").value.trim() || "Web Companion";
     if (!code) {
       showErr(pairError, "Enter a pairing code first.");
@@ -271,6 +284,7 @@ const CLIENT_JS = `"use strict";
         body: JSON.stringify({
           pairingCode: code,
           pairingVersion: 2,
+          mode: mode,
           publicKey: b64std(spki),
           deviceName: deviceName,
           platform: "web",

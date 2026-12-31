@@ -191,24 +191,24 @@ export async function buildMigrationBundleFromDb(
     });
   }
 
-  const deferredEntries: [string, number][] = [
-    ["field_service_reports", reportRows.length],
-    ["meeting_attendance", attendanceRows.length],
-    ["notices", noticeRows.length],
-    ["special_events", eventRows.length],
-    ["public_talks", talkRows.length],
-    ["territories", territoryRows.length],
-    ["field_service_arrangements", fsmRows.length],
-    ["group_visits", visitRows.length],
-    ["web_push_subscriptions", pushRows.length],
-    ["shepherding_calls_encrypted", shepRows.length],
-    ["emergency_records_encrypted", emergRows.length],
+  const deferredEntries: MigrationDeferredModule[] = [
+    { module: "field_service_reports", count: reportRows.length },
+    { module: "meeting_attendance", count: attendanceRows.length },
+    { module: "notices", count: noticeRows.length },
+    { module: "special_events", count: eventRows.length },
+    { module: "public_talks", count: talkRows.length },
+    { module: "territories", count: territoryRows.length },
+    { module: "field_service_arrangements", count: fsmRows.length },
+    { module: "group_visits", count: visitRows.length },
+    { module: "web_push_subscriptions", count: pushRows.length },
+    { module: "shepherding_calls_encrypted", count: shepRows.length },
+    { module: "emergency_records_encrypted", count: emergRows.length },
   ];
   const deferredModules: MigrationDeferredModule[] = [];
   for (let i = 0; i < deferredEntries.length; i += 1) {
-    const pair = deferredEntries[i];
-    if (pair && pair[1] > 0) {
-      deferredModules.push({ module: pair[0], count: pair[1] });
+    const entry = deferredEntries[i];
+    if (entry && entry.count > 0) {
+      deferredModules.push(entry);
     }
   }
 

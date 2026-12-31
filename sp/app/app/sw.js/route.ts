@@ -30,7 +30,7 @@ self.addEventListener("fetch", function (event) {
   var req = event.request;
   if (req.method !== "GET") return;
   var url = new URL(req.url);
-  if (url.pathname.indexOf("/clm-mobile/") === 0 || url.pathname.indexOf("/clm-hall-bridge/") === 0) {
+  if (url.pathname.indexOf("/app/") !== 0 || url.pathname.indexOf("/clm-mobile/") === 0 || url.pathname.indexOf("/clm-hall-bridge/") === 0) {
     return;
   }
   event.respondWith(

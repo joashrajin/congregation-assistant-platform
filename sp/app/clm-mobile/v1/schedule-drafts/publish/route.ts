@@ -49,6 +49,13 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
         : kindRaw === "service"
           ? "service"
           : "publicTalks";
+  if (kind !== "publicTalks" && device.mode !== "admin") {
+    return mobileError(
+      403,
+      "forbidden",
+      "Publishing non-public-talk schedule drafts requires an administrator device.",
+    );
+  }
   const draftKey = `${kind}|${month}`;
 
   const [pubRows, talkRows] = await Promise.all([
