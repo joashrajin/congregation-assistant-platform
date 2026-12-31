@@ -1,4 +1,5 @@
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
   decideWorkspaceAuxiliaryApplication,
   setWorkspacePioneerStatus,
@@ -60,23 +61,7 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
         Review pending auxiliary pioneer applications and update publisher pioneer statuses.
       </p>
 
-      <nav className="subnav-pills" aria-label="Ministry sections">
-        <Link className="pill-link" href="/workspace">
-          &larr; Workspace
-        </Link>
-        <Link className="pill-link" href="/workspace/talks">
-          Talks
-        </Link>
-        <Link className="pill-link" href="/workspace/territories">
-          Territories
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/pioneers">
-          Pioneers
-        </Link>
-        <Link className="pill-link" href="/workspace/field-service">
-          Field service
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="pioneers" />
 
       {errorMessage && (
         <div className="notice notice-error" role="alert">

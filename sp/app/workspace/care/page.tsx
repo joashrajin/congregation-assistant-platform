@@ -1,4 +1,5 @@
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
   createShepherdingCall,
   deleteShepherdingCall,
@@ -54,14 +55,13 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
 
   return (
     <>
-      <p className="eyebrow-note">
-        <Link href="/workspace">← Workspace</Link>
-      </p>
       <h1>Care &amp; Emergency</h1>
       <p className="lead">
         Shepherding notes and emergency contact records are envelope-encrypted at rest with{" "}
         <code>CLM_DATA_KEY</code>. Neither notes nor household details are written to audit logs.
       </p>
+
+      <WorkspaceSubnav active="care" />
 
       {!encryptionReady && (
         <div className="notice notice-error" role="alert">

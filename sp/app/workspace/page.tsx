@@ -120,6 +120,69 @@ export default async function WorkspacePage({ db }: PageProps) {
       </div>
 
       <section className="section">
+        <h2>Workspace directory</h2>
+        <p className="eyebrow-note">
+          Quick links to ministry, care, printing, and schedule import tools.
+        </p>
+        <div className="spec-grid">
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/schedule/import">Schedule import</Link>
+            </h3>
+            <p>Preview and idempotently import structured meeting schedules from JSON.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/talks">Talks</Link>
+            </h3>
+            <p>Schedule incoming weekend public talks and outgoing away talks.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/territories">Territories</Link>
+            </h3>
+            <p>Issue and return territory cards and review publisher requests.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/pioneers">Pioneers</Link>
+            </h3>
+            <p>Manage pioneer statuses, hour progress, and auxiliary pioneer applications.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/field-service">Field service</Link>
+            </h3>
+            <p>Manage recurring field service arrangements, dated overrides, and group visits.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/witnessing">Witnessing</Link>
+            </h3>
+            <p>Manage upcoming public witnessing shifts and publisher bookings.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/requests">Requests</Link>
+            </h3>
+            <p>Review pending notice proposals, assignment notices, and away dates.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/care">Care &amp; emergency</Link>
+            </h3>
+            <p>Manage encrypted shepherding calls and emergency contact deletion requests.</p>
+          </article>
+          <article className="spec-item">
+            <h3>
+              <Link href="/workspace/prints">Print sheets</Link>
+            </h3>
+            <p>Admin-only print-ready sheets and safe CSV downloads for congregation records.</p>
+          </article>
+        </div>
+      </section>
+
+      <section className="section">
         <h2>Mobile API endpoint</h2>
         <p className="eyebrow-note">
           Existing Android and iPhone/iPad Congregation Assistant apps connect directly to this

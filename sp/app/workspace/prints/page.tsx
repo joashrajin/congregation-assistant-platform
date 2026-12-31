@@ -1,4 +1,5 @@
 import { Link, type PageProps } from "spacepress/app";
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 
 export const access = "admin";
 
@@ -44,21 +45,14 @@ const PRINT_SHEETS = [
 export default function WorkspacePrintsIndexPage(_props: PageProps) {
   return (
     <>
-      <div className="print-toolbar no-print">
-        <Link className="pill-link" href="/workspace">
-          ← Workspace
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule/import">
-          Bulk schedule import
-        </Link>
-      </div>
-
       <h1>Printable sheets</h1>
       <p className="lead">
         Clean, print-ready sheets for notice boards and binder records. Use your browser&apos;s Print
         menu (<code>Ctrl+P</code> / <code>⌘+P</code>) to print or save as PDF, or download a
         formula-safe CSV copy from each sheet.
       </p>
+
+      <WorkspaceSubnav active="prints" />
 
       <div className="spec-grid">
         {PRINT_SHEETS.map((sheet) => (
