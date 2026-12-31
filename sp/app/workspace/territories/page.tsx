@@ -67,11 +67,11 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
           <p>Territory marked returned.</p>
         </div>
       )}
-      {decideState.result && (
+      {decideState.result ? (
         <div className="notice notice-ok" role="status">
           <p>Territory request updated.</p>
         </div>
-      )}
+      ) : null}
 
       <section className="section">
         <h2>Pending requests ({openRequests.length})</h2>

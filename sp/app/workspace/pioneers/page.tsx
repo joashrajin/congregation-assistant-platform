@@ -89,11 +89,11 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
           <p>Pioneer status updated.</p>
         </div>
       )}
-      {appState.result && (
+      {appState.result ? (
         <div className="notice notice-ok" role="status">
           <p>Auxiliary pioneer application updated.</p>
         </div>
-      )}
+      ) : null}
 
       <section className="section">
         <h2>Pending auxiliary applications ({openApplications.length})</h2>

@@ -421,9 +421,10 @@ export const decideWorkspaceTerritoryRequest = mutation(
       throw new HttpError(409, "conflict", "Territory request has already been decided.");
     }
 
+    const nextStatus: "approved" | "declined" = decision === "approved" ? "approved" : "declined";
     const nowIso = new Date().toISOString();
     await db.system.territory_requests.update(reqRow.id, {
-      status: decision,
+      status: nextStatus,
       decidedByName: actorLabel(user.name),
       decidedAt: nowIso,
     });
@@ -552,9 +553,10 @@ export const decideWorkspaceAuxiliaryApplication = mutation(
       throw new HttpError(409, "conflict", "Application has already been decided.");
     }
 
+    const nextStatus: "approved" | "declined" = decision === "approved" ? "approved" : "declined";
     const nowIso = new Date().toISOString();
     await db.system.auxiliary_pioneer_applications.update(appRow.id, {
-      status: decision,
+      status: nextStatus,
       decidedByParticipantId: null,
       decidedByName: actorLabel(user.name),
       decidedAt: nowIso,
