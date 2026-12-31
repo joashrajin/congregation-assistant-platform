@@ -867,6 +867,7 @@ describe("mobile hall duties & maintenance parity", () => {
         limit: 100,
         columns: {
           id: true,
+          hallUid: true,
           dutyKey: true,
           weekStart: true,
           duty: true,
