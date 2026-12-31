@@ -560,3 +560,136 @@ export const markBranchReportSent = mutation(
   },
 );
 
+export interface CreateHallMaintenanceCardInput {
+  code: string;
+  title: string;
+  category?: string;
+  frequencyMonths?: string;
+  isHighRisk?: string;
+  checklistLines?: string;
+}
+
+export const createHallMaintenanceCard = mutation(
+  { access: "admin", rateLimit: "30/min" },
+  async ({ db, user }, input: CreateHallMaintenanceCardInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const code = input.code.trim().toUpperCase();
+    const title = input.title.trim();
+    if (code === "" || code.length > 32) {
+      throw new HttpError(422, "invalid_input", "Enter a short card code (1 to 32 characters).");
+    }
+    if (title === "" || title.length > 240) {
+      throw new HttpError(422, "invalid_input", "Enter a card title (1 to 240 characters).");
+    }
+    const categoryRaw = (input.category ?? "general").trim().toLowerCase();
+    const category = categoryRaw !== "" ? categoryRaw.slice(0, 32) : "general";
+    const freqNum = Number((input.frequencyMonths ?? "12").trim());
+    const frequencyMonths = Number.isInteger(freqNum) && freqNum >= 1 && freqNum <= 120 ? freqNum : 12;
+    const isHighRisk =
+      input.isHighRisk === "1" || input.isHighRisk === "on" || input.isHighRisk === "true";
+
+    const settingsRows = await db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+    });
+    const settings = settingsRows[0];
+    const ownSlug = settings
+      ? settings.congregationName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "our-cong"
+      : "our-cong";
+    const peers = await db.system.hall_bridge_peers.list({ limit: 5 });
+    const activePeer = peers.find((p) => !p.revokedAt);
+    const hallUid = activePeer ? activePeer.hallUid : `hall_${ownSlug}`;
+
+    const rawLines = (input.checklistLines ?? "").split("\n");
+    const items: { id: string; text: string }[] = [];
+    for (let i = 0; i < rawLines.length; i += 1) {
+      const line = (rawLines[i] ?? "").trim();
+      if (line !== "") {
+        items.push({ id: `s1-i${items.length + 1}`, text: line.slice(0, 240) });
+      }
+    }
+    const checklistJson = items.length > 0
+      ? JSON.stringify([{ id: "s1", heading: "Checklist", items }])
+      : "[]";
+    const nowIso = new Date().toISOString();
+    const bridgeCardId = `card_${randomBytes(6).toString("hex")}`;
+
+    await db.system.hall_bridge_cards.create({
+      bridgeCardId,
+      hallUid,
+      code,
+      title,
+      category,
+      frequencyMonths,
+      scheduledMonthsJson: "[]",
+      isHighRisk,
+      defaultHolderPeerId: ownSlug,
+      remindersJson: "[]",
+      checklistJson,
+      active: true,
+      sortOrder: 0,
+      rowVersion: 1,
+      updatedAtIso: nowIso,
+    });
+    return { bridgeCardId, code };
+  },
+);
+
+export interface CreateHallMaintenanceAssignmentInput {
+  bridgeCardId: string;
+  scheduledMonth: string;
+  dueDate?: string;
+  holderPeerId?: string;
+}
+
+export const createHallMaintenanceAssignment = mutation(
+  { access: "admin", rateLimit: "30/min" },
+  async ({ db, user }, input: CreateHallMaintenanceAssignmentInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const bridgeCardId = input.bridgeCardId.trim();
+    const scheduledMonth = input.scheduledMonth.trim();
+    const dueDateRaw = (input.dueDate ?? "").trim();
+    if (!/^\d{4}-\d{2}$/.test(scheduledMonth)) {
+      throw new HttpError(422, "invalid_input", "scheduledMonth must be YYYY-MM.");
+    }
+    if (dueDateRaw !== "" && !isValidIsoDate(dueDateRaw)) {
+      throw new HttpError(422, "invalid_input", "dueDate must be YYYY-MM-DD.");
+    }
+    const cardRows = await db.system.hall_bridge_cards.list({
+      where: { bridgeCardId },
+      limit: 1,
+    });
+    const card = cardRows[0];
+    if (!card || !card.active) {
+      throw new HttpError(404, "not_found", "Active maintenance card not found.");
+    }
+    const requestedHolder = (input.holderPeerId ?? "").trim().toLowerCase();
+    const holderPeerId = requestedHolder !== "" ? requestedHolder : card.defaultHolderPeerId;
+    const bridgeAssignmentId = `asg_${randomBytes(8).toString("hex")}`;
+    const nowIso = new Date().toISOString();
+
+    await db.system.hall_bridge_assignments.create({
+      bridgeAssignmentId,
+      hallUid: card.hallUid,
+      bridgeCardId: card.bridgeCardId,
+      code: card.code,
+      scheduledMonth,
+      dueDate: dueDateRaw !== "" ? dueDateRaw : null,
+      holderPeerId,
+      previousHolderPeerId: null,
+      status: "assigned",
+      checklistStateJson: "{}",
+      completedDate: null,
+      durationMinutes: null,
+      volunteerCount: null,
+      repairNotes: "",
+      completedAtIso: null,
+      recordedAtIso: null,
+      rowVersion: 1,
+      updatedAtIso: nowIso,
+    });
+    return { bridgeAssignmentId };
+  },
+);
+
+
