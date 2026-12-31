@@ -284,7 +284,9 @@ export const hall_bridge_nonces = table(
   {
     access: { read: "admin", create: false, update: false, delete: false },
   },
-).index(["peerId", "nonceHash"], { unique: true });
+)
+  .index(["peerId", "nonceHash"], { unique: true })
+  .index(["expiresAt"]);
 
 export const hall_bridge_duties = table(
   {
