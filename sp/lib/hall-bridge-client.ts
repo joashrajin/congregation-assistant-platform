@@ -25,6 +25,11 @@ export {
   extractBridgePath,
   pushBridgeChangesToPeers,
 } from "./hall-bridge-push";
+import {
+  isValidOutboundHttpsUrl,
+  safeOutboundFetch,
+  validateOutboundHttpsUrl,
+} from "./outbound-http";
 
 export interface BridgeSyncConflict {
   resource: "hallDuties" | "maintenanceCards" | "maintenanceAssignments";
@@ -72,7 +77,7 @@ export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
   const token = typeof obj.token === "string" ? obj.token.trim() : "";
 
   if (
-    !hostBaseUrl.startsWith("https://") ||
+    !isValidOutboundHttpsUrl(hostBaseUrl) ||
     !isValidPeerId(hostPeerId) ||
     !isValidBridgeId(hallUid) ||
     hallName.length > 120 ||
@@ -86,11 +91,11 @@ export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
 
 export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedHallRotaLink | null {
   const trimmedUrl = rawUrl.trim();
-  if (!trimmedUrl.startsWith("https://")) {
+  const validated = validateOutboundHttpsUrl(trimmedUrl);
+  if (!validated) {
     return null;
   }
   const hashIndex = trimmedUrl.indexOf("#");
-  const withoutHash = hashIndex >= 0 ? trimmedUrl.slice(0, hashIndex) : trimmedUrl;
   const fragment = hashIndex >= 0 ? trimmedUrl.slice(hashIndex + 1) : "";
 
   let extractedKey = (keyOverride ?? "").trim();
@@ -109,13 +114,7 @@ export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedH
     return null;
   }
 
-  const afterScheme = withoutHash.slice("https://".length);
-  const slashIndex = afterScheme.indexOf("/");
-  const host = slashIndex >= 0 ? afterScheme.slice(0, slashIndex) : afterScheme;
-  if (host === "" || host.indexOf(" ") >= 0) {
-    return null;
-  }
-  const origin = `https://${host}`;
+  const origin = validated.origin;
   return {
     origin,
     endpointUrl: `${origin}/wp-json/clm-mobile/v1/hall-rota`,
@@ -513,8 +512,8 @@ export async function pullChangesFromHost(
   decryptFn: (payload: string, ctx: { purpose: string; recordId: string }, key: Buffer) => string,
 ): Promise<{ applied: number; skipped: number; watermark: string }> {
   const baseUrl = (hostPeer.baseUrl ?? "").trim().replace(/\/+$/, "");
-  if (!baseUrl.startsWith("https://")) {
-    throw new Error("Host peer has no https:// baseUrl configured.");
+  if (!isValidOutboundHttpsUrl(baseUrl)) {
+    throw new Error("Host peer has no valid public https:// baseUrl configured.");
   }
 
   const secret = decryptFn(
@@ -541,7 +540,7 @@ export async function pullChangesFromHost(
     rawBody: "",
   });
 
-  const response = await fetch(targetUrl, {
+  const response = await safeOutboundFetch(targetUrl, {
     method: "GET",
     headers,
   });

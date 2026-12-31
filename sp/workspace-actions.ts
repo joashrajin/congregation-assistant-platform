@@ -43,6 +43,7 @@ import {
   type MigrationBundleV1,
 } from "./lib/migration-bundle";
 import { renderQrDataUri } from "./lib/qr-svg";
+import { OutboundHttpError, safeOutboundFetch } from "./lib/outbound-http";
 import { normalizeAndValidateTimezone } from "./lib/validation";
 
 export interface SaveWorkspaceSettingsInput {
@@ -1737,6 +1738,28 @@ export const reassignHallBridgeHolder = mutation(
   },
 );
 
+async function fetchOutboundOrThrow(
+  url: string,
+  body: string,
+  invalidUrlMessage: string,
+  invalidUrlPointer: string,
+  failureCode: string,
+  failureMessage: string,
+): Promise<Response> {
+  try {
+    return await safeOutboundFetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body,
+    });
+  } catch (err) {
+    if (err instanceof OutboundHttpError && err.code === "invalid_url") {
+      throw new HttpError(422, "invalid_input", invalidUrlMessage, invalidUrlPointer);
+    }
+    throw new HttpError(502, failureCode, failureMessage);
+  }
+}
+
 export interface JoinHallBridgeInput {
   pairingPayload: string;
   partnerPeerId: string;
@@ -1778,17 +1801,20 @@ export const joinHallBridge = mutation(
     }
 
     const partnerBaseUrl = home_url("/clm-hall-bridge/v1").replace(/\/+$/, "");
-    const response = await fetch(`${parsed.hostBaseUrl}/pair/complete`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
+    const response = await fetchOutboundOrThrow(
+      `${parsed.hostBaseUrl}/pair/complete`,
+      JSON.stringify({
         token: parsed.token,
         partnerPeerId,
         partnerName,
         partnerPlatform: "spacefast",
         partnerBaseUrl,
       }),
-    });
+      "Paste the complete https:// pairing JSON provided by the Hall Host.",
+      "/pairingPayload",
+      "bridge_pair_failed",
+      "Could not reach the Hall Host over a valid public HTTPS connection.",
+    );
 
     if (!response.ok) {
       throw new HttpError(
@@ -1922,11 +1948,14 @@ export const syncHallRotaLink = mutation(
       );
     }
 
-    const response = await fetch(parsed.endpointUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ key: parsed.key }),
-    });
+    const response = await fetchOutboundOrThrow(
+      parsed.endpointUrl,
+      JSON.stringify({ key: parsed.key }),
+      "Paste a valid https://.../clm/hall-rota/#k=<key> view-only link from WordPress.",
+      "/rotaLinkUrl",
+      "rota_link_failed",
+      "Could not reach the view-only rota link over a valid public HTTPS connection.",
+    );
     if (!response.ok) {
       throw new HttpError(
         502,
