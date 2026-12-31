@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { formatSmokeTable, runLiveSmoke } from "../scripts/smoke-live.mjs";
+import { formatSmokeTable, runLiveSmoke, type SmokeCheck } from "../scripts/smoke-live.mjs";
 
 const VALID_VERSION = "0123456789abcdef0123456789abcdef";
 
@@ -43,7 +43,7 @@ describe("smoke-live harness", () => {
 
     expect(report.ok).toBe(true);
     expect(report.baseUrl).toBe("https://riverside.example.org");
-    expect(report.checks.every((c) => c.ok)).toBe(true);
+    expect(report.checks.every((c: SmokeCheck) => c.ok)).toBe(true);
     const table = formatSmokeTable(report);
     expect(table).toContain("PASS");
     expect(table).toContain("/clm-mobile/v1/messages/version");
@@ -86,8 +86,8 @@ describe("smoke-live harness", () => {
     });
 
     expect(report.ok).toBe(false);
-    const meCheck = report.checks.find((c) => c.path === "/clm-mobile/v1/me");
-    const snapCheck = report.checks.find((c) => c.path === "/clm-hall-bridge/v1/snapshot");
+    const meCheck = report.checks.find((c: SmokeCheck) => c.path === "/clm-mobile/v1/me");
+    const snapCheck = report.checks.find((c: SmokeCheck) => c.path === "/clm-hall-bridge/v1/snapshot");
     expect(meCheck?.ok).toBe(false);
     expect(meCheck?.detail).toContain("FAIL-CLOSED VIOLATION");
     expect(snapCheck?.ok).toBe(false);
