@@ -58,9 +58,33 @@ export interface NormalizedApplication {
   agreementVersion: string;
 }
 
+export interface ApplicationFieldErrors {
+  congregationName?: string;
+  requestedSlug?: string;
+  country?: string;
+  timezone?: string;
+  applicantName?: string;
+  applicantRole?: string;
+  applicantEmail?: string;
+  coordinatorName?: string;
+  coordinatorEmail?: string;
+  verificationNotes?: string;
+  agreementAccepted?: string;
+}
+
 export type ValidationResult<T> =
   | { ok: true; value: T }
   | { ok: false; field: string; message: string };
+
+export type ApplicationValidationResult =
+  | { ok: true; value: NormalizedApplication }
+  | {
+      ok: false;
+      field: string;
+      message: string;
+      errors: ApplicationFieldErrors;
+      errorCount: number;
+    };
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -118,122 +142,117 @@ export function normalizeAndValidateTimezone(raw: string): ValidationResult<stri
 
 export function validateApplicationSubmission(
   input: RawApplicationInput,
-): ValidationResult<NormalizedApplication> {
+): ApplicationValidationResult {
+  const errors: ApplicationFieldErrors = {};
+  let firstField = "";
+  let firstMessage = "";
+  let errorCount = 0;
+
+  const recordError = (field: keyof ApplicationFieldErrors, message: string): void => {
+    errorCount += 1;
+    if (firstField === "") {
+      firstField = field;
+      firstMessage = message;
+    }
+    if (field === "congregationName") errors.congregationName = message;
+    else if (field === "requestedSlug") errors.requestedSlug = message;
+    else if (field === "country") errors.country = message;
+    else if (field === "timezone") errors.timezone = message;
+    else if (field === "applicantName") errors.applicantName = message;
+    else if (field === "applicantRole") errors.applicantRole = message;
+    else if (field === "applicantEmail") errors.applicantEmail = message;
+    else if (field === "coordinatorName") errors.coordinatorName = message;
+    else if (field === "coordinatorEmail") errors.coordinatorEmail = message;
+    else if (field === "verificationNotes") errors.verificationNotes = message;
+    else if (field === "agreementAccepted") errors.agreementAccepted = message;
+  };
+
   const congregationName = input.congregationName.trim();
   if (congregationName.length < 2 || congregationName.length > 120) {
-    return {
-      ok: false,
-      field: "congregationName",
-      message: "Enter the congregation name (2 to 120 characters).",
-    };
+    recordError("congregationName", "Enter the congregation name (2 to 120 characters).");
   }
 
   const slugResult = normalizeAndValidateSlug(input.requestedSlug);
+  let requestedSlug = "";
   if (!slugResult.ok) {
-    return {
-      ok: false,
-      field: slugResult.field ?? "requestedSlug",
-      message: slugResult.message ?? "Invalid congregation slug.",
-    };
+    recordError("requestedSlug", slugResult.message ?? "Invalid congregation slug.");
+  } else {
+    requestedSlug = slugResult.value ?? "";
   }
-  const requestedSlug = slugResult.value ?? "";
 
   const country = input.country.trim();
   if (country.length < 2 || country.length > 80) {
-    return {
-      ok: false,
-      field: "country",
-      message: "Enter a country name (2 to 80 characters).",
-    };
+    recordError("country", "Enter a country name (2 to 80 characters).");
   }
 
   const timezoneResult = normalizeAndValidateTimezone(input.timezone);
+  let timezone = "";
   if (!timezoneResult.ok) {
-    return {
-      ok: false,
-      field: timezoneResult.field ?? "timezone",
-      message: timezoneResult.message ?? "Invalid timezone.",
-    };
+    recordError("timezone", timezoneResult.message ?? "Invalid timezone.");
+  } else {
+    timezone = timezoneResult.value ?? "";
   }
-  const timezone = timezoneResult.value ?? "";
 
   const applicantName = input.applicantName.trim();
   if (applicantName.length < 2 || applicantName.length > 120) {
-    return {
-      ok: false,
-      field: "applicantName",
-      message: "Enter your full name (2 to 120 characters).",
-    };
+    recordError("applicantName", "Enter your full name (2 to 120 characters).");
   }
 
   const roleRaw = input.applicantRole.trim().toLowerCase();
-  if (roleRaw !== "coordinator" && roleRaw !== "secretary") {
-    return {
-      ok: false,
-      field: "applicantRole",
-      message: "Choose either Coordinator or Secretary.",
-    };
+  let applicantRole: ApplicantRole = "coordinator";
+  if (roleRaw === "coordinator" || roleRaw === "secretary") {
+    applicantRole = roleRaw;
+  } else {
+    recordError("applicantRole", "Choose either Coordinator or Secretary.");
   }
-  const applicantRole: ApplicantRole = roleRaw;
 
   const applicantEmailResult = normalizeAndValidateEmail(input.applicantEmail, "applicantEmail");
+  let applicantEmail = "";
   if (!applicantEmailResult.ok) {
-    return {
-      ok: false,
-      field: applicantEmailResult.field ?? "applicantEmail",
-      message: applicantEmailResult.message ?? "Enter a valid email address.",
-    };
+    recordError("applicantEmail", applicantEmailResult.message ?? "Enter a valid email address.");
+  } else {
+    applicantEmail = applicantEmailResult.value ?? "";
   }
-  const applicantEmail = applicantEmailResult.value ?? "";
 
-  let coordinatorName = (input.coordinatorName ?? "").trim();
+  const coordinatorName = (input.coordinatorName ?? "").trim();
   let coordinatorEmail = (input.coordinatorEmail ?? "").trim();
 
-  if (applicantRole === "secretary") {
+  if (roleRaw === "secretary") {
     if (coordinatorName.length < 2 || coordinatorName.length > 120) {
-      return {
-        ok: false,
-        field: "coordinatorName",
-        message: "Enter the Coordinator's full name when applying as Secretary.",
-      };
+      recordError(
+        "coordinatorName",
+        "Enter the Coordinator's full name when applying as Secretary.",
+      );
     }
     const coordEmailResult = normalizeAndValidateEmail(coordinatorEmail, "coordinatorEmail");
     if (!coordEmailResult.ok) {
-      return {
-        ok: false,
-        field: "coordinatorEmail",
-        message: "Enter a valid Coordinator email address when applying as Secretary.",
-      };
+      recordError(
+        "coordinatorEmail",
+        "Enter a valid Coordinator email address when applying as Secretary.",
+      );
+    } else {
+      coordinatorEmail = coordEmailResult.value ?? "";
     }
-    coordinatorEmail = coordEmailResult.value ?? "";
   } else {
     if (coordinatorName.length > 120) {
-      return {
-        ok: false,
-        field: "coordinatorName",
-        message: "Keep the Coordinator name under 120 characters.",
-      };
+      recordError("coordinatorName", "Keep the Coordinator name under 120 characters.");
     }
     if (coordinatorEmail !== "") {
       const coordEmailResult = normalizeAndValidateEmail(coordinatorEmail, "coordinatorEmail");
       if (!coordEmailResult.ok) {
-        return {
-          ok: false,
-          field: coordEmailResult.field ?? "coordinatorEmail",
-          message: coordEmailResult.message ?? "Enter a valid Coordinator email address.",
-        };
+        recordError(
+          "coordinatorEmail",
+          coordEmailResult.message ?? "Enter a valid Coordinator email address.",
+        );
+      } else {
+        coordinatorEmail = coordEmailResult.value ?? "";
       }
-      coordinatorEmail = coordEmailResult.value ?? "";
     }
   }
 
   const verificationNotes = (input.verificationNotes ?? "").trim();
   if (verificationNotes.length > 1000) {
-    return {
-      ok: false,
-      field: "verificationNotes",
-      message: "Keep verification notes under 1000 characters.",
-    };
+    recordError("verificationNotes", "Keep verification notes under 1000 characters.");
   }
 
   const acceptedRaw = input.agreementAccepted;
@@ -244,10 +263,22 @@ export function validateApplicationSubmission(
     acceptedRaw === "1" ||
     acceptedRaw === "yes";
   if (!accepted) {
+    recordError(
+      "agreementAccepted",
+      "Confirm the operator and privacy terms before submitting.",
+    );
+  }
+
+  if (errorCount > 0) {
     return {
       ok: false,
-      field: "agreementAccepted",
-      message: "Confirm the operator and privacy terms before submitting.",
+      field: firstField,
+      message:
+        errorCount === 1
+          ? firstMessage
+          : `Please fix the ${String(errorCount)} highlighted fields below.`,
+      errors,
+      errorCount,
     };
   }
 

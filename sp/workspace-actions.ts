@@ -84,7 +84,7 @@ export const saveWorkspaceSettings = mutation(
     ) {
       midweekMeetingDay = midweekRaw;
     } else {
-      throw new HttpError(422, "invalid_input", "Choose Monday through Friday for the midweek meeting.");
+      throw new HttpError(422, "invalid_input", "Choose Monday through Friday for the midweek meeting.", "/midweekMeetingDay");
     }
 
     const weekendRaw = input.weekendMeetingDay.trim().toLowerCase();
@@ -92,12 +92,12 @@ export const saveWorkspaceSettings = mutation(
     if (weekendRaw === "saturday" || weekendRaw === "sunday") {
       weekendMeetingDay = weekendRaw;
     } else {
-      throw new HttpError(422, "invalid_input", "Choose Saturday or Sunday for the weekend meeting.");
+      throw new HttpError(422, "invalid_input", "Choose Saturday or Sunday for the weekend meeting.", "/weekendMeetingDay");
     }
 
     const publicTalkLabel = input.publicTalkLabel.trim();
     if (publicTalkLabel.length < 1 || publicTalkLabel.length > 60) {
-      throw new HttpError(422, "invalid_input", "Enter a public talk label up to 60 characters.");
+      throw new HttpError(422, "invalid_input", "Enter a public talk label up to 60 characters.", "/publicTalkLabel");
     }
 
     const noticeEnabledRaw = (input.privacyNoticeEnabled ?? "").trim().toLowerCase();
@@ -105,16 +105,16 @@ export const saveWorkspaceSettings = mutation(
       noticeEnabledRaw === "on" || noticeEnabledRaw === "true" || noticeEnabledRaw === "1";
     const privacyNoticeText = (input.privacyNoticeText ?? "").trim();
     if (privacyNoticeText.length > 6000) {
-      throw new HttpError(422, "invalid_input", "Keep the privacy notice under 6000 characters.");
+      throw new HttpError(422, "invalid_input", "Keep the privacy notice under 6000 characters.", "/privacyNoticeText");
     }
     if (privacyNoticeEnabled && privacyNoticeText === "") {
-      throw new HttpError(422, "invalid_input", "Enter privacy notice text before enabling it.");
+      throw new HttpError(422, "invalid_input", "Enter privacy notice text before enabling it.", "/privacyNoticeText");
     }
 
     const buttonLabel = (input.privacyNoticeButtonLabel ?? "").trim();
     const privacyNoticeButtonLabel = buttonLabel === "" ? "I have read and understand" : buttonLabel;
     if (privacyNoticeButtonLabel.length > 40) {
-      throw new HttpError(422, "invalid_input", "Keep the acknowledgement button label under 40 characters.");
+      throw new HttpError(422, "invalid_input", "Keep the acknowledgement button label under 40 characters.", "/privacyNoticeButtonLabel");
     }
 
     const nowIso = new Date().toISOString();
@@ -210,7 +210,7 @@ export const createParticipant = mutation(
     ) {
       roleKind = roleRaw;
     } else {
-      throw new HttpError(422, "invalid_input", "Choose a valid congregation role.");
+      throw new HttpError(422, "invalid_input", "Choose a valid congregation role.", "/roleKind");
     }
 
     const nowIso = new Date().toISOString();
