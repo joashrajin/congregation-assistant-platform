@@ -1,6 +1,8 @@
 import { notFound, useFormState } from "spacepress/app";
 import { submitApplication } from "../../actions";
+import { FieldError } from "../../components/FieldError";
 import { isPlatformMode } from "../../lib/app-mode";
+import { bindFieldA11y } from "../../lib/form-fields";
 import { AGREEMENT_VERSION } from "../../lib/validation";
 
 export const metadata = {
@@ -14,9 +16,73 @@ export default function ApplyPage() {
     notFound();
   }
   const state = useFormState(submitApplication);
-  const v = state.values;
-  const nameErr = state.error ? state.error.fields.congregationName : undefined;
-  const slugErr = state.error ? state.error.fields.requestedSlug : undefined;
+  const res = state.result;
+  const successResult = res ? (res.ok ? res : null) : null;
+  const validationFailure = res ? (!res.ok ? res : null) : null;
+  const stateError = state.error;
+  const topErrorMessage = stateError
+    ? stateError.message
+    : validationFailure
+      ? validationFailure.message
+      : undefined;
+  const v =
+    validationFailure && validationFailure.values ? validationFailure.values : state.values;
+  const se = stateError ? stateError.fields : undefined;
+  const fe = validationFailure ? validationFailure.fieldErrors : undefined;
+
+  const congregationNameField = bindFieldA11y(
+    "congregationName",
+    (se ? se.congregationName : undefined) ?? (fe ? fe.congregationName : undefined),
+  );
+  const requestedSlugField = bindFieldA11y(
+    "requestedSlug",
+    (se ? se.requestedSlug : undefined) ?? (fe ? fe.requestedSlug : undefined),
+    "hint-requestedSlug",
+  );
+  const countryField = bindFieldA11y(
+    "country",
+    (se ? se.country : undefined) ?? (fe ? fe.country : undefined),
+  );
+  const timezoneField = bindFieldA11y(
+    "timezone",
+    (se ? se.timezone : undefined) ?? (fe ? fe.timezone : undefined),
+    "hint-timezone",
+  );
+  const applicantRoleField = bindFieldA11y(
+    "applicantRole",
+    (se ? se.applicantRole : undefined) ?? (fe ? fe.applicantRole : undefined),
+  );
+  const applicantNameField = bindFieldA11y(
+    "applicantName",
+    (se ? se.applicantName : undefined) ?? (fe ? fe.applicantName : undefined),
+  );
+  const applicantEmailField = bindFieldA11y(
+    "applicantEmail",
+    (se ? se.applicantEmail : undefined) ?? (fe ? fe.applicantEmail : undefined),
+  );
+  const coordinatorNameField = bindFieldA11y(
+    "coordinatorName",
+    (se ? se.coordinatorName : undefined) ?? (fe ? fe.coordinatorName : undefined),
+  );
+  const coordinatorEmailField = bindFieldA11y(
+    "coordinatorEmail",
+    (se ? se.coordinatorEmail : undefined) ?? (fe ? fe.coordinatorEmail : undefined),
+  );
+  const verificationNotesField = bindFieldA11y(
+    "verificationNotes",
+    (se ? se.verificationNotes : undefined) ?? (fe ? fe.verificationNotes : undefined),
+    "hint-notes",
+  );
+  const agreementAcceptedField = bindFieldA11y(
+    "agreementAccepted",
+    (se ? se.agreementAccepted : undefined) ?? (fe ? fe.agreementAccepted : undefined),
+  );
+
+  const agreementChecked =
+    v.agreementAccepted === "on" ||
+    v.agreementAccepted === "true" ||
+    v.agreementAccepted === "1" ||
+    v.agreementAccepted === "yes";
 
   return (
     <>
@@ -26,19 +92,19 @@ export default function ApplyPage() {
         confirm your email address to move the request into the review queue.
       </p>
 
-      {state.result && (
+      {successResult && (
         <div className="notice notice-ok" role="status">
           <p>
-            <strong>Application received (Ref #{state.result.applicationRef}).</strong> We sent a
-            verification link for <code>{state.result.requestedSlug}</code>. Open that link within
+            <strong>Application received (Ref #{successResult.applicationRef}).</strong> We sent a
+            verification link for <code>{successResult.requestedSlug}</code>. Open that link within
             24 hours and confirm your email address to finish submitting.
           </p>
         </div>
       )}
 
-      {state.error && (
+      {topErrorMessage && (
         <div className="notice notice-error" role="alert">
-          <p>{state.error.message}</p>
+          <p>{topErrorMessage}</p>
         </div>
       )}
 
@@ -55,13 +121,10 @@ export default function ApplyPage() {
               minLength={2}
               maxLength={120}
               defaultValue={v.congregationName ?? ""}
-              aria-describedby={nameErr ? "err-congregationName" : undefined}
+              aria-invalid={congregationNameField.ariaInvalid}
+              aria-describedby={congregationNameField.ariaDescribedBy}
             />
-            {nameErr && (
-              <p className="field-hint" id="err-congregationName">
-                {nameErr}
-              </p>
-            )}
+            <FieldError fieldName="congregationName" error={congregationNameField.error} />
           </div>
 
           <div className="field">
@@ -77,13 +140,14 @@ export default function ApplyPage() {
               autoCorrect="off"
               spellCheck={false}
               defaultValue={v.requestedSlug ?? ""}
-              aria-describedby="hint-requestedSlug"
+              aria-invalid={requestedSlugField.ariaInvalid}
+              aria-describedby={requestedSlugField.ariaDescribedBy}
             />
             <p className="field-hint" id="hint-requestedSlug">
               3 to 48 lowercase letters, numbers, or single hyphens (for example,{" "}
               <code>central-durban</code>).
-              {slugErr ? ` ${slugErr}` : ""}
             </p>
+            <FieldError fieldName="requestedSlug" error={requestedSlugField.error} />
           </div>
 
           <div className="field-grid">
@@ -98,7 +162,10 @@ export default function ApplyPage() {
                 maxLength={80}
                 autoComplete="country-name"
                 defaultValue={v.country ?? ""}
+                aria-invalid={countryField.ariaInvalid}
+                aria-describedby={countryField.ariaDescribedBy}
               />
+              <FieldError fieldName="country" error={countryField.error} />
             </div>
 
             <div className="field">
@@ -111,12 +178,14 @@ export default function ApplyPage() {
                 minLength={2}
                 maxLength={64}
                 defaultValue={v.timezone ?? ""}
-                aria-describedby="hint-timezone"
+                aria-invalid={timezoneField.ariaInvalid}
+                aria-describedby={timezoneField.ariaDescribedBy}
               />
               <p className="field-hint" id="hint-timezone">
                 Example: <code>Africa/Johannesburg</code>, <code>Europe/London</code>, or{" "}
                 <code>UTC</code>.
               </p>
+              <FieldError fieldName="timezone" error={timezoneField.error} />
             </div>
           </div>
         </fieldset>
@@ -130,10 +199,13 @@ export default function ApplyPage() {
               name="applicantRole"
               required
               defaultValue={v.applicantRole ?? "coordinator"}
+              aria-invalid={applicantRoleField.ariaInvalid}
+              aria-describedby={applicantRoleField.ariaDescribedBy}
             >
               <option value="coordinator">Coordinator</option>
               <option value="secretary">Secretary</option>
             </select>
+            <FieldError fieldName="applicantRole" error={applicantRoleField.error} />
           </div>
 
           <div className="field-grid">
@@ -148,7 +220,10 @@ export default function ApplyPage() {
                 maxLength={120}
                 autoComplete="name"
                 defaultValue={v.applicantName ?? ""}
+                aria-invalid={applicantNameField.ariaInvalid}
+                aria-describedby={applicantNameField.ariaDescribedBy}
               />
+              <FieldError fieldName="applicantName" error={applicantNameField.error} />
             </div>
 
             <div className="field">
@@ -162,7 +237,10 @@ export default function ApplyPage() {
                 autoComplete="email"
                 inputMode="email"
                 defaultValue={v.applicantEmail ?? ""}
+                aria-invalid={applicantEmailField.ariaInvalid}
+                aria-describedby={applicantEmailField.ariaDescribedBy}
               />
+              <FieldError fieldName="applicantEmail" error={applicantEmailField.error} />
             </div>
           </div>
         </fieldset>
@@ -177,8 +255,12 @@ export default function ApplyPage() {
                 name="coordinatorName"
                 type="text"
                 maxLength={120}
+                autoComplete="section-coordinator name"
                 defaultValue={v.coordinatorName ?? ""}
+                aria-invalid={coordinatorNameField.ariaInvalid}
+                aria-describedby={coordinatorNameField.ariaDescribedBy}
               />
+              <FieldError fieldName="coordinatorName" error={coordinatorNameField.error} />
             </div>
 
             <div className="field">
@@ -188,9 +270,13 @@ export default function ApplyPage() {
                 name="coordinatorEmail"
                 type="email"
                 maxLength={160}
+                autoComplete="section-coordinator email"
                 inputMode="email"
                 defaultValue={v.coordinatorEmail ?? ""}
+                aria-invalid={coordinatorEmailField.ariaInvalid}
+                aria-describedby={coordinatorEmailField.ariaDescribedBy}
               />
+              <FieldError fieldName="coordinatorEmail" error={coordinatorEmailField.error} />
             </div>
           </div>
 
@@ -201,12 +287,14 @@ export default function ApplyPage() {
               name="verificationNotes"
               maxLength={1000}
               defaultValue={v.verificationNotes ?? ""}
-              aria-describedby="hint-notes"
+              aria-invalid={verificationNotesField.ariaInvalid}
+              aria-describedby={verificationNotesField.ariaDescribedBy}
             />
             <p className="field-hint" id="hint-notes">
               Include anything that helps verify your request. Do not include publisher lists or
               personal records.
             </p>
+            <FieldError fieldName="verificationNotes" error={verificationNotesField.error} />
           </div>
         </fieldset>
 
@@ -219,6 +307,9 @@ export default function ApplyPage() {
               type="checkbox"
               value="on"
               required
+              defaultChecked={agreementChecked}
+              aria-invalid={agreementAcceptedField.ariaInvalid}
+              aria-describedby={agreementAcceptedField.ariaDescribedBy}
             />
             <label htmlFor="agreementAccepted">
               I confirm I am authorized by the congregation to submit this request and accept
@@ -227,6 +318,7 @@ export default function ApplyPage() {
               that no publisher data should be entered into this onboarding form.
             </label>
           </div>
+          <FieldError fieldName="agreementAccepted" error={agreementAcceptedField.error} />
         </fieldset>
 
         <div className="actions">

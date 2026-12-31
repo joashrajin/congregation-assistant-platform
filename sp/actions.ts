@@ -9,7 +9,10 @@ import {
   readValidConfiguredKeys,
   runCryptoSelfTest,
 } from "./lib/crypto";
-import { validateApplicationSubmission } from "./lib/validation";
+import {
+  type ApplicationFieldErrors,
+  validateApplicationSubmission,
+} from "./lib/validation";
 
 const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -27,6 +30,29 @@ export interface SubmitApplicationInput {
   agreementAccepted?: string;
 }
 
+export interface ApplicationFormValues {
+  congregationName: string;
+  requestedSlug: string;
+  country: string;
+  timezone: string;
+  applicantName: string;
+  applicantRole: string;
+  applicantEmail: string;
+  coordinatorName: string;
+  coordinatorEmail: string;
+  verificationNotes: string;
+  agreementAccepted: string;
+}
+
+export interface SubmitApplicationResult {
+  ok: boolean;
+  applicationRef?: number;
+  requestedSlug?: string;
+  message?: string;
+  fieldErrors?: ApplicationFieldErrors;
+  values?: ApplicationFormValues;
+}
+
 export interface VerifyEmailInput {
   token: string;
 }
@@ -42,7 +68,7 @@ export const submitApplication = mutation(
     access: "anyone",
     rateLimit: "5/min",
   },
-  async ({ db, mail }, input: SubmitApplicationInput) => {
+  async ({ db, mail }, input: SubmitApplicationInput): Promise<SubmitApplicationResult> => {
     if (!isPlatformMode()) {
       throw new HttpError(404, "not_found", "Onboarding portal is disabled in congregation mode.");
     }
@@ -60,12 +86,24 @@ export const submitApplication = mutation(
       agreementAccepted: input.agreementAccepted ?? false,
     });
     if (!validated.ok) {
-      throw new HttpError(
-        422,
-        "invalid_input",
-        validated.message ?? "Invalid application input.",
-        `/${validated.field ?? "congregationName"}`,
-      );
+      return {
+        ok: false,
+        message: validated.message,
+        fieldErrors: validated.errors,
+        values: {
+          congregationName: input.congregationName,
+          requestedSlug: input.requestedSlug,
+          country: input.country,
+          timezone: input.timezone,
+          applicantName: input.applicantName,
+          applicantRole: input.applicantRole,
+          applicantEmail: input.applicantEmail,
+          coordinatorName: input.coordinatorName ?? "",
+          coordinatorEmail: input.coordinatorEmail ?? "",
+          verificationNotes: input.verificationNotes ?? "",
+          agreementAccepted: input.agreementAccepted ?? "",
+        },
+      };
     }
 
     const keys = readValidConfiguredKeys();
@@ -206,16 +244,16 @@ export const verifyApplicationEmail = mutation(
 
     const row = matches[0];
     if (!row || !row.verifyTokenHash || !row.verifyTokenExpiresAt) {
-      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.");
+      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.", "/token");
     }
 
     if (!constantTimeEqualHex(row.verifyTokenHash, expectedHash)) {
-      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.");
+      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.", "/token");
     }
 
     const expiresMs = Date.parse(row.verifyTokenExpiresAt);
     if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
-      throw new HttpError(400, "expired_token", "This verification link has expired. Submit a new application.");
+      throw new HttpError(400, "expired_token", "This verification link has expired. Submit a new application.", "/token");
     }
 
     const nowIso = new Date().toISOString();

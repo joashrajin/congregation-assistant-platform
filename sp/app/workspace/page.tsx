@@ -1,5 +1,7 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
+import { FieldError } from "../../components/FieldError";
+import { bindFieldA11y } from "../../lib/form-fields";
 import {
   createParticipant,
   saveWorkspaceSettings,
@@ -39,6 +41,52 @@ export default async function WorkspacePage({ db }: PageProps) {
   }
 
   const mobileServerUrl = `${String(home_url("")).replace(/\/+$/, "")}/clm-mobile/v1`;
+
+  const addErrs = addPersonState.error ? addPersonState.error.fields : undefined;
+  const settingsErrs = settingsState.error ? settingsState.error.fields : undefined;
+
+  const displayNameField = bindFieldA11y("displayName", addErrs ? addErrs.displayName : undefined);
+  const groupLabelField = bindFieldA11y("groupLabel", addErrs ? addErrs.groupLabel : undefined);
+  const roleKindField = bindFieldA11y("roleKind", addErrs ? addErrs.roleKind : undefined);
+
+  const congregationNameField = bindFieldA11y(
+    "congregationName",
+    settingsErrs ? settingsErrs.congregationName : undefined,
+  );
+  const timezoneField = bindFieldA11y("timezone", settingsErrs ? settingsErrs.timezone : undefined);
+  const midweekMeetingDayField = bindFieldA11y(
+    "midweekMeetingDay",
+    settingsErrs ? settingsErrs.midweekMeetingDay : undefined,
+  );
+  const weekendMeetingDayField = bindFieldA11y(
+    "weekendMeetingDay",
+    settingsErrs ? settingsErrs.weekendMeetingDay : undefined,
+  );
+  const publicTalkLabelField = bindFieldA11y(
+    "publicTalkLabel",
+    settingsErrs ? settingsErrs.publicTalkLabel : undefined,
+  );
+  const privacyNoticeEnabledField = bindFieldA11y(
+    "privacyNoticeEnabled",
+    settingsErrs ? settingsErrs.privacyNoticeEnabled : undefined,
+  );
+  const privacyNoticeTextField = bindFieldA11y(
+    "privacyNoticeText",
+    settingsErrs ? settingsErrs.privacyNoticeText : undefined,
+  );
+  const privacyNoticeButtonLabelField = bindFieldA11y(
+    "privacyNoticeButtonLabel",
+    settingsErrs ? settingsErrs.privacyNoticeButtonLabel : undefined,
+  );
+
+  const privacyNoticeChecked =
+    settingsState.values.privacyNoticeEnabled !== undefined
+      ? settingsState.values.privacyNoticeEnabled === "on" ||
+        settingsState.values.privacyNoticeEnabled === "true" ||
+        settingsState.values.privacyNoticeEnabled === "1"
+      : settings
+        ? settings.privacyNoticeEnabled
+        : false;
 
   return (
     <>
@@ -111,16 +159,43 @@ export default async function WorkspacePage({ db }: PageProps) {
           <div className="field-grid">
             <div className="field">
               <label htmlFor="displayName">Full name</label>
-              <input id="displayName" name="displayName" type="text" required minLength={2} maxLength={120} />
+              <input
+                id="displayName"
+                name="displayName"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                autoComplete="name"
+                defaultValue={addPersonState.values.displayName ?? ""}
+                aria-invalid={displayNameField.ariaInvalid}
+                aria-describedby={displayNameField.ariaDescribedBy}
+              />
+              <FieldError fieldName="displayName" error={displayNameField.error} />
             </div>
             <div className="field">
               <label htmlFor="groupLabel">Field service group (optional)</label>
-              <input id="groupLabel" name="groupLabel" type="text" maxLength={60} />
+              <input
+                id="groupLabel"
+                name="groupLabel"
+                type="text"
+                maxLength={60}
+                defaultValue={addPersonState.values.groupLabel ?? ""}
+                aria-invalid={groupLabelField.ariaInvalid}
+                aria-describedby={groupLabelField.ariaDescribedBy}
+              />
+              <FieldError fieldName="groupLabel" error={groupLabelField.error} />
             </div>
           </div>
           <div className="field">
             <label htmlFor="roleKind">Role</label>
-            <select id="roleKind" name="roleKind" defaultValue="publisher">
+            <select
+              id="roleKind"
+              name="roleKind"
+              defaultValue={addPersonState.values.roleKind ?? "publisher"}
+              aria-invalid={roleKindField.ariaInvalid}
+              aria-describedby={roleKindField.ariaDescribedBy}
+            >
               <option value="publisher">Publisher</option>
               <option value="group_overseer">Group Overseer</option>
               <option value="ministerial_servant">Ministerial Servant</option>
@@ -128,6 +203,7 @@ export default async function WorkspacePage({ db }: PageProps) {
               <option value="secretary">Secretary</option>
               <option value="coordinator">Coordinator</option>
             </select>
+            <FieldError fieldName="roleKind" error={roleKindField.error} />
           </div>
           <button className="button button-full" type="submit">
             Add person
@@ -194,8 +270,14 @@ export default async function WorkspacePage({ db }: PageProps) {
                 required
                 minLength={2}
                 maxLength={120}
-                defaultValue={settings ? settings.congregationName : ""}
+                defaultValue={
+                  settingsState.values.congregationName ??
+                  (settings ? settings.congregationName : "")
+                }
+                aria-invalid={congregationNameField.ariaInvalid}
+                aria-describedby={congregationNameField.ariaDescribedBy}
               />
+              <FieldError fieldName="congregationName" error={congregationNameField.error} />
             </div>
             <div className="field">
               <label htmlFor="timezone">IANA timezone</label>
@@ -205,8 +287,14 @@ export default async function WorkspacePage({ db }: PageProps) {
                 type="text"
                 required
                 maxLength={64}
-                defaultValue={settings ? settings.timezone : "Africa/Johannesburg"}
+                defaultValue={
+                  settingsState.values.timezone ??
+                  (settings ? settings.timezone : "Africa/Johannesburg")
+                }
+                aria-invalid={timezoneField.ariaInvalid}
+                aria-describedby={timezoneField.ariaDescribedBy}
               />
+              <FieldError fieldName="timezone" error={timezoneField.error} />
             </div>
           </div>
 
@@ -216,7 +304,12 @@ export default async function WorkspacePage({ db }: PageProps) {
               <select
                 id="midweekMeetingDay"
                 name="midweekMeetingDay"
-                defaultValue={settings ? settings.midweekMeetingDay : "thursday"}
+                defaultValue={
+                  settingsState.values.midweekMeetingDay ??
+                  (settings ? settings.midweekMeetingDay : "thursday")
+                }
+                aria-invalid={midweekMeetingDayField.ariaInvalid}
+                aria-describedby={midweekMeetingDayField.ariaDescribedBy}
               >
                 <option value="monday">Monday</option>
                 <option value="tuesday">Tuesday</option>
@@ -224,17 +317,24 @@ export default async function WorkspacePage({ db }: PageProps) {
                 <option value="thursday">Thursday</option>
                 <option value="friday">Friday</option>
               </select>
+              <FieldError fieldName="midweekMeetingDay" error={midweekMeetingDayField.error} />
             </div>
             <div className="field">
               <label htmlFor="weekendMeetingDay">Weekend meeting day</label>
               <select
                 id="weekendMeetingDay"
                 name="weekendMeetingDay"
-                defaultValue={settings ? settings.weekendMeetingDay : "sunday"}
+                defaultValue={
+                  settingsState.values.weekendMeetingDay ??
+                  (settings ? settings.weekendMeetingDay : "sunday")
+                }
+                aria-invalid={weekendMeetingDayField.ariaInvalid}
+                aria-describedby={weekendMeetingDayField.ariaDescribedBy}
               >
                 <option value="saturday">Saturday</option>
                 <option value="sunday">Sunday</option>
               </select>
+              <FieldError fieldName="weekendMeetingDay" error={weekendMeetingDayField.error} />
             </div>
           </div>
 
@@ -246,8 +346,14 @@ export default async function WorkspacePage({ db }: PageProps) {
               type="text"
               required
               maxLength={60}
-              defaultValue={settings ? settings.publicTalkLabel : "Public talk"}
+              defaultValue={
+                settingsState.values.publicTalkLabel ??
+                (settings ? settings.publicTalkLabel : "Public talk")
+              }
+              aria-invalid={publicTalkLabelField.ariaInvalid}
+              aria-describedby={publicTalkLabelField.ariaDescribedBy}
             />
+            <FieldError fieldName="publicTalkLabel" error={publicTalkLabelField.error} />
           </div>
 
           <div className="checkbox-row">
@@ -256,13 +362,19 @@ export default async function WorkspacePage({ db }: PageProps) {
               name="privacyNoticeEnabled"
               type="checkbox"
               value="on"
-              defaultChecked={settings ? settings.privacyNoticeEnabled : false}
+              defaultChecked={privacyNoticeChecked}
+              aria-invalid={privacyNoticeEnabledField.ariaInvalid}
+              aria-describedby={privacyNoticeEnabledField.ariaDescribedBy}
             />
             <label htmlFor="privacyNoticeEnabled">
               Require connected devices to acknowledge a congregation privacy notice (re-prompts
               automatically when text changes).
             </label>
           </div>
+          <FieldError
+            fieldName="privacyNoticeEnabled"
+            error={privacyNoticeEnabledField.error}
+          />
 
           <div className="field">
             <label htmlFor="privacyNoticeText">Privacy notice text</label>
@@ -270,8 +382,14 @@ export default async function WorkspacePage({ db }: PageProps) {
               id="privacyNoticeText"
               name="privacyNoticeText"
               maxLength={6000}
-              defaultValue={settings ? (settings.privacyNoticeText ?? "") : ""}
+              defaultValue={
+                settingsState.values.privacyNoticeText ??
+                (settings ? (settings.privacyNoticeText ?? "") : "")
+              }
+              aria-invalid={privacyNoticeTextField.ariaInvalid}
+              aria-describedby={privacyNoticeTextField.ariaDescribedBy}
             />
+            <FieldError fieldName="privacyNoticeText" error={privacyNoticeTextField.error} />
           </div>
 
           <div className="field">
@@ -282,8 +400,15 @@ export default async function WorkspacePage({ db }: PageProps) {
               type="text"
               maxLength={40}
               defaultValue={
-                settings ? settings.privacyNoticeButtonLabel : "I have read and understand"
+                settingsState.values.privacyNoticeButtonLabel ??
+                (settings ? settings.privacyNoticeButtonLabel : "I have read and understand")
               }
+              aria-invalid={privacyNoticeButtonLabelField.ariaInvalid}
+              aria-describedby={privacyNoticeButtonLabelField.ariaDescribedBy}
+            />
+            <FieldError
+              fieldName="privacyNoticeButtonLabel"
+              error={privacyNoticeButtonLabelField.error}
             />
           </div>
 
