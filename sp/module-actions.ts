@@ -9,6 +9,11 @@ import {
 } from "./lib/mobile-attendance";
 import { addDaysIso } from "./lib/mobile-hall-duties";
 import {
+  buildPeriodKey,
+  buildReportKey,
+  hoursToTenths,
+} from "./lib/mobile-field-service";
+import {
   NOTICE_MAX_BODY_CHARS,
   NOTICE_MAX_TITLE_CHARS,
   computeNoticeExpiresAt,
@@ -416,3 +421,142 @@ export const saveWorkspaceMemorial = mutation(
     return { year, attendance };
   },
 );
+
+export interface SaveWorkspaceServiceReportInput {
+  participantUid: string;
+  month: string;
+  year: string;
+  sharedInMinistry?: string;
+  auxiliaryPioneer?: string;
+  bibleStudies?: string;
+  hours?: string;
+  creditHours?: string;
+  remarks?: string;
+}
+
+export const saveWorkspaceServiceReport = mutation(
+  { access: "admin", rateLimit: "60/min" },
+  async ({ db, user }, input: SaveWorkspaceServiceReportInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const participantUid = input.participantUid.trim();
+    const month = Number(input.month.trim());
+    const year = Number(input.year.trim());
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000) {
+      throw new HttpError(422, "invalid_input", "Provide a valid month and year.");
+    }
+
+    const pRows = await db.system.participants.list({ where: { participantUid }, limit: 1 });
+    const participant = pRows[0];
+    if (!participant) throw new HttpError(404, "not_found", "Participant not found.");
+
+    const sharedInMinistry =
+      input.sharedInMinistry === "1" || input.sharedInMinistry === "on" || input.sharedInMinistry === "true";
+    const auxiliaryPioneer =
+      input.auxiliaryPioneer === "1" || input.auxiliaryPioneer === "on" || input.auxiliaryPioneer === "true";
+    const studiesRaw = (input.bibleStudies ?? "").trim();
+    const bibleStudies = studiesRaw !== "" ? Number(studiesRaw) : 0;
+    if (!Number.isInteger(bibleStudies) || bibleStudies < 0 || bibleStudies > 200) {
+      throw new HttpError(422, "invalid_input", "Bible studies must be a whole number.");
+    }
+
+    const hoursStr = (input.hours ?? "").trim();
+    const hoursOpt = hoursToTenths(hoursStr !== "" ? Number(hoursStr) : null);
+    if (!hoursOpt.ok) throw new HttpError(422, "invalid_input", "Hours must be 0 to 744.");
+
+    const creditStr = (input.creditHours ?? "").trim();
+    const creditOpt = hoursToTenths(creditStr !== "" ? Number(creditStr) : null);
+    if (!creditOpt.ok) throw new HttpError(422, "invalid_input", "Credit hours must be 0 to 744.");
+
+    const rawRemarks = (input.remarks ?? "").trim();
+    const remarks = rawRemarks !== "" ? rawRemarks.slice(0, 1000) : null;
+    const reportKey = buildReportKey(participant.participantUid, year, month);
+    const existingRows = await db.system.service_reports.list({ where: { reportKey }, limit: 1 });
+    const existing = existingRows[0];
+    const nowIso = new Date().toISOString();
+
+    if (existing) {
+      await db.system.service_reports.update(existing.id, {
+        sharedInMinistry,
+        bibleStudies,
+        auxiliaryPioneer,
+        hoursTenths: hoursOpt.value,
+        creditHoursTenths: creditOpt.value,
+        remarks,
+        submittedBy: "congregation",
+        locked: true,
+        updatedAt: nowIso,
+      });
+    } else {
+      await db.system.service_reports.create({
+        reportKey,
+        participantId: participant.id,
+        participantUid: participant.participantUid,
+        month,
+        year,
+        sharedInMinistry,
+        bibleStudies,
+        auxiliaryPioneer,
+        hoursTenths: hoursOpt.value,
+        creditHoursTenths: creditOpt.value,
+        remarks,
+        submittedBy: "congregation",
+        submittedByParticipantId: null,
+        locked: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+    return { reportKey };
+  },
+);
+
+export interface MarkBranchReportSentInput {
+  month: string;
+  year: string;
+  lateReportCount?: string;
+}
+
+export const markBranchReportSent = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }, input: MarkBranchReportSentInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const month = Number(input.month.trim());
+    const year = Number(input.year.trim());
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000) {
+      throw new HttpError(422, "invalid_input", "Provide a valid month and year.");
+    }
+    const lateRaw = (input.lateReportCount ?? "0").trim();
+    const lateNum = Number(lateRaw);
+    const lateReportCount = Number.isInteger(lateNum) && lateNum >= 0 ? lateNum : 0;
+
+    const periodKey = buildPeriodKey(year, month);
+    const [existingRows, reportRows] = await Promise.all([
+      db.system.branch_report_submissions.list({ where: { periodKey }, limit: 1 }),
+      db.system.service_reports.list({ where: { year, month }, limit: 500 }),
+    ]);
+    const nowIso = new Date().toISOString();
+    const existing = existingRows[0];
+    if (existing) {
+      await db.system.branch_report_submissions.update(existing.id, {
+        state: "sent",
+        sentAt: nowIso,
+        sentReportCount: reportRows.length,
+        lateReportCount,
+        updatedAt: nowIso,
+      });
+    } else {
+      await db.system.branch_report_submissions.create({
+        periodKey,
+        month,
+        year,
+        state: "sent",
+        sentAt: nowIso,
+        sentReportCount: reportRows.length,
+        lateReportCount,
+        updatedAt: nowIso,
+      });
+    }
+    return { periodKey, sentReportCount: reportRows.length };
+  },
+);
+

@@ -1,5 +1,7 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { canAccessAttendance } from "../../../../lib/mobile-attendance";
+import { canActAsGroupLeader } from "../../../../lib/mobile-field-service";
+import { buildLocalGroups } from "../../../../lib/mobile-hall-duties";
 import {
   isPrivacyNoticeAckPending,
   mobileJson,
@@ -19,7 +21,13 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const device = auth.device!;
 
-  const [settingsRows, activeCardSample] = await Promise.all([
+  const isLeader = canActAsGroupLeader(
+    device.mode,
+    device.participantRoleKind,
+    device.participantGroupLabel,
+  );
+
+  const [settingsRows, activeCardSample, groupParticipants] = await Promise.all([
     db.system.workspace_settings.list({
       where: { singletonKey: "default" },
       limit: 1,
@@ -31,6 +39,13 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
           limit: 1,
           columns: { id: true },
         }),
+    isLeader
+      ? db.system.participants.list({
+          where: { active: true },
+          limit: 2500,
+          columns: { groupLabel: true },
+        })
+      : Promise.resolve([] as Array<{ groupLabel: string | null }>),
   ]);
   const settings = settingsRows[0];
 
@@ -56,6 +71,11 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     maintenance: boolean;
     canViewAttendance: boolean;
     canEditAttendance: boolean;
+    groupLeader?: {
+      groups: { id: number; label: string; role: string }[];
+      canReadReports: boolean;
+      canEnterMissingReports: boolean;
+    };
     privacyNotice?: { revision: number; text: string; buttonLabel: string };
   } = {
     deviceId: device.deviceUid,
@@ -72,6 +92,20 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     canViewAttendance,
     canEditAttendance,
   };
+
+  if (isLeader && device.participantGroupLabel) {
+    const groups = buildLocalGroups(groupParticipants);
+    const labelTarget = device.participantGroupLabel.trim();
+    const matched = groups.filter((g) => g.label === labelTarget);
+    const firstMatch = matched[0];
+    if (firstMatch) {
+      basePayload.groupLeader = {
+        groups: [{ id: firstMatch.id, label: firstMatch.label, role: "overseer" }],
+        canReadReports: true,
+        canEnterMissingReports: true,
+      };
+    }
+  }
 
   if (settings) {
     if (isPrivacyNoticeAckPending(settings, device.participantPrivacyAckRev)) {
