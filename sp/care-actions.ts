@@ -109,7 +109,7 @@ export const deleteWitnessingShift = mutation(
       throw new HttpError(404, "not_found", "Witnessing shift not found.");
     }
 
-    await db.system.public_witnessing_shifts.delete(row.id);
+    await db.system.public_witnessing_shifts.purge(row.id);
 
     await db.system.audit_events.create({
       action: "witnessing.shift_deleted",
@@ -271,7 +271,7 @@ export const deleteShepherdingCall = mutation(
       throw new HttpError(404, "not_found", "Shepherding call not found.");
     }
 
-    await db.system.shepherding_calls.delete(row.id);
+    await db.system.shepherding_calls.purge(row.id);
 
     await db.system.audit_events.create({
       action: "care.shepherding_call_deleted",
@@ -326,7 +326,7 @@ export const resolveEmergencyDeletionRequest = mutation(
       });
       const fam = famRows[0];
       if (fam) {
-        await db.system.emergency_families.delete(fam.id);
+        await db.system.emergency_families.purge(fam.id);
         purged = true;
       }
     }
@@ -554,7 +554,7 @@ export const removeAwayDate = mutation(
       throw new HttpError(404, "not_found", "Away date not found.");
     }
 
-    await db.system.away_dates.delete(row.id);
+    await db.system.away_dates.purge(row.id);
 
     await db.system.audit_events.create({
       action: "requests.away_date_removed",

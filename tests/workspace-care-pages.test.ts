@@ -177,7 +177,7 @@ class MockTable {
     return { ...updated };
   }
 
-  async delete(id: number): Promise<void> {
+  async purge(id: number): Promise<void> {
     this.deletedIds.push(id);
     this.rows = this.rows.filter((r) => r.id !== id);
   }
