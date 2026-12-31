@@ -15,7 +15,16 @@ interface ListOpts {
 function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
   if (!where) return true;
   for (const [key, cond] of Object.entries(where)) {
-    if (row[key] !== cond) return false;
+    if (cond !== null && typeof cond === "object" && !Array.isArray(cond)) {
+      const ops = cond as Record<string, unknown>;
+      if (Array.isArray(ops.in)) {
+        if (!ops.in.includes(row[key])) return false;
+      } else if ("eq" in ops) {
+        if (row[key] !== ops.eq) return false;
+      }
+    } else if (row[key] !== cond) {
+      return false;
+    }
   }
   return true;
 }

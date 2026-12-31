@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptEnvelope } from "../sp/lib/crypto";
-import { verifyBridgeSignature } from "../sp/lib/hall-bridge";
+import { BRIDGE_SECRET_PURPOSE, verifyBridgeSignature } from "../sp/lib/hall-bridge";
 import { setOutboundDnsResolver } from "../sp/lib/outbound-http";
 import { resolveNodeDnsRecords } from "./setup-outbound-dns";
 import {
@@ -1467,6 +1467,276 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(syncRes.ok).toBe(true);
     expect(syncRes.removed).toBe(1);
     expect(mock.tables.hall_bridge_duties.map((r) => r.dutyKey)).toEqual(["2026-10-12:cleaning"]);
+  });
+
+  it("fans out peer pushes in bounded batches of 5 with AbortSignal timeouts and preserves 409/500 handling", async () => {
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
+    const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const peers = Array.from({ length: 10 }, (_, idx) => ({
+      id: idx + 1,
+      hallUid: "hall_fanout",
+      peerId: `peer-${idx + 1}`,
+      displayName: `Peer ${idx + 1}`,
+      role: "partner",
+      baseUrl: `https://peer-${idx + 1}.example/wp-json/clm-hall-bridge/v1/`,
+      secretEncrypted: encryptEnvelope(
+        `secret-${idx + 1}`,
+        { purpose: BRIDGE_SECRET_PURPOSE, recordId: `peer-${idx + 1}` },
+        dataKeyBuf,
+      ),
+      lastWatermark: null,
+      lastSyncAt: null,
+      revokedAt: null,
+      createdAt: "2026-10-01T00:00:00.000Z",
+    }));
+    // Add a revoked peer and an empty-baseUrl peer that must be filtered out
+    peers.push(
+      {
+        id: 101,
+        hallUid: "hall_fanout",
+        peerId: "peer-revoked",
+        displayName: "Revoked Peer",
+        role: "partner",
+        baseUrl: "https://revoked.example/wp-json/clm-hall-bridge/v1",
+        secretEncrypted: "unused",
+        lastWatermark: null,
+        lastSyncAt: null,
+        revokedAt: "2026-10-02T00:00:00.000Z" as unknown as null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      },
+      {
+        id: 102,
+        hallUid: "hall_fanout",
+        peerId: "peer-empty",
+        displayName: "Empty Base URL Peer",
+        role: "partner",
+        baseUrl: "   ",
+        secretEncrypted: "unused",
+        lastWatermark: null,
+        lastSyncAt: null,
+        revokedAt: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      },
+    );
+
+    const mock = createMockDb({ hall_bridge_peers: peers });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const signals: unknown[] = [];
+    const requestedUrls: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      async (url: string, init?: { headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => {
+        requestedUrls.push(url);
+        signals.push(init?.signal);
+        inFlight += 1;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await delay(40);
+        inFlight -= 1;
+        return { ok: true, status: 200 };
+      },
+    );
+
+    const startedAt = Date.now();
+    const res = await pushBridgeChangesToPeers(
+      mock.system,
+      dataKeyBuf,
+      "lakeside-south",
+      (_payload, ctx) => `secret-${ctx.recordId.replace("peer-", "")}`,
+      {
+        hallUid: "hall_fanout",
+        hallDuties: [
+          {
+            weekStart: "2026-10-12",
+            duty: "cleaning",
+            holderPeerId: "lakeside-south",
+            rowVersion: 1,
+            updatedAt: "2026-10-12T00:00:00.000Z",
+          },
+        ],
+      },
+    );
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(res).toEqual({ pushed: 10, conflicts: 0 });
+    expect(requestedUrls).toHaveLength(10);
+    expect(requestedUrls.some((u) => u.includes("revoked.example"))).toBe(false);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(5);
+    // 10 peers x 40ms in 2 batches of 5 should finish well under sequential 400ms
+    expect(elapsedMs).toBeLessThan(280);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
+
+    // Mixed 200, 409, 500, and timeout abort across batches still completes all peers and throws with failures
+    const attempted: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: { signal?: AbortSignal }) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      attempted.push(url);
+      if (url.includes("peer-2.example")) return { ok: false, status: 409 };
+      if (url.includes("peer-3.example")) return { ok: false, status: 500 };
+      if (url.includes("peer-4.example")) {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }
+      return { ok: true, status: 200 };
+    });
+
+    await expect(
+      pushBridgeChangesToPeers(
+        mock.system,
+        dataKeyBuf,
+        "lakeside-south",
+        () => "shared-secret",
+        { hallUid: "hall_fanout", hallDuties: [] },
+      ),
+    ).rejects.toThrow(/peer-3: HTTP 500.*peer-4: Outbound request timed out\./);
+    expect(attempted).toHaveLength(10);
+  });
+
+  it("reads workspace_settings and bridge entity tables concurrently in hallBridgePushJob", async () => {
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
+    const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const mock = createMockDb({
+      workspace_settings: [
+        {
+          id: 1,
+          singletonKey: "default",
+          congregationName: "Lakeside South",
+        },
+      ],
+      hall_bridge_peers: [
+        {
+          id: 10,
+          hallUid: "hall_parallel",
+          peerId: "riverside",
+          displayName: "Riverside",
+          role: "host",
+          baseUrl: "https://riverside.example/wp-json/clm-hall-bridge/v1",
+          secretEncrypted: encryptEnvelope(
+            riversideBridgeSecret,
+            { purpose: BRIDGE_SECRET_PURPOSE, recordId: "riverside" },
+            dataKeyBuf,
+          ),
+          lastWatermark: null,
+          lastSyncAt: null,
+          revokedAt: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_duties: [
+        {
+          id: 20,
+          hallUid: "hall_parallel",
+          dutyKey: "2026-10-12:cleaning",
+          weekStart: "2026-10-12",
+          duty: "cleaning",
+          holderPeerId: "lakeside-south",
+          rowVersion: 2,
+          updatedAtIso: "2026-10-12T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_cards: [
+        {
+          id: 30,
+          hallUid: "hall_parallel",
+          bridgeCardId: "card_hvac_1",
+          category: "hvac",
+          title: "Replace HVAC filters",
+          description: "Quarterly check",
+          checklistJson: JSON.stringify(["Inspect filters", "Replace filters"]),
+          frequency: "quarterly",
+          dueDate: "2026-11-01",
+          isActive: true,
+          rowVersion: 3,
+          updatedAtIso: "2026-10-12T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_assignments: [
+        {
+          id: 40,
+          hallUid: "hall_parallel",
+          bridgeAssignmentId: "asgn_hvac_1",
+          bridgeCardId: "card_hvac_1",
+          dueDate: "2026-11-01",
+          holderPeerId: "lakeside-south",
+          previousHolderPeerId: null,
+          status: "assigned",
+          checklistStateJson: JSON.stringify({ "0": true }),
+          completedDate: null,
+          durationMinutes: null,
+          volunteerCount: null,
+          repairNotes: null,
+          completedAtIso: null,
+          recordedAtIso: null,
+          rowVersion: 4,
+          updatedAtIso: "2026-10-12T00:00:00.000Z",
+        },
+      ],
+    });
+
+    let dbInFlight = 0;
+    let maxDbInFlight = 0;
+    const wrapList = <T extends (...args: never[]) => Promise<unknown>>(fn: T): T =>
+      (async (...args: Parameters<T>) => {
+        dbInFlight += 1;
+        if (dbInFlight > maxDbInFlight) maxDbInFlight = dbInFlight;
+        await delay(40);
+        const out = await fn(...args);
+        dbInFlight -= 1;
+        return out;
+      }) as T;
+
+    const system = mock.system as unknown as Record<string, { list: (...args: never[]) => Promise<unknown> }>;
+    system.workspace_settings.list = wrapList(system.workspace_settings.list);
+    system.hall_bridge_duties.list = wrapList(system.hall_bridge_duties.list);
+    system.hall_bridge_cards.list = wrapList(system.hall_bridge_cards.list);
+    system.hall_bridge_assignments.list = wrapList(system.hall_bridge_assignments.list);
+
+    const pushedBodies: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: { body?: string; signal?: AbortSignal }) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      pushedBodies.push(init?.body ?? "");
+      return { ok: true, status: 200 };
+    });
+
+    const runJob = (
+      hallBridgePushJob as unknown as {
+        handler: (ctx: { db: unknown }, input: HallBridgePushInput) => Promise<void>;
+      }
+    ).handler;
+
+    const startedAt = Date.now();
+    await runJob(
+      { db: mock.system },
+      {
+        hallUid: "hall_parallel",
+        dutyKey: "2026-10-12:cleaning",
+        bridgeCardId: "card_hvac_1",
+        bridgeAssignmentId: "asgn_hvac_1",
+      },
+    );
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(maxDbInFlight).toBe(4);
+    // 4 parallel 40ms queries should complete well under the 160ms sequential floor
+    expect(elapsedMs).toBeLessThan(140);
+    expect(pushedBodies).toHaveLength(1);
+    const body = JSON.parse(pushedBodies[0] ?? "{}") as {
+      hallUid: string;
+      hallDuties: unknown[];
+      maintenanceCards: unknown[];
+      maintenanceAssignments: unknown[];
+    };
+    expect(body.hallUid).toBe("hall_parallel");
+    expect(body.hallDuties).toHaveLength(1);
+    expect(body.maintenanceCards).toHaveLength(1);
+    expect(body.maintenanceAssignments).toHaveLength(1);
+
+    // Early return when no rows match or no keys are supplied
+    pushedBodies.length = 0;
+    await runJob({ db: mock.system }, { hallUid: "hall_parallel", dutyKey: "missing-key" });
+    await runJob({ db: mock.system }, { hallUid: "hall_parallel" });
+    expect(pushedBodies).toHaveLength(0);
   });
 
   it("scopes GET /clm-mobile/v1/hall-duties to the requested window even with 160+ historical weeks", async () => {

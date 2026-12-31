@@ -35,7 +35,18 @@ function createBridgeMockDb(seed: {
       const where = opts?.where;
       const filtered = where
         ? rows.filter((row) =>
-            Object.entries(where).every(([key, val]) => row[key] === val),
+            Object.entries(where).every(([key, val]) => {
+              if (val !== null && typeof val === "object" && !Array.isArray(val)) {
+                const ops = val as Record<string, unknown>;
+                if (Array.isArray(ops.in)) {
+                  return ops.in.includes(row[key]);
+                }
+                if ("eq" in ops) {
+                  return row[key] === ops.eq;
+                }
+              }
+              return row[key] === val;
+            }),
           )
         : [...rows];
       return typeof opts?.limit === "number" ? filtered.slice(0, opts.limit) : filtered;

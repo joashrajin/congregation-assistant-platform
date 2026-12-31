@@ -1,11 +1,12 @@
 import {
-  createHash,
   createPublicKey,
   createVerify,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { generateOpaqueToken, hashOpaqueToken } from "./crypto";
+import { generateOpaqueToken, hashOpaqueToken, sha256Hex } from "./crypto";
+export { sha256Hex } from "./crypto";
+import { safeJsonParseStringArray } from "./hall-bridge";
 
 export const PAIRING_CONTRACT_VERSION = 2;
 export const MOBILE_NEVER_EXPIRES = "9999-12-31 23:59:59";
@@ -55,10 +56,6 @@ export function parseMobileDateTimeMs(value: string): number {
   if (trimmed === "") return NaN;
   const isoCandidate = trimmed.includes("T") ? trimmed : `${trimmed.replace(" ", "T")}Z`;
   return Date.parse(isoCandidate);
-}
-
-export function sha256Hex(input: string): string {
-  return createHash("sha256").update(input, "utf8").digest("hex") as string;
 }
 
 function escapeJsonString(value: string): string {
@@ -290,23 +287,15 @@ export function computeInboxVersion(items: readonly InboxVersionItem[]): string 
 }
 
 export function parseScopesJson(raw: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
+  const parsed = safeJsonParseStringArray(raw);
+  const out: string[] = [];
+  for (let i = 0; i < parsed.length; i += 1) {
+    const entry = parsed[i];
+    if (entry !== undefined && entry !== "") {
+      out.push(entry);
     }
-    const items = parsed as unknown[];
-    const out: string[] = [];
-    for (let i = 0; i < items.length; i += 1) {
-      const entry = items[i];
-      if (typeof entry === "string" && entry !== "") {
-        out.push(entry);
-      }
-    }
-    return out;
-  } catch {
-    return [];
   }
+  return out;
 }
 
 export function formatDayLabel(day: string): string {
