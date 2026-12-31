@@ -26,14 +26,15 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/schedule",
-    requiredScopes: ["schedule:read", "assignments:self"],
+    requiredScopes: ["schedule:read"],
   });
   if (!auth.ok) {
     return auth.response!;
   }
   const device = auth.device!;
+  const query = auth.query!;
 
-  const dateRange = parseMobileDateRange(request.query);
+  const dateRange = parseMobileDateRange(query);
   const range = dateRange.range;
   if (!dateRange.ok || !range) {
     return (

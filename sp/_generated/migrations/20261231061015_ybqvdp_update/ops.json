@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "id": "20261231061015_ybqvdp_update",
+  "ops": [
+    {
+      "op": "dropIndex",
+      "table": "hall_bridge_duties",
+      "name": "dutyKey_unique"
+    },
+    {
+      "op": "modifyColumn",
+      "table": "hall_bridge_duties",
+      "column": "dutyKey",
+      "from": {
+        "type": "text",
+        "notNull": true,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": true,
+        "max": 32.0,
+        "enum": null,
+        "default": null,
+        "references": null
+      },
+      "to": {
+        "type": "text",
+        "notNull": true,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": false,
+        "max": 32.0,
+        "enum": null,
+        "default": null,
+        "references": null
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_duties",
+      "index": {
+        "name": "idx_hallUid_dutyKey",
+        "unique": true,
+        "columns": [
+          "hallUid",
+          "dutyKey",
+          "_live"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_duties",
+      "index": {
+        "name": "dutyKey_queried",
+        "unique": false,
+        "columns": [
+          "dutyKey"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_duties",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "hallUid",
+              "dutyKey"
+            ],
+            "unique": true
+          }
+        ]
+      }
+    },
+    {
+      "op": "dropIndex",
+      "table": "hall_bridge_cards",
+      "name": "bridgeCardId_unique"
+    },
+    {
+      "op": "modifyColumn",
+      "table": "hall_bridge_cards",
+      "column": "bridgeCardId",
+      "from": {
+        "type": "text",
+        "notNull": true,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": true,
+        "max": 64.0,
+        "enum": null,
+        "default": null,
+        "references": null
+      },
+      "to": {
+        "type": "text",
+        "notNull": true,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": false,
+        "max": 64.0,
+        "enum": null,
+        "default": null,
+        "references": null
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "idx_hallUid_bridgeCardId",
+        "unique": true,
+        "columns": [
+          "hallUid",
+          "bridgeCardId",
+          "_live"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "active_queried",
+        "unique": false,
+        "columns": [
+          "active"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "bridgeCardId_queried",
+        "unique": false,
+        "columns": [
+          "bridgeCardId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_cards",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "hallUid",
+              "bridgeCardId"
+            ],
+            "unique": true
+          }
+        ],
+        "addQueried": [
+          "active"
+        ]
+      }
+    },
+    {
+      "op": "dropIndex",
+      "table": "hall_bridge_assignments",
+      "name": "bridgeAssignmentId_unique"
+    },
+    {
+      "op": "modifyColumn",
+      "table": "hall_bridge_assignments",
+      "column": "bridgeAssignmentId",
+      "from": {
+        "type": "text",
+        "notNull": true,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": true,
+        "max": 64.0,
+        "enum": null,
+        "default": null,
+        "references": null
+      },
+      "to": {
+        "type": "text",
+        "notNull": true,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": false,
+        "max": 64.0,
+        "enum": null,
+        "default": null,
+        "references": null
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_assignments",
+      "index": {
+        "name": "idx_hallUid_bridgeAssignmentId",
+        "unique": true,
+        "columns": [
+          "hallUid",
+          "bridgeAssignmentId",
+          "_live"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_assignments",
+      "index": {
+        "name": "bridgeAssignmentId_queried",
+        "unique": false,
+        "columns": [
+          "bridgeAssignmentId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_assignments",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "hallUid",
+              "bridgeAssignmentId"
+            ],
+            "unique": true
+          }
+        ]
+      }
+    }
+  ]
+}

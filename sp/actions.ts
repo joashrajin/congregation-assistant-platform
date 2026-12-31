@@ -9,7 +9,10 @@ import {
   readValidConfiguredKeys,
   runCryptoSelfTest,
 } from "./lib/crypto";
-import { validateApplicationSubmission } from "./lib/validation";
+import {
+  type ApplicationFieldErrors,
+  validateApplicationSubmission,
+} from "./lib/validation";
 
 const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -27,6 +30,29 @@ export interface SubmitApplicationInput {
   agreementAccepted?: string;
 }
 
+export interface ApplicationFormValues {
+  congregationName: string;
+  requestedSlug: string;
+  country: string;
+  timezone: string;
+  applicantName: string;
+  applicantRole: string;
+  applicantEmail: string;
+  coordinatorName: string;
+  coordinatorEmail: string;
+  verificationNotes: string;
+  agreementAccepted: string;
+}
+
+export interface SubmitApplicationResult {
+  ok: boolean;
+  applicationRef?: number;
+  requestedSlug?: string;
+  message?: string;
+  fieldErrors?: ApplicationFieldErrors;
+  values?: ApplicationFormValues;
+}
+
 export interface VerifyEmailInput {
   token: string;
 }
@@ -42,7 +68,7 @@ export const submitApplication = mutation(
     access: "anyone",
     rateLimit: "5/min",
   },
-  async ({ db, mail }, input: SubmitApplicationInput) => {
+  async ({ db, mail }, input: SubmitApplicationInput): Promise<SubmitApplicationResult> => {
     if (!isPlatformMode()) {
       throw new HttpError(404, "not_found", "Onboarding portal is disabled in congregation mode.");
     }
@@ -60,12 +86,24 @@ export const submitApplication = mutation(
       agreementAccepted: input.agreementAccepted ?? false,
     });
     if (!validated.ok) {
-      throw new HttpError(
-        422,
-        "invalid_input",
-        validated.message ?? "Invalid application input.",
-        `/${validated.field ?? "congregationName"}`,
-      );
+      return {
+        ok: false,
+        message: validated.message,
+        fieldErrors: validated.errors,
+        values: {
+          congregationName: input.congregationName,
+          requestedSlug: input.requestedSlug,
+          country: input.country,
+          timezone: input.timezone,
+          applicantName: input.applicantName,
+          applicantRole: input.applicantRole,
+          applicantEmail: input.applicantEmail,
+          coordinatorName: input.coordinatorName ?? "",
+          coordinatorEmail: input.coordinatorEmail ?? "",
+          verificationNotes: input.verificationNotes ?? "",
+          agreementAccepted: input.agreementAccepted ?? "",
+        },
+      };
     }
 
     const keys = readValidConfiguredKeys();
@@ -96,16 +134,13 @@ export const submitApplication = mutation(
     }
 
     const existingApps = await db.system.congregation_applications.list({
-      where: { requestedSlug: data.requestedSlug },
-      limit: 10,
+      where: {
+        requestedSlug: data.requestedSlug,
+        status: { in: ["pending_review", "approved"] },
+      },
+      limit: 1,
     });
-    let hasActiveApp = false;
-    for (const app of existingApps) {
-      if (app.status !== "declined") {
-        hasActiveApp = true;
-      }
-    }
-    if (hasActiveApp) {
+    if (existingApps.length > 0) {
       throw new HttpError(
         409,
         "slug_pending",
@@ -206,16 +241,43 @@ export const verifyApplicationEmail = mutation(
 
     const row = matches[0];
     if (!row || !row.verifyTokenHash || !row.verifyTokenExpiresAt) {
-      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.");
+      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.", "/token");
     }
 
     if (!constantTimeEqualHex(row.verifyTokenHash, expectedHash)) {
-      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.");
+      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.", "/token");
     }
 
     const expiresMs = Date.parse(row.verifyTokenExpiresAt);
     if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
-      throw new HttpError(400, "expired_token", "This verification link has expired. Submit a new application.");
+      throw new HttpError(400, "expired_token", "This verification link has expired. Submit a new application.", "/token");
+    }
+
+    const existingCongregations = await db.system.congregations.list({
+      where: { slug: row.requestedSlug },
+      limit: 1,
+    });
+    if (existingCongregations.length > 0) {
+      throw new HttpError(
+        409,
+        "slug_unavailable",
+        "That congregation address is already in use. Submit a new application with another slug.",
+      );
+    }
+
+    const existingActiveApps = await db.system.congregation_applications.list({
+      where: {
+        requestedSlug: row.requestedSlug,
+        status: { in: ["pending_review", "approved"] },
+      },
+      limit: 1,
+    });
+    if (existingActiveApps.length > 0) {
+      throw new HttpError(
+        409,
+        "slug_pending",
+        "An active application already exists for that slug. Submit a new application with another slug.",
+      );
     }
 
     const nowIso = new Date().toISOString();
@@ -271,11 +333,22 @@ export const reviewApplication = mutation(
       throw new HttpError(404, "not_found", "Application not found.");
     }
 
-    if (application.status !== "pending_review") {
+    if (decision === "approve") {
+      if (application.status !== "pending_review") {
+        throw new HttpError(
+          409,
+          "invalid_state",
+          "Only verified applications waiting for review can be approved.",
+        );
+      }
+    } else if (
+      application.status !== "pending_review" &&
+      application.status !== "pending_verification"
+    ) {
       throw new HttpError(
         409,
         "invalid_state",
-        "Only verified applications waiting for review can be decided.",
+        "Only pending applications can be declined.",
       );
     }
 
@@ -333,6 +406,8 @@ export const reviewApplication = mutation(
       reviewedByUserId: user.id,
       reviewedAt: nowIso,
       decisionNote: note === "" ? null : note,
+      verifyTokenHash: null,
+      verifyTokenExpiresAt: null,
     });
 
     await db.system.audit_events.create({

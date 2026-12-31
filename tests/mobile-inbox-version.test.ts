@@ -140,6 +140,11 @@ describe("mobile inbox version parity with feed", () => {
             return id === participant.id ? participant : null;
           },
         },
+        workspace_settings: {
+          async list() {
+            return [];
+          },
+        },
         mobile_notifications: {
           async list(opts: {
             where?: { participantId?: number };
