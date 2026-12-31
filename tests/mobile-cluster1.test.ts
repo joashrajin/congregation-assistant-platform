@@ -130,6 +130,10 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   return { tables, system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }) };
 }
 
+function parseBody(res: unknown) {
+  return JSON.parse((res as { body: string }).body);
+}
+
 function makeQuery(entries: [string, string][] = []) {
   const map = new Map(entries);
   return {
@@ -312,7 +316,7 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(getHours.status).toBe(200);
-    expect(JSON.parse(getHours.body).totals.totalMinutes).toBe(150);
+    expect(parseBody(getHours).totals.totalMinutes).toBe(150);
 
     const cfRes = await postCarryForward(
       signRequest({
@@ -343,7 +347,7 @@ describe("Cluster 1 mobile parity modules", () => {
       signRequest({ method: "GET", routePath: "/clm-mobile/v1/auxiliary-pioneer", ...pub }) as never,
       ctx,
     );
-    const formJson = JSON.parse(formRes.body);
+    const formJson = parseBody(formRes);
     const nextMonth = formJson.openMonths[formJson.openMonths.length - 1];
     const applyRes = await postAuxApply(
       signRequest({
@@ -355,7 +359,7 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(applyRes.status).toBe(201);
-    const appId = JSON.parse(applyRes.body).id;
+    const appId = parseBody(applyRes).id;
     const approveRes = await postAuxApprove(
       signRequest({
         method: "POST",
@@ -366,7 +370,7 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(approveRes.status).toBe(200);
-    expect(JSON.parse(approveRes.body).continuousPending).toBe(true);
+    expect(parseBody(approveRes).continuousPending).toBe(true);
   });
 
   it("supports notice proposals, assignment notices, away dates, ministry meetings, group visits, and public talks", async () => {
@@ -384,12 +388,12 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(propRes.status).toBe(201);
-    const propId = JSON.parse(propRes.body).id;
+    const propId = parseBody(propRes).id;
     const listProp = await getProposals(
       signRequest({ method: "GET", routePath: "/clm-mobile/v1/messages/proposals", ...coord }) as never,
       ctx,
     );
-    expect(JSON.parse(listProp.body).waiting.length).toBe(1);
+    expect(parseBody(listProp).waiting.length).toBe(1);
     const approveProp = await postProposalApprove(
       signRequest({
         method: "POST",
@@ -413,12 +417,12 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(anRes.status).toBe(201);
-    const anId = JSON.parse(anRes.body).id;
+    const anId = parseBody(anRes).id;
     const anList = await getAssignmentNotices(
       signRequest({ method: "GET", routePath: "/clm-mobile/v1/assignment-notices", ...coord }) as never,
       ctx,
     );
-    expect(JSON.parse(anList.body).publisherNotices.length).toBe(1);
+    expect(parseBody(anList).publisherNotices.length).toBe(1);
     const handled = await postAssignmentNoticeHandled(
       signRequest({
         method: "POST",
@@ -441,8 +445,8 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(awayAdd.status).toBe(201);
-    const awayKey = JSON.parse(awayAdd.body).key;
-    expect(JSON.parse((await getAwayDates(signRequest({ method: "GET", routePath: "/clm-mobile/v1/away-dates", ...pub }) as never, ctx)).body).awayDates.length).toBe(1);
+    const awayKey = parseBody(awayAdd).key;
+    expect(parseBody(await getAwayDates(signRequest({ method: "GET", routePath: "/clm-mobile/v1/away-dates", ...pub }) as never, ctx)).awayDates.length).toBe(1);
     await postAwayDateRemove(
       signRequest({
         method: "POST",
@@ -465,7 +469,7 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(fsmPut.status).toBe(200);
-    expect(JSON.parse((await getFsm(signRequest({ method: "GET", routePath: "/clm-mobile/v1/field-service-meetings", ...pub }) as never, ctx)).body).arrangements.length).toBe(1);
+    expect(parseBody(await getFsm(signRequest({ method: "GET", routePath: "/clm-mobile/v1/field-service-meetings", ...pub }) as never, ctx)).arrangements.length).toBe(1);
 
     const gvGen = await postGroupVisitsGenerate(
       signRequest({
@@ -490,9 +494,9 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(talkRes.status).toBe(201);
-    const talkId = JSON.parse(talkRes.body).id;
-    expect(JSON.parse((await getPublicTalks(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...pub }) as never, ctx)).body).talks.length).toBe(0);
-    expect(JSON.parse((await getPublicTalks(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...coord }) as never, ctx)).body).talks.length).toBe(1);
+    const talkId = parseBody(talkRes).id;
+    expect(parseBody(await getPublicTalks(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...pub }) as never, ctx)).talks.length).toBe(0);
+    expect(parseBody(await getPublicTalks(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...coord }) as never, ctx)).talks.length).toBe(1);
     const hospRes = await postHospitality(
       signRequest({
         method: "POST",
@@ -504,7 +508,7 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(hospRes.status).toBe(200);
-    expect(JSON.parse(hospRes.body).hospitalityHostName).toBe("Sam Publisher");
+    expect(parseBody(hospRes).hospitalityHostName).toBe("Sam Publisher");
   });
 
   it("enforces encryption and strict access control on shepherding, witnessing, territories, and emergency", async () => {
@@ -549,7 +553,7 @@ describe("Cluster 1 mobile parity modules", () => {
       signRequest({ method: "GET", routePath: "/clm-mobile/v1/shepherding-calls", ...coord }) as never,
       ctx,
     );
-    expect(JSON.parse(getShep.body).calls[0].notes).toBe("Confidential encouragement");
+    expect(parseBody(getShep).calls[0].notes).toBe("Confidential encouragement");
 
     // Witnessing booking respects capacity
     expect(
@@ -558,7 +562,7 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(
       (await postBookShift(signRequest({ method: "POST", routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-1/book", params: { id: "shift-1" }, ...coord }) as never, ctx)).status,
     ).toBe(409);
-    expect(JSON.parse((await getWitnessing(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-witnessing", ...pub }) as never, ctx)).body).shifts[0].youBooked).toBe(true);
+    expect(parseBody(await getWitnessing(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-witnessing", ...pub }) as never, ctx)).shifts[0].youBooked).toBe(true);
     await postCancelShift(signRequest({ method: "POST", routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-1/cancel", params: { id: "shift-1" }, ...pub }) as never, ctx);
 
     // Territories issue & self-return
@@ -574,7 +578,7 @@ describe("Cluster 1 mobile parity modules", () => {
         ctx,
       )).status,
     ).toBe(200);
-    expect(JSON.parse((await getMyTerritories(signRequest({ method: "GET", routePath: "/clm-mobile/v1/my-territories", ...pub }) as never, ctx)).body).territories.length).toBe(1);
+    expect(parseBody(await getMyTerritories(signRequest({ method: "GET", routePath: "/clm-mobile/v1/my-territories", ...pub }) as never, ctx)).territories.length).toBe(1);
     expect(
       (await postReturnTerritory(signRequest({ method: "POST", routePath: "/clm-mobile/v1/my-territories/terr-1/return", params: { id: "terr-1" }, ...pub }) as never, ctx)).status,
     ).toBe(200);
@@ -593,7 +597,7 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(famRes.status).toBe(201);
-    const famId = JSON.parse(famRes.body).id;
+    const famId = parseBody(famRes).id;
     const putSelf = await putSelfEmergency(
       signRequest({
         method: "PUT",
@@ -609,12 +613,12 @@ describe("Cluster 1 mobile parity modules", () => {
       signRequest({ method: "GET", routePath: "/clm-mobile/v1/self-emergency-info", ...pub }) as never,
       ctx,
     );
-    expect(JSON.parse(getSelf.body).record.contactName).toBe("Kin Example");
+    expect(parseBody(getSelf).record.contactName).toBe("Kin Example");
     const getFamDetail = await getEmergencyFamilyDetail(
       signRequest({ method: "GET", routePath: `/clm-mobile/v1/emergency-families/${famId}`, params: { id: famId }, ...coord }) as never,
       ctx,
     );
-    expect(JSON.parse(getFamDetail.body).record.phone).toBe("000-0100");
+    expect(parseBody(getFamDetail).record.phone).toBe("000-0100");
 
     // Fails closed without CLM_DATA_KEY
     delete process.env.CLM_DATA_KEY;

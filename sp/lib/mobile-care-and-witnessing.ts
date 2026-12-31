@@ -25,15 +25,12 @@ export function canManageTerritories(mode: string, roleKind: string): boolean {
 }
 
 export function canManageEmergency(mode: string, roleKind: string): boolean {
-  if (mode === "admin") {
-    return (
-      roleKind === "admin" ||
-      roleKind === "coordinator" ||
-      roleKind === "secretary" ||
-      roleKind === "service_overseer"
-    );
-  }
-  return roleKind === "coordinator" || roleKind === "secretary";
+  if (mode !== "admin") return false;
+  return (
+    roleKind === "coordinator" ||
+    roleKind === "secretary" ||
+    roleKind === "service_overseer"
+  );
 }
 
 export function encryptProtectedText(
