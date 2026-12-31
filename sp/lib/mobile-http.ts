@@ -59,14 +59,27 @@ export interface MobileTerminology {
 const DEFAULT_DATE_RANGE_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+export type QueryParamSource = QueryGetter | Record<string, string>;
+
+export function readQueryParam(
+  query: QueryParamSource,
+  name: string,
+): string | null | undefined {
+  if (typeof (query as QueryGetter).get === "function") {
+    return (query as QueryGetter).get(name);
+  }
+  const record = query as Record<string, string>;
+  return Object.hasOwn(record, name) ? record[name] : undefined;
+}
+
 export function parseMobileDateRange(
-  query: QueryGetter,
+  query: QueryParamSource,
   nowMs?: number,
 ): MobileDateRangeResult {
   const referenceMs = typeof nowMs === "number" ? nowMs : Date.now();
   const today = new Date(referenceMs).toISOString().slice(0, 10);
-  const fromParam = (query.get("from") ?? "").trim();
-  const toParam = (query.get("to") ?? "").trim();
+  const fromParam = (readQueryParam(query, "from") ?? "").trim();
+  const toParam = (readQueryParam(query, "to") ?? "").trim();
   const fromDate = fromParam !== "" ? fromParam : today;
   const toDate =
     toParam !== ""
@@ -151,20 +164,52 @@ export function getHeader(headers: Record<string, string>, name: string): string
   return "";
 }
 
-export function extractQueryRecord(query: QueryLike): Record<string, string> {
+export type StrictQueryResult =
+  | { ok: true; query: Record<string, string>; error: null }
+  | { ok: false; query: null; error: RouteResponse };
+
+export function extractStrictQueryRecord(query: QueryLike): StrictQueryResult {
   const out: Record<string, string> = {};
+  const seen = new Set<string>();
   const entries = query.entries();
   for (let i = 0; i < entries.length; i += 1) {
     const pair = entries[i];
-    if (pair) {
-      const key = pair[0] ?? "";
-      const val = pair[1] ?? "";
-      if (key !== "") {
-        out[key] = val;
-      }
+    if (!pair) {
+      return {
+        ok: false,
+        query: null,
+        error: mobileError(400, "invalid_query", "Query parameters must have non-empty unique keys."),
+      };
     }
+    const key = pair[0] ?? "";
+    const val = pair[1] ?? "";
+    if (key === "" || key === "__proto__") {
+      return {
+        ok: false,
+        query: null,
+        error: mobileError(400, "invalid_query", "Query parameters must have non-empty unique keys."),
+      };
+    }
+    if (seen.has(key)) {
+      return {
+        ok: false,
+        query: null,
+        error: mobileError(400, "invalid_query", "Duplicate query parameter keys are not allowed."),
+      };
+    }
+    seen.add(key);
+    out[key] = val;
   }
-  return out;
+  return { ok: true, query: out, error: null };
+}
+
+export function extractQueryRecord(query: QueryLike): Record<string, string> {
+  const parsed = extractStrictQueryRecord(query);
+  const verifiedQuery = parsed.query;
+  if (!parsed.ok || !verifiedQuery) {
+    throw new Error("invalid_query: Query parameters must have non-empty unique keys.");
+  }
+  return verifiedQuery;
 }
 
 export function parseJsonObject(raw: string): Record<string, unknown> | null {
@@ -206,13 +251,32 @@ export interface AuthenticatedMobileDevice {
 }
 
 export type MobileAuthResult =
-  | { ok: true; device: AuthenticatedMobileDevice; error: null }
-  | { ok: false; device: null; error: RouteResponse };
+  | { ok: true; device: AuthenticatedMobileDevice; query: Record<string, string>; error: null }
+  | { ok: false; device: null; query: null; error: RouteResponse };
 
 export interface MobileAuthRequest {
   headers: Record<string, string>;
   query: QueryLike;
   body: string;
+}
+
+export interface PrivacyNoticeSettingsLike {
+  privacyNoticeEnabled: boolean;
+  privacyNoticeRevision: number;
+  privacyNoticeText?: string | null;
+}
+
+export function isPrivacyNoticeAckPending(
+  settings: PrivacyNoticeSettingsLike | null | undefined,
+  participantPrivacyAckRev: number,
+): boolean {
+  return Boolean(
+    settings &&
+      settings.privacyNoticeEnabled &&
+      settings.privacyNoticeText &&
+      settings.privacyNoticeText.trim() !== "" &&
+      participantPrivacyAckRev < settings.privacyNoticeRevision,
+  );
 }
 
 export interface RequireMobileAuthOptions {
@@ -221,20 +285,21 @@ export interface RequireMobileAuthOptions {
   requiredScopes?: readonly string[];
   isRefresh?: boolean;
   skipLastSeenUpdate?: boolean;
+  allowUnacknowledgedPrivacyNotice?: boolean;
 }
 
 export type RequireMobileAuthResult =
-  | { ok: true; device: AuthenticatedMobileDevice }
+  | { ok: true; device: AuthenticatedMobileDevice; query: Record<string, string> }
   | { ok: false; response: RouteResponse };
 
 export function resolveMobileAuthResult(auth: MobileAuthResult): RequireMobileAuthResult {
-  if (!auth.ok || !auth.device) {
+  if (!auth.ok || !auth.device || !auth.query) {
     return {
       ok: false,
       response: auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized"),
     };
   }
-  return { ok: true, device: auth.device };
+  return { ok: true, device: auth.device, query: auth.query };
 }
 
 export async function requireMobileAuth(
@@ -253,6 +318,7 @@ export async function requireMobileAuth(
     requiredScopes: options.requiredScopes ?? defaultScopes,
     isRefresh: options.isRefresh,
     skipLastSeenUpdate: options.skipLastSeenUpdate,
+    allowUnacknowledgedPrivacyNotice: options.allowUnacknowledgedPrivacyNotice,
   });
   return resolveMobileAuthResult(auth);
 }
@@ -280,6 +346,20 @@ async function recordMobileNonce(
     }
     throw err;
   }
+}
+
+async function loadDefaultPrivacyNoticeSettings(
+  db: Db,
+  checkPrivacyNotice: boolean,
+): Promise<PrivacyNoticeSettingsLike | null> {
+  if (!checkPrivacyNotice) {
+    return null;
+  }
+  const rows = await db.system.workspace_settings.list({
+    where: { singletonKey: "default" },
+    limit: 1,
+  });
+  return rows[0] ?? null;
 }
 
 export async function pruneExpiredMobileNonces(db: Db, nowIso: string): Promise<number> {
@@ -311,12 +391,14 @@ export async function authenticateMobileRequest(params: {
   requiredScopes: readonly string[];
   isRefresh?: boolean;
   skipLastSeenUpdate?: boolean;
+  allowUnacknowledgedPrivacyNotice?: boolean;
 }): Promise<MobileAuthResult> {
   const keys = readValidConfiguredKeys();
   if (!keys) {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(503, "mobile_unavailable", "Mobile authentication keys are not configured."),
     };
   }
@@ -326,6 +408,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -339,6 +422,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -347,6 +431,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_auth_failed", "Invalid request timestamp."),
     };
   }
@@ -356,6 +441,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_timestamp_expired", "Request timestamp is outside the allowed window."),
     };
   }
@@ -364,6 +450,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_auth_failed", "Invalid request nonce."),
     };
   }
@@ -377,6 +464,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -392,6 +480,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -402,14 +491,28 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_token_expired", "Mobile credential has expired."),
+    };
+  }
+
+  const parsedQuery = extractStrictQueryRecord(params.query);
+  const verifiedQuery = parsedQuery.query;
+  if (!parsedQuery.ok || !verifiedQuery) {
+    return {
+      ok: false,
+      device: null,
+      query: null,
+      error:
+        parsedQuery.error ??
+        mobileError(400, "invalid_query", "Query parameters must have non-empty unique keys."),
     };
   }
 
   const canonical = buildCanonicalRequest({
     method: params.method,
     route: params.routePath,
-    query: extractQueryRecord(params.query),
+    query: verifiedQuery,
     body: params.body,
     timestamp,
     nonce,
@@ -420,6 +523,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -433,15 +537,18 @@ export async function authenticateMobileRequest(params: {
   const nowIso = new Date(nowMs).toISOString();
   const nonceExpiresAt = new Date(nowMs + MOBILE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString();
 
-  const [nonceAccepted, participant] = await Promise.all([
+  const checkPrivacyNotice = params.allowUnacknowledgedPrivacyNotice !== true;
+  const [nonceAccepted, participant, privacyNoticeSettings] = await Promise.all([
     recordMobileNonce(params.db, device.deviceUid, nonceHash, nonceExpiresAt),
     params.db.system.participants.get(device.participantId),
+    loadDefaultPrivacyNoticeSettings(params.db, checkPrivacyNotice),
   ]);
 
   if (!nonceAccepted) {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(401, "mobile_replay", "Request nonce was already used."),
     };
   }
@@ -450,7 +557,24 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
+    };
+  }
+
+  if (
+    checkPrivacyNotice &&
+    isPrivacyNoticeAckPending(privacyNoticeSettings, participant.privacyNoticeRevisionAck)
+  ) {
+    return {
+      ok: false,
+      device: null,
+      query: null,
+      error: mobileError(
+        403,
+        "privacy_notice_required",
+        "You must acknowledge the congregation privacy notice before accessing this data.",
+      ),
     };
   }
 
@@ -480,6 +604,7 @@ export async function authenticateMobileRequest(params: {
       return {
         ok: false,
         device: null,
+        query: null,
         error: mobileError(403, "mobile_scope_denied", "This device does not have permission for this action."),
       };
     }
@@ -541,6 +666,7 @@ export async function authenticateMobileRequest(params: {
       refreshExpiresAt,
       tokenKey: keys.tokenKey,
     },
+    query: verifiedQuery,
     error: null,
   };
 }
