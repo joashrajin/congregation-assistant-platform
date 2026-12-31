@@ -62,7 +62,9 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
 
       <section className="section">
         <h2>Server address</h2>
-        <div className="mono-box">{mobileServerUrl}</div>
+        <div className="mono-box" tabIndex={0} role="region" aria-label="Mobile API server address">
+          {mobileServerUrl}
+        </div>
         <p className="eyebrow-note">
           Android pairing accepts any HTTPS URL ending in <code>/clm-mobile/v1</code> with contract
           version <code>2</code> and canonical P-256 device keys.
@@ -93,11 +95,17 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
           <details className="qr-details">
             <summary>Manual setup details (code &amp; JSON payload)</summary>
             <p className="eyebrow-note">Server address:</p>
-            <div className="mono-box">{pairState.result.serverUrl}</div>
+            <div className="mono-box" tabIndex={0} role="region" aria-label="Pairing server address">
+              {pairState.result.serverUrl}
+            </div>
             <p className="eyebrow-note">43-character pairing code:</p>
-            <div className="mono-box">{pairState.result.pairingCode}</div>
+            <div className="mono-box" tabIndex={0} role="region" aria-label="43-character pairing code">
+              {pairState.result.pairingCode}
+            </div>
             <p className="eyebrow-note">QR payload JSON (contract v2):</p>
-            <div className="mono-box">{pairState.result.qrPayload}</div>
+            <div className="mono-box" tabIndex={0} role="region" aria-label="QR payload JSON (contract v2)">
+              {pairState.result.qrPayload}
+            </div>
           </details>
         </section>
       )}
