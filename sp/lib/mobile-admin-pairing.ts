@@ -241,13 +241,17 @@ export function canManageDeviceRow(
   return deviceRow.participantId === caller.participantRowId;
 }
 
+export function mobileMakerKey(participantRowId: number): number {
+  return -Math.abs(participantRowId);
+}
+
 export function canManageGrantRow(
   grantRow: { mode: string; participantId: number; createdByUserId: number },
   caller: AuthenticatedMobileDevice,
 ): boolean {
   if (caller.mode !== "admin") return false;
   if (isCoordinatorRole(caller.participantRoleKind)) return true;
-  if (grantRow.createdByUserId === caller.participantRowId) return true;
+  if (grantRow.createdByUserId === mobileMakerKey(caller.participantRowId)) return true;
   if (grantRow.mode === "participant") return true;
   return grantRow.participantId === caller.participantRowId;
 }
@@ -304,8 +308,15 @@ export function formatWaitingCodeRecord(
   participantsById: Record<string, ParticipantRowLike>,
 ): Record<string, unknown> {
   const participant = participantsById[String(grant.participantId)] ?? null;
-  const creator = participantsById[String(grant.createdByUserId)] ?? null;
+  const creator =
+    grant.createdByUserId < 0
+      ? (participantsById[String(-grant.createdByUserId)] ?? null)
+      : null;
   const isParticipantMode = grant.mode === "participant";
+  const createdForOther =
+    grant.createdByUserId < 0
+      ? -grant.createdByUserId !== grant.participantId
+      : true;
   return {
     id: grant.grantUid,
     mode: grant.mode,
@@ -313,7 +324,7 @@ export function formatWaitingCodeRecord(
     participantName: isParticipantMode ? (participant ? participant.displayName : null) : null,
     personName: isParticipantMode ? null : (participant ? participant.displayName : null),
     groupLabel: isParticipantMode ? (participant ? (participant.groupLabel ?? "") : "") : null,
-    forOther: !isParticipantMode && grant.createdByUserId !== grant.participantId,
+    forOther: !isParticipantMode && createdForOther,
     createdByName: creator ? creator.displayName : null,
     createdAt: formatNullableDateTime(grant.createdAt) ?? grant.createdAt,
     expiresAt: formatNullableDateTime(grant.expiresAt) ?? grant.expiresAt,
@@ -382,7 +393,10 @@ export function formatConnectLinkRow(
   nowMs: number,
 ): Record<string, unknown> {
   const participant = participantsById[String(grant.participantId)] ?? null;
-  const creator = participantsById[String(grant.createdByUserId)] ?? null;
+  const creator =
+    grant.createdByUserId < 0
+      ? (participantsById[String(-grant.createdByUserId)] ?? null)
+      : null;
   const isAdminGrant = grant.mode === "admin";
   const expMs = parseMobileDateTimeMs(grant.expiresAt);
   let status: "waiting" | "used" | "revoked" | "expired" = "waiting";
@@ -480,7 +494,7 @@ export async function countWaitingGrantsForMaker(
   nowMs: number,
 ): Promise<number> {
   const rows = await db.system.mobile_pairing_grants.list({
-    where: { createdByUserId: makerParticipantId },
+    where: { createdByUserId: mobileMakerKey(makerParticipantId) },
     limit: 500,
   });
   let count = 0;
@@ -701,7 +715,7 @@ export async function handleCreateConnectLinkRequest(params: {
     clientType,
     scopesJson: JSON.stringify(plan.scopes),
     tokenHash,
-    createdByUserId: params.caller.participantRowId,
+    createdByUserId: mobileMakerKey(params.caller.participantRowId),
     expiresAt: expiresIso,
     createdAt: nowIso,
   });

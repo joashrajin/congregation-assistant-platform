@@ -14,6 +14,7 @@ import {
   isAdminRoleKind,
   isCoordinatorRole,
   isGrantWaiting,
+  mobileMakerKey,
   requireAdminDevice,
   type ParticipantRowLike,
 } from "../../../../../lib/mobile-admin-pairing";
@@ -246,7 +247,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     clientType,
     scopesJson: JSON.stringify(plan.scopes),
     tokenHash,
-    createdByUserId: caller.participantRowId,
+    createdByUserId: mobileMakerKey(caller.participantRowId),
     expiresAt: expiresIso,
     createdAt: nowIso,
   });

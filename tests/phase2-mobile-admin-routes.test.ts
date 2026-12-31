@@ -1010,7 +1010,7 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
           clientType: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           tokenHash: `${String(i).padStart(2, "0")}${"f".repeat(62)}`,
-          createdByUserId: 1,
+          createdByUserId: -1,
           expiresAt: futureIso,
           consumedAt: null,
           revokedAt: null,
@@ -1170,6 +1170,41 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       );
       expect(deleteLegacy.status).toBe(200);
       expect(readJson(deleteLegacy).success).toBe(true);
+    });
+
+    it("prevents web users.id from colliding with mobile participantRowId in grant authz", async () => {
+      const mock = seedBase({
+        mobile_pairing_grants: [
+          {
+            id: 777,
+            grantUid: "grant_web_admin_coord",
+            participantId: 1,
+            mode: "admin",
+            clientType: "android",
+            scopesJson: JSON.stringify(["schedule:read", "session:self"]),
+            tokenHash: "a".repeat(64),
+            createdByUserId: 2, // Positive web users.id=2 must NOT match Secretary participantRowId=2
+            expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+            consumedAt: null,
+            revokedAt: null,
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      });
+
+      const secRevoke = await deleteMobilePairing(
+        makeSignedRequest({
+          method: "DELETE",
+          routePath: "/clm-mobile/v1/mobile/pairings/grant_web_admin_coord",
+          routeParams: { id: "grant_web_admin_coord" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(secRevoke.status).toBe(404);
+      expect(mock.tables.mobile_pairing_grants[0]?.revokedAt).toBeNull();
     });
   });
 });
