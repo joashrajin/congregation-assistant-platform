@@ -22,8 +22,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(400, "invalid_request", "Expected a JSON object with exactly key.");
   }
 
-  const keyRaw = body.key;
-  if (typeof keyRaw !== "string" || !isValidHallRotaKey(keyRaw)) {
+  const keyValue = typeof body.key === "string" ? body.key : "";
+  if (keyValue === "" || !isValidHallRotaKey(keyValue)) {
     return mobileError(
       404,
       "hall_rota_link_invalid",
@@ -41,8 +41,15 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     limit: 1,
   });
   const stored = storedRows[0];
-  const candidateHash = hashMobileSecret("hall_rota.link", keyRaw, keys.tokenKey);
-  if (!stored || !constantTimeEqualHex(stored.tokenHash, candidateHash)) {
+  if (!stored) {
+    return mobileError(
+      404,
+      "hall_rota_link_invalid",
+      "This link has been turned off or replaced. Ask whoever sent it for the new link.",
+    );
+  }
+  const candidateHash = hashMobileSecret("hall_rota.link", keyValue, keys.tokenKey);
+  if (!constantTimeEqualHex(stored.tokenHash, candidateHash)) {
     return mobileError(
       404,
       "hall_rota_link_invalid",

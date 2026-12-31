@@ -410,8 +410,10 @@ export function formatConnectLinkRow(
     kind: isAdminGrant ? "administrator" : "publisher",
   };
 
-  if (isAdminGrant && participant && isAdminRoleKind(participant.roleKind)) {
-    base.roleLabel = roleLabelForRoleKind(participant.roleKind);
+  if (isAdminGrant && participant) {
+    if (isAdminRoleKind(participant.roleKind)) {
+      base.roleLabel = roleLabelForRoleKind(participant.roleKind);
+    }
   }
   return base;
 }
@@ -768,7 +770,10 @@ export async function revokeGrantByUid(params: {
     limit: 1,
   });
   const grant = rows[0];
-  if (!grant || !canManageGrantRow(grant, params.caller)) {
+  if (!grant) {
+    return mobileError(404, "not_found", params.notFoundMessage);
+  }
+  if (!canManageGrantRow(grant, params.caller)) {
     return mobileError(404, "not_found", params.notFoundMessage);
   }
   if (grant.consumedAt) {

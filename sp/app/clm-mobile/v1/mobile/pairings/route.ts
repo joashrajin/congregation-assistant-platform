@@ -111,11 +111,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       return mobileError(400, "invalid_request", "Provide exactly one of participantId or wpUserId.");
     }
     if (hasWpUserId) {
-      const wpUserIdRaw = body.wpUserId;
-      if (typeof wpUserIdRaw !== "number" || !Number.isInteger(wpUserIdRaw) || wpUserIdRaw < 1) {
+      const wpUserIdValue = typeof body.wpUserId === "number" ? body.wpUserId : 0;
+      if (!Number.isInteger(wpUserIdValue) || wpUserIdValue < 1) {
         return mobileError(400, "invalid_request", "wpUserId must be a positive integer.");
       }
-      if (wpUserIdRaw !== caller.participantRowId && !callerIsCoord) {
+      if (wpUserIdValue !== caller.participantRowId && !callerIsCoord) {
         return mobileError(
           403,
           "connect_administrator_forbidden",
@@ -123,7 +123,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
         );
       }
       const allParticipants = await db.system.participants.list({ limit: 500 });
-      target = findParticipantByRef(allParticipants, wpUserIdRaw);
+      target = findParticipantByRef(allParticipants, wpUserIdValue);
       if (!target || !target.active) {
         return mobileError(404, "not_found", "Selected account was not found or is inactive.");
       }
@@ -185,11 +185,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   } else {
     let targetId = caller.participantRowId;
     if (hasWpUserId) {
-      const wpUserIdRaw = body.wpUserId;
-      if (typeof wpUserIdRaw !== "number" || !Number.isInteger(wpUserIdRaw) || wpUserIdRaw < 1) {
+      const wpUserIdValue = typeof body.wpUserId === "number" ? body.wpUserId : 0;
+      if (!Number.isInteger(wpUserIdValue) || wpUserIdValue < 1) {
         return mobileError(400, "invalid_request", "wpUserId must be a positive integer.");
       }
-      targetId = wpUserIdRaw;
+      targetId = wpUserIdValue;
     }
     if (targetId !== caller.participantRowId && !callerIsCoord) {
       return mobileError(
