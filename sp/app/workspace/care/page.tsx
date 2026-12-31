@@ -165,7 +165,7 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
                     call.callUid,
                     call.notesEncrypted,
                   );
-                  if (dec.ok) {
+                  if (dec.ok && typeof dec.plaintext === "string") {
                     notesDisplay = dec.plaintext;
                   } else {
                     notesLocked = true;
