@@ -4,6 +4,9 @@ import { defineConfig } from "vitest/config";
 const jsxRuntimeStub = resolve(import.meta.dirname, "tests/stubs/spacepress-jsx-runtime.ts");
 
 export default defineConfig({
+  test: {
+    setupFiles: ["./tests/setup-outbound-dns.ts"],
+  },
   resolve: {
     alias: {
       "spacepress/jsx-dev-runtime": jsxRuntimeStub,

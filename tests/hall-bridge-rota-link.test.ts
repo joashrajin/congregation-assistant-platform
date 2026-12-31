@@ -37,7 +37,9 @@ vi.mock("spacepress/server/wp", () => ({
 }));
 
 import { HALL_BRIDGE_WRITE_CHUNK_SIZE } from "../sp/lib/hall-bridge-client";
+import { setOutboundDnsResolver } from "../sp/lib/outbound-http";
 import { syncHallRotaLink, type SyncHallRotaLinkInput } from "../sp/workspace-actions";
+import { resolveNodeDnsRecords } from "./setup-outbound-dns";
 
 interface TableRow {
   id: number;
@@ -180,10 +182,12 @@ describe("syncHallRotaLink bounded purge waves", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    setOutboundDnsResolver(resolveNodeDnsRecords);
     vi.restoreAllMocks();
   });
 
   it("purges 60 cleared duties in at most 3 bounded waves (maxInFlightWrites <= 25) and returns exact removed count", async () => {
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const hallUid = "hall_host-hall";
     const startDate = new Date("2026-01-05T00:00:00.000Z");
     const initialDuties: TableRow[] = [];

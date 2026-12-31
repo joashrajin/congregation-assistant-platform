@@ -138,6 +138,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     "addMeetingPart",
     "assignMeetingPart",
     "createMeetingWeek",
+    "WorkspaceSubnav",
     `${body}\nreturn { default: WorkspaceSchedulePage, search };`,
   );
 
@@ -147,6 +148,8 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     }),
   };
   const Link = (props: Record<string, unknown>) => h("a", props, props.children);
+  const WorkspaceSubnav = (props: Record<string, unknown>) =>
+    h("nav", { className: "subnav-pills", "data-active": props.active });
   const useFormState = (action: unknown): FormStateEntry =>
     formStates.get(action) ?? { pending: false, error: null, result: null, values: {} };
 
@@ -161,6 +164,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     mockAddMeetingPart,
     mockAssignMeetingPart,
     mockCreateMeetingWeek,
+    WorkspaceSubnav,
   ) as SchedulePageModule;
 }
 

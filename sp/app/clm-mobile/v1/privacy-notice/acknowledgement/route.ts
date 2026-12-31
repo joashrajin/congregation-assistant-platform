@@ -12,6 +12,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const auth = await requireMobileAuth(request, db, {
     method: "POST",
     routePath: "/clm-mobile/v1/privacy-notice/acknowledgement",
+    allowUnacknowledgedPrivacyNotice: true,
   });
   if (!auth.ok) {
     return auth.response!;

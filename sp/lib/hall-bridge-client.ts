@@ -27,11 +27,33 @@ export {
   extractBridgePath,
   pushBridgeChangesToPeers,
 } from "./hall-bridge-push";
+import {
+  isValidOutboundHttpsUrl,
+  safeOutboundFetch,
+  validateOutboundHttpsUrl,
+} from "./outbound-http";
 
 export interface BridgeSyncConflict {
   resource: "hallDuties" | "maintenanceCards" | "maintenanceAssignments";
   key: string;
   current: unknown;
+}
+
+export interface BridgeSyncActor {
+  role: "host" | "partner";
+  peerId: string;
+}
+
+export interface BridgeBatchForbiddenError {
+  code: "clm_bridge_forbidden";
+  message: string;
+}
+
+export interface BridgeBatchApplyResult {
+  applied: number;
+  skipped: number;
+  conflicts: BridgeSyncConflict[];
+  forbidden?: BridgeBatchForbiddenError;
 }
 
 const ROTA_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -74,7 +96,7 @@ export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
   const token = typeof obj.token === "string" ? obj.token.trim() : "";
 
   if (
-    !hostBaseUrl.startsWith("https://") ||
+    !isValidOutboundHttpsUrl(hostBaseUrl) ||
     !isValidPeerId(hostPeerId) ||
     !isValidBridgeId(hallUid) ||
     hallName.length > 120 ||
@@ -88,11 +110,11 @@ export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
 
 export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedHallRotaLink | null {
   const trimmedUrl = rawUrl.trim();
-  if (!trimmedUrl.startsWith("https://")) {
+  const validated = validateOutboundHttpsUrl(trimmedUrl);
+  if (!validated) {
     return null;
   }
   const hashIndex = trimmedUrl.indexOf("#");
-  const withoutHash = hashIndex >= 0 ? trimmedUrl.slice(0, hashIndex) : trimmedUrl;
   const fragment = hashIndex >= 0 ? trimmedUrl.slice(hashIndex + 1) : "";
 
   let extractedKey = (keyOverride ?? "").trim();
@@ -111,13 +133,7 @@ export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedH
     return null;
   }
 
-  const afterScheme = withoutHash.slice("https://".length);
-  const slashIndex = afterScheme.indexOf("/");
-  const host = slashIndex >= 0 ? afterScheme.slice(0, slashIndex) : afterScheme;
-  if (host === "" || host.indexOf(" ") >= 0) {
-    return null;
-  }
-  const origin = `https://${host}`;
+  const origin = validated.origin;
   return {
     origin,
     endpointUrl: `${origin}/wp-json/clm-mobile/v1/hall-rota`,
@@ -222,6 +238,7 @@ interface NormalizedAssignmentInput {
 
 interface DutyMemoryState {
   id: number | null;
+  hallUid: string;
   dutyKey: string;
   weekStart: string;
   duty: BridgeDutyKind;
@@ -232,6 +249,7 @@ interface DutyMemoryState {
 
 interface CardMemoryState {
   id: number | null;
+  hallUid: string;
   bridgeCardId: string;
   code: string;
   title: string;
@@ -250,6 +268,7 @@ interface CardMemoryState {
 
 interface AssignmentMemoryState {
   id: number | null;
+  hallUid: string;
   bridgeAssignmentId: string;
   bridgeCardId: string;
   code: string;
@@ -277,9 +296,10 @@ export async function applyBridgeBatchToDb(
     maintenanceCards?: unknown[];
     maintenanceAssignments?: unknown[];
   },
-  options?: { trackConflicts?: boolean },
-): Promise<{ applied: number; skipped: number; conflicts: BridgeSyncConflict[] }> {
+  options?: { trackConflicts?: boolean; actor?: BridgeSyncActor },
+): Promise<BridgeBatchApplyResult> {
   const trackConflicts = options?.trackConflicts === true;
+  const actor = options?.actor ?? null;
   const dutiesInput: unknown[] = Array.isArray(payload.hallDuties)
     ? (payload.hallDuties as unknown[])
     : [];
@@ -289,6 +309,18 @@ export async function applyBridgeBatchToDb(
   const assignmentsInput: unknown[] = Array.isArray(payload.maintenanceAssignments)
     ? (payload.maintenanceAssignments as unknown[])
     : [];
+
+  if (actor && actor.role !== "host" && (dutiesInput.length > 0 || cardsInput.length > 0)) {
+    return {
+      applied: 0,
+      skipped: 0,
+      conflicts: [],
+      forbidden: {
+        code: "clm_bridge_forbidden",
+        message: "Only the hall host can modify shared duties or maintenance cards.",
+      },
+    };
+  }
 
   let applied = 0;
   let skipped = 0;
@@ -533,24 +565,36 @@ export async function applyBridgeBatchToDb(
   const assignmentChunks = chunkBridgeKeys(uniqueAssignmentKeys, HALL_BRIDGE_QUERY_CHUNK_SIZE);
 
   const dutyQueries = dutyChunks.map((chunk) =>
-    db.hall_bridge_duties.list({
-      where: { dutyKey: { in: chunk } },
-      limit: chunk.length,
-    }),
+    actor
+      ? db.hall_bridge_duties.list({
+          where: { dutyKey: { in: chunk } },
+        })
+      : db.hall_bridge_duties.list({
+          where: { hallUid, dutyKey: { in: chunk } },
+          limit: chunk.length,
+        }),
   );
 
   const cardQueries = cardChunks.map((chunk) =>
-    db.hall_bridge_cards.list({
-      where: { bridgeCardId: { in: chunk } },
-      limit: chunk.length,
-    }),
+    actor
+      ? db.hall_bridge_cards.list({
+          where: { bridgeCardId: { in: chunk } },
+        })
+      : db.hall_bridge_cards.list({
+          where: { hallUid, bridgeCardId: { in: chunk } },
+          limit: chunk.length,
+        }),
   );
 
   const assignmentQueries = assignmentChunks.map((chunk) =>
-    db.hall_bridge_assignments.list({
-      where: { bridgeAssignmentId: { in: chunk } },
-      limit: chunk.length,
-    }),
+    actor
+      ? db.hall_bridge_assignments.list({
+          where: { bridgeAssignmentId: { in: chunk } },
+        })
+      : db.hall_bridge_assignments.list({
+          where: { hallUid, bridgeAssignmentId: { in: chunk } },
+          limit: chunk.length,
+        }),
   );
 
   const [dutyChunkResults, cardChunkResults, assignmentChunkResults] = await Promise.all([
@@ -560,6 +604,7 @@ export async function applyBridgeBatchToDb(
   ]);
 
   const dutyStateByKey: Record<string, DutyMemoryState> = {};
+  const otherHallDutyKeys: Record<string, true> = {};
   for (let i = 0; i < dutyChunkResults.length; i += 1) {
     const rows = dutyChunkResults[i];
     if (!rows) continue;
@@ -567,9 +612,14 @@ export async function applyBridgeBatchToDb(
       const row = rows[j];
       if (!row) continue;
       const mapKey = bridgeMapKey(row.dutyKey);
+      if (actor && row.hallUid !== hallUid) {
+        otherHallDutyKeys[mapKey] = true;
+        continue;
+      }
       if (!Object.hasOwn(dutyStateByKey, mapKey)) {
         dutyStateByKey[mapKey] = {
           id: row.id,
+          hallUid: row.hallUid,
           dutyKey: row.dutyKey,
           weekStart: row.weekStart,
           duty: row.duty,
@@ -582,6 +632,7 @@ export async function applyBridgeBatchToDb(
   }
 
   const cardStateByKey: Record<string, CardMemoryState> = {};
+  const otherHallCardKeys: Record<string, true> = {};
   for (let i = 0; i < cardChunkResults.length; i += 1) {
     const rows = cardChunkResults[i];
     if (!rows) continue;
@@ -589,9 +640,14 @@ export async function applyBridgeBatchToDb(
       const row = rows[j];
       if (!row) continue;
       const mapKey = bridgeMapKey(row.bridgeCardId);
+      if (actor && row.hallUid !== hallUid) {
+        otherHallCardKeys[mapKey] = true;
+        continue;
+      }
       if (!Object.hasOwn(cardStateByKey, mapKey)) {
         cardStateByKey[mapKey] = {
           id: row.id,
+          hallUid: row.hallUid,
           bridgeCardId: row.bridgeCardId,
           code: row.code,
           title: row.title,
@@ -612,6 +668,7 @@ export async function applyBridgeBatchToDb(
   }
 
   const assignmentStateByKey: Record<string, AssignmentMemoryState> = {};
+  const otherHallAssignmentKeys: Record<string, true> = {};
   for (let i = 0; i < assignmentChunkResults.length; i += 1) {
     const rows = assignmentChunkResults[i];
     if (!rows) continue;
@@ -619,9 +676,14 @@ export async function applyBridgeBatchToDb(
       const row = rows[j];
       if (!row) continue;
       const mapKey = bridgeMapKey(row.bridgeAssignmentId);
+      if (actor && row.hallUid !== hallUid) {
+        otherHallAssignmentKeys[mapKey] = true;
+        continue;
+      }
       if (!Object.hasOwn(assignmentStateByKey, mapKey)) {
         assignmentStateByKey[mapKey] = {
           id: row.id,
+          hallUid: row.hallUid,
           bridgeAssignmentId: row.bridgeAssignmentId,
           bridgeCardId: row.bridgeCardId,
           code: row.code,
@@ -644,6 +706,160 @@ export async function applyBridgeBatchToDb(
     }
   }
 
+  if (actor) {
+    for (let i = 0; i < validDuties.length; i += 1) {
+      const item = validDuties[i];
+      if (!item) continue;
+      const mapKey = bridgeMapKey(item.dutyKey);
+      if (!Object.hasOwn(dutyStateByKey, mapKey) && Object.hasOwn(otherHallDutyKeys, mapKey)) {
+        return {
+          applied: 0,
+          skipped: 0,
+          conflicts: [],
+          forbidden: {
+            code: "clm_bridge_forbidden",
+            message: "Cannot modify a duty belonging to another hall.",
+          },
+        };
+      }
+    }
+
+    for (let i = 0; i < validCards.length; i += 1) {
+      const item = validCards[i];
+      if (!item) continue;
+      const mapKey = bridgeMapKey(item.bridgeCardId);
+      if (!Object.hasOwn(cardStateByKey, mapKey) && Object.hasOwn(otherHallCardKeys, mapKey)) {
+        return {
+          applied: 0,
+          skipped: 0,
+          conflicts: [],
+          forbidden: {
+            code: "clm_bridge_forbidden",
+            message: "Cannot modify a maintenance card belonging to another hall.",
+          },
+        };
+      }
+    }
+
+    for (let i = 0; i < validAssignments.length; i += 1) {
+      const item = validAssignments[i];
+      if (!item) continue;
+      const mapKey = bridgeMapKey(item.bridgeAssignmentId);
+      const existing = Object.hasOwn(assignmentStateByKey, mapKey)
+        ? assignmentStateByKey[mapKey]
+        : undefined;
+      if (!existing && Object.hasOwn(otherHallAssignmentKeys, mapKey)) {
+        return {
+          applied: 0,
+          skipped: 0,
+          conflicts: [],
+          forbidden: {
+            code: "clm_bridge_forbidden",
+            message: "Cannot modify a maintenance assignment belonging to another hall.",
+          },
+        };
+      }
+
+      if (actor.role === "partner") {
+        if (!existing) {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message: "Partner peers cannot create maintenance assignments.",
+            },
+          };
+        }
+        if (existing.holderPeerId !== actor.peerId) {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message: "Partner peers can only update assignments they currently hold.",
+            },
+          };
+        }
+        const existingDueDate = existing.dueDate ?? null;
+        const existingPrevHolder = existing.previousHolderPeerId ?? null;
+        const existingRecordedAt = existing.recordedAtIso ?? null;
+        if (
+          item.bridgeCardId !== existing.bridgeCardId ||
+          item.code !== existing.code ||
+          item.scheduledMonth !== existing.scheduledMonth ||
+          item.dueDate !== existingDueDate ||
+          item.holderPeerId !== existing.holderPeerId ||
+          item.previousHolderPeerId !== existingPrevHolder ||
+          item.recordedAt !== existingRecordedAt
+        ) {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message: "Partner peers cannot modify host-controlled assignment fields.",
+            },
+          };
+        }
+        if (item.rowVersion === existing.rowVersion) {
+          if (item.status !== existing.status) {
+            return {
+              applied: 0,
+              skipped: 0,
+              conflicts: [],
+              forbidden: {
+                code: "clm_bridge_forbidden",
+                message:
+                  "Partner peers cannot change assignment status without incrementing rowVersion.",
+              },
+            };
+          }
+          continue;
+        }
+        if (item.status !== "in_progress" && item.status !== "completed") {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message:
+                "Partner peers may only transition assignments to in_progress or completed.",
+            },
+          };
+        }
+        if (item.rowVersion > existing.rowVersion) {
+          if (existing.status !== "assigned" && existing.status !== "in_progress") {
+            return {
+              applied: 0,
+              skipped: 0,
+              conflicts: [],
+              forbidden: {
+                code: "clm_bridge_forbidden",
+                message: "Partner peers can only update open assignments.",
+              },
+            };
+          }
+          if (item.rowVersion !== existing.rowVersion + 1) {
+            return {
+              applied: 0,
+              skipped: 0,
+              conflicts: [],
+              forbidden: {
+                code: "clm_bridge_forbidden",
+                message: "Partner assignment updates must increment rowVersion by exactly 1.",
+              },
+            };
+          }
+        }
+      }
+    }
+  }
+
   // Phase 3: Evaluate version rules, conflicts, merges, and coalesce writes per unique key.
   const plannedDutyOrder: string[] = [];
   const plannedDutyWrites: Record<string, DutyMemoryState> = {};
@@ -654,6 +870,10 @@ export async function applyBridgeBatchToDb(
     const mapKey = bridgeMapKey(item.dutyKey);
     const existing = Object.hasOwn(dutyStateByKey, mapKey) ? dutyStateByKey[mapKey] : undefined;
     if (existing) {
+      if (existing.hallUid !== hallUid) {
+        skipped += 1;
+        continue;
+      }
       if (trackConflicts) {
         if (item.rowVersion === existing.rowVersion) {
           skipped += 1;
@@ -683,6 +903,7 @@ export async function applyBridgeBatchToDb(
       }
       const nextState: DutyMemoryState = {
         id: existing.id,
+        hallUid: existing.hallUid,
         dutyKey: item.dutyKey,
         weekStart: item.weekStart,
         duty: item.duty,
@@ -698,6 +919,7 @@ export async function applyBridgeBatchToDb(
     } else {
       const nextState: DutyMemoryState = {
         id: null,
+        hallUid,
         dutyKey: item.dutyKey,
         weekStart: item.weekStart,
         duty: item.duty,
@@ -723,6 +945,10 @@ export async function applyBridgeBatchToDb(
     const mapKey = bridgeMapKey(item.bridgeCardId);
     const existing = Object.hasOwn(cardStateByKey, mapKey) ? cardStateByKey[mapKey] : undefined;
     if (existing) {
+      if (existing.hallUid !== hallUid) {
+        skipped += 1;
+        continue;
+      }
       if (trackConflicts) {
         if (item.rowVersion === existing.rowVersion) {
           skipped += 1;
@@ -742,6 +968,7 @@ export async function applyBridgeBatchToDb(
       }
       const nextState: CardMemoryState = {
         id: existing.id,
+        hallUid: existing.hallUid,
         bridgeCardId: item.bridgeCardId,
         code: item.code,
         title: item.title,
@@ -765,6 +992,7 @@ export async function applyBridgeBatchToDb(
     } else {
       const nextState: CardMemoryState = {
         id: null,
+        hallUid,
         bridgeCardId: item.bridgeCardId,
         code: item.code,
         title: item.title,
@@ -800,6 +1028,10 @@ export async function applyBridgeBatchToDb(
       ? assignmentStateByKey[mapKey]
       : undefined;
     if (existing) {
+      if (existing.hallUid !== hallUid) {
+        skipped += 1;
+        continue;
+      }
       if (trackConflicts) {
         if (item.rowVersion === existing.rowVersion) {
           skipped += 1;
@@ -827,19 +1059,23 @@ export async function applyBridgeBatchToDb(
         sanitizeChecklistState(existingStateRaw),
         item.incomingState,
       );
-      const resolvedPreviousHolderPeerId =
-        item.previousHolderPeerId ??
-        (existing.holderPeerId !== item.holderPeerId
-          ? existing.holderPeerId
-          : existing.previousHolderPeerId);
+      const isPartnerActor = actor !== null && actor.role === "partner";
+      const nextRowVersion = isPartnerActor ? existing.rowVersion + 1 : item.rowVersion;
+      const resolvedPreviousHolderPeerId = isPartnerActor
+        ? (existing.previousHolderPeerId ?? null)
+        : (item.previousHolderPeerId ??
+          (existing.holderPeerId !== item.holderPeerId
+            ? existing.holderPeerId
+            : existing.previousHolderPeerId));
       const nextState: AssignmentMemoryState = {
         id: existing.id,
+        hallUid: existing.hallUid,
         bridgeAssignmentId: item.bridgeAssignmentId,
-        bridgeCardId: item.bridgeCardId,
-        code: item.code,
-        scheduledMonth: item.scheduledMonth,
-        dueDate: item.dueDate,
-        holderPeerId: item.holderPeerId,
+        bridgeCardId: isPartnerActor ? existing.bridgeCardId : item.bridgeCardId,
+        code: isPartnerActor ? existing.code : item.code,
+        scheduledMonth: isPartnerActor ? existing.scheduledMonth : item.scheduledMonth,
+        dueDate: isPartnerActor ? (existing.dueDate ?? null) : item.dueDate,
+        holderPeerId: isPartnerActor ? existing.holderPeerId : item.holderPeerId,
         previousHolderPeerId: resolvedPreviousHolderPeerId,
         status: item.status,
         checklistStateJson: JSON.stringify(mergedState),
@@ -848,8 +1084,8 @@ export async function applyBridgeBatchToDb(
         volunteerCount: item.volunteerCount,
         repairNotes: item.repairNotes,
         completedAtIso: item.completedAt,
-        recordedAtIso: item.recordedAt,
-        rowVersion: item.rowVersion,
+        recordedAtIso: isPartnerActor ? (existing.recordedAtIso ?? null) : item.recordedAt,
+        rowVersion: nextRowVersion,
         updatedAtIso: item.updatedAt,
       };
       assignmentStateByKey[mapKey] = nextState;
@@ -860,6 +1096,7 @@ export async function applyBridgeBatchToDb(
     } else {
       const nextState: AssignmentMemoryState = {
         id: null,
+        hallUid,
         bridgeAssignmentId: item.bridgeAssignmentId,
         bridgeCardId: item.bridgeCardId,
         code: item.code,
@@ -1039,8 +1276,8 @@ export async function pullChangesFromHost(
   decryptFn: (payload: string, ctx: { purpose: string; recordId: string }, key: Buffer) => string,
 ): Promise<{ applied: number; skipped: number; watermark: string }> {
   const baseUrl = (hostPeer.baseUrl ?? "").trim().replace(/\/+$/, "");
-  if (!baseUrl.startsWith("https://")) {
-    throw new Error("Host peer has no https:// baseUrl configured.");
+  if (!isValidOutboundHttpsUrl(baseUrl)) {
+    throw new Error("Host peer has no valid public https:// baseUrl configured.");
   }
 
   const secret = decryptFn(
@@ -1067,7 +1304,7 @@ export async function pullChangesFromHost(
     rawBody: "",
   });
 
-  const response = await fetch(targetUrl, {
+  const response = await safeOutboundFetch(targetUrl, {
     method: "GET",
     headers,
   });
