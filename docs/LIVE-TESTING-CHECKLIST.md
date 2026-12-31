@@ -52,3 +52,17 @@ Use generic test congregations (for example **Riverside** and **Lakeside**) and 
 2. After setting both VAPID environment variables, confirm `GET /clm-mobile/v1/push/status` and `GET /clm-mobile/v1/web-push/subscription` expose `vapidPublicKey` and `reportRemindersAvailable: true`, and test delivery via `POST /clm-mobile/v1/web-push/test`.
 3. If you grant public access to `/app/**` in Spacefast, open `/app/client`, pair a test device, verify all 5 tabs load cleanly, submit a test field service report, toggle Web Push, and (as admin) post a test notice.
 4. Confirm unsigned requests to Phase 2 admin/pairing routes (`/mobile/participants`, `/mobile/devices`, `/mobile/pairing-people`, `/mobile/pairing-targets`, `/mobile/pairings`, `/mobile/connect-links`, `/connect-links`) return `401`.
+
+## Automated read-only smoke check
+
+Run the zero-dependency Node 22 smoke harness to verify public boundary and fail-closed auth checks with safe `GET`-only requests (no mutations, no secrets logged, `redirect: "manual"`):
+
+```bash
+node scripts/smoke-live.mjs --base-url https://riverside.example.org
+```
+
+- Pass `--expect-private-root` when `/` is intentionally gated behind Spacefast path grants (`403`).
+- `SMOKE_BASE_URL` can be set instead of `--base-url`.
+- Plain `http://` is rejected unless `--allow-http-localhost` is passed with `localhost` or `127.0.0.1`.
+- Exits `0` when all checks pass and `1` otherwise.
+
