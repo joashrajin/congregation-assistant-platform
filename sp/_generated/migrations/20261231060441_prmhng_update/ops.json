@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "id": "20261231060441_prmhng_update",
+  "ops": [
+    {
+      "op": "addColumn",
+      "table": "mobile_devices",
+      "column": "pairingGrantId",
+      "def": {
+        "type": "integer",
+        "notNull": false,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": false,
+        "max": null,
+        "enum": null,
+        "default": null,
+        "references": {
+          "table": "mobile_pairing_grants",
+          "column": "id",
+          "onDelete": "set null",
+          "onUpdate": null,
+          "unsigned": true
+        }
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "mobile_devices",
+      "index": {
+        "name": "idx_pairingGrantId",
+        "unique": true,
+        "columns": [
+          "pairingGrantId",
+          "_live"
+        ]
+      }
+    },
+    {
+      "op": "addForeignKey",
+      "table": "mobile_devices",
+      "column": "pairingGrantId",
+      "name": "sp_mobile_devices_pairingGrantId_fk"
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "mobile_devices",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "pairingGrantId"
+            ],
+            "unique": true
+          }
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "active_queried",
+        "unique": false,
+        "columns": [
+          "active"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_cards",
+      "meta": {
+        "addQueried": [
+          "active"
+        ]
+      }
+    }
+  ]
+}

@@ -24,20 +24,42 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return bridgeError(403, "clm_bridge_hall_mismatch", "hallUid does not match this peer link.");
   }
 
+  const hallDuties: unknown[] = Array.isArray(body.hallDuties) ? (body.hallDuties as unknown[]) : [];
+  const maintenanceCards: unknown[] = Array.isArray(body.maintenanceCards)
+    ? (body.maintenanceCards as unknown[])
+    : [];
+  const maintenanceAssignments: unknown[] = Array.isArray(body.maintenanceAssignments)
+    ? (body.maintenanceAssignments as unknown[])
+    : [];
+
+  if (peer.role !== "host" && (hallDuties.length > 0 || maintenanceCards.length > 0)) {
+    return bridgeError(
+      403,
+      "clm_bridge_forbidden",
+      "Only the hall host can modify shared duties or maintenance cards.",
+    );
+  }
+
   const result = await applyBridgeBatchToDb(
     db.system,
     peer.hallUid,
     {
-      hallDuties: Array.isArray(body.hallDuties) ? (body.hallDuties as unknown[]) : [],
-      maintenanceCards: Array.isArray(body.maintenanceCards)
-        ? (body.maintenanceCards as unknown[])
-        : [],
-      maintenanceAssignments: Array.isArray(body.maintenanceAssignments)
-        ? (body.maintenanceAssignments as unknown[])
-        : [],
+      hallDuties,
+      maintenanceCards,
+      maintenanceAssignments,
     },
-    { trackConflicts: true },
+    {
+      trackConflicts: true,
+      actor: {
+        role: peer.role,
+        peerId: peer.peerId,
+      },
+    },
   );
+
+  if (result.forbidden) {
+    return bridgeError(403, result.forbidden.code, result.forbidden.message);
+  }
 
   const watermark =
     typeof body.watermark === "string" && body.watermark.trim() !== ""

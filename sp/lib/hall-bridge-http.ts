@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { Db, RouteRequest, RouteResponse } from "spacepress/server";
 import { decryptEnvelope, readConfiguredKeys } from "./crypto";
 import {
@@ -24,6 +25,9 @@ export {
   serializeDutyRow,
 } from "./hall-bridge";
 import { getHeader, parseJsonObject, type QueryLike } from "./mobile-http";
+
+export const BRIDGE_NONCE_PRUNE_BATCH_SIZE = 20;
+export const BRIDGE_NONCE_PRUNE_THRESHOLD = 26;
 
 export const BRIDGE_SECURITY_HEADERS: Record<string, string> = {
   "content-type": "application/json; charset=utf-8",
@@ -77,6 +81,50 @@ export interface AuthenticatedBridgePeer {
 export type BridgeAuthResult =
   | { ok: true; peer: AuthenticatedBridgePeer; error: null }
   | { ok: false; peer: null; error: RouteResponse };
+
+async function recordBridgeNonce(
+  db: Db,
+  peerId: string,
+  nonceHash: string,
+  expiresAt: string,
+): Promise<boolean> {
+  try {
+    await db.system.hall_bridge_nonces.create({
+      peerId,
+      nonceHash,
+      expiresAt,
+    });
+    return true;
+  } catch (err) {
+    const raw: unknown = err;
+    if (typeof raw === "object" && raw !== null) {
+      const candidate = raw as { status?: unknown; code?: unknown };
+      if (candidate.status === 409 && candidate.code === "unique_violation") {
+        return false;
+      }
+    }
+    throw err;
+  }
+}
+
+export async function pruneExpiredBridgeNonces(db: Db, nowIso: string): Promise<number> {
+  const expired = await db.system.hall_bridge_nonces.list({
+    where: { expiresAt: { lt: nowIso } },
+    limit: BRIDGE_NONCE_PRUNE_BATCH_SIZE,
+  });
+  let purged = 0;
+  for (let i = 0; i < expired.length; i += 1) {
+    const row = expired[i];
+    if (!row) continue;
+    try {
+      await db.system.hall_bridge_nonces.purge(row.id);
+      purged += 1;
+    } catch {
+      // Ignore individual purge failures (e.g. concurrent cleanup of the same row).
+    }
+  }
+  return purged;
+}
 
 export async function authenticateBridgeRequest(params: {
   method: string;
@@ -165,11 +213,17 @@ export async function authenticateBridgeRequest(params: {
   }
 
   const nonceHash = hashBridgeNonce(peerRow.peerId, nonce, tokenKey);
-  const existingNonces = await params.db.system.hall_bridge_nonces.list({
-    where: { peerId: peerRow.peerId, nonceHash },
-    limit: 1,
-  });
-  if (existingNonces.length > 0) {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const nonceExpiresAt = new Date(nowMs + BRIDGE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString();
+
+  const nonceAccepted = await recordBridgeNonce(
+    params.db,
+    peerRow.peerId,
+    nonceHash,
+    nonceExpiresAt,
+  );
+  if (!nonceAccepted) {
     return {
       ok: false,
       peer: null,
@@ -177,18 +231,13 @@ export async function authenticateBridgeRequest(params: {
     };
   }
 
-  try {
-    await params.db.system.hall_bridge_nonces.create({
-      peerId: peerRow.peerId,
-      nonceHash,
-      expiresAt: new Date(Date.now() + BRIDGE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString(),
-    });
-  } catch {
-    return {
-      ok: false,
-      peer: null,
-      error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
-    };
+  const pruneRoll = randomBytes(1)[0] ?? 255;
+  if (pruneRoll < BRIDGE_NONCE_PRUNE_THRESHOLD) {
+    try {
+      await pruneExpiredBridgeNonces(params.db, nowIso);
+    } catch {
+      // Lazy pruning is best-effort and must never fail an authenticated response.
+    }
   }
 
   return {
@@ -204,6 +253,51 @@ export async function authenticateBridgeRequest(params: {
     },
     error: null,
   };
+}
+
+export interface BridgeAssignmentRowLike {
+  bridgeAssignmentId: string;
+  bridgeCardId: string;
+  code: string;
+  scheduledMonth: string;
+  dueDate: string | null;
+  holderPeerId: string;
+  previousHolderPeerId: string | null;
+  status: BridgeAssignmentStatus;
+  checklistStateJson: string;
+  completedDate: string | null;
+  durationMinutes: number | null;
+  volunteerCount: number | null;
+  repairNotes: string;
+  completedAtIso: string | null;
+  recordedAtIso: string | null;
+  rowVersion: number;
+  updatedAtIso: string;
+}
+
+export function guardBridgeAssignmentMutation(
+  peer: AuthenticatedBridgePeer,
+  row: BridgeAssignmentRowLike,
+): RouteResponse | null {
+  if (peer.role !== "host" && row.holderPeerId !== peer.peerId) {
+    return bridgeError(
+      403,
+      "clm_bridge_forbidden",
+      "Only the assigned holder congregation or hall host can modify this assignment.",
+    );
+  }
+  if (row.status === "recorded" || row.status === "cancelled") {
+    return bridgeError(
+      409,
+      "bridge_assignment_closed",
+      `Bridge assignment is ${row.status} and cannot be modified.`,
+      {
+        status: row.status,
+        current: serializeAssignmentRow(row),
+      },
+    );
+  }
+  return null;
 }
 
 export function maxIsoWatermark(values: string[]): string {
@@ -303,17 +397,22 @@ export type LoadAssignmentForMutationResult =
 
 export async function loadAssignmentForMutation(
   db: Db,
-  hallUid: string,
+  peer: AuthenticatedBridgePeer,
   bridgeAssignmentId: string,
   expectedVersion: number,
 ): Promise<LoadAssignmentForMutationResult> {
   const rows = await db.system.hall_bridge_assignments.list({
-    where: { bridgeAssignmentId },
+    where: { hallUid: peer.hallUid, bridgeAssignmentId },
     limit: 1,
   });
   const row = rows[0];
-  if (!row || row.hallUid !== hallUid) {
+  if (!row || row.hallUid !== peer.hallUid) {
     return { ok: false, error: bridgeError(404, "not_found", "Bridge assignment not found.") };
+  }
+
+  const guardError = guardBridgeAssignmentMutation(peer, row);
+  if (guardError) {
+    return { ok: false, error: guardError };
   }
 
   if (expectedVersion > 0 && row.rowVersion > expectedVersion) {
@@ -331,6 +430,10 @@ export async function loadAssignmentForMutation(
   return { ok: true, row };
 }
 
+const BRIDGE_DUTIES_LIMIT = 500;
+const BRIDGE_CARDS_LIMIT = 200;
+const BRIDGE_ASSIGNMENTS_LIMIT = 500;
+
 export interface LoadBridgeCollectionsOptions {
   ordered?: boolean;
   since?: string;
@@ -343,6 +446,48 @@ export interface BridgeCollectionsResult {
   watermark: string;
 }
 
+async function loadBridgeChangeRows(db: Db, hallUid: string, since: string) {
+  if (since !== "") {
+    const [dutyRowsRaw, cardRowsRaw, assignmentRowsRaw] = await Promise.all([
+      db.system.hall_bridge_duties.list({
+        where: { hallUid, updatedAtIso: { gt: since } },
+        orderBy: { updatedAtIso: "asc" },
+        limit: BRIDGE_DUTIES_LIMIT + 1,
+      }),
+      db.system.hall_bridge_cards.list({
+        where: { hallUid, updatedAtIso: { gt: since } },
+        orderBy: { updatedAtIso: "asc" },
+        limit: BRIDGE_CARDS_LIMIT + 1,
+      }),
+      db.system.hall_bridge_assignments.list({
+        where: { hallUid, updatedAtIso: { gt: since } },
+        orderBy: { updatedAtIso: "asc" },
+        limit: BRIDGE_ASSIGNMENTS_LIMIT + 1,
+      }),
+    ]);
+    return { dutyRowsRaw, cardRowsRaw, assignmentRowsRaw };
+  }
+
+  const [dutyRowsRaw, cardRowsRaw, assignmentRowsRaw] = await Promise.all([
+    db.system.hall_bridge_duties.list({
+      where: { hallUid },
+      orderBy: { updatedAtIso: "asc" },
+      limit: BRIDGE_DUTIES_LIMIT + 1,
+    }),
+    db.system.hall_bridge_cards.list({
+      where: { hallUid },
+      orderBy: { updatedAtIso: "asc" },
+      limit: BRIDGE_CARDS_LIMIT + 1,
+    }),
+    db.system.hall_bridge_assignments.list({
+      where: { hallUid },
+      orderBy: { updatedAtIso: "asc" },
+      limit: BRIDGE_ASSIGNMENTS_LIMIT + 1,
+    }),
+  ]);
+  return { dutyRowsRaw, cardRowsRaw, assignmentRowsRaw };
+}
+
 export async function loadBridgeCollections(
   db: Db,
   hallUid: string,
@@ -351,49 +496,134 @@ export async function loadBridgeCollections(
   const ordered = options?.ordered === true;
   const since = options?.since ?? "";
 
-  const [dutyRows, cardRows, assignmentRows] = await Promise.all([
-    ordered
-      ? db.system.hall_bridge_duties.list({ where: { hallUid }, orderBy: { weekStart: "asc" }, limit: 500 })
-      : db.system.hall_bridge_duties.list({ where: { hallUid }, limit: 500 }),
-    ordered
-      ? db.system.hall_bridge_cards.list({ where: { hallUid }, orderBy: { sortOrder: "asc" }, limit: 200 })
-      : db.system.hall_bridge_cards.list({ where: { hallUid }, limit: 200 }),
-    ordered
-      ? db.system.hall_bridge_assignments.list({ where: { hallUid }, orderBy: { scheduledMonth: "desc" }, limit: 500 })
-      : db.system.hall_bridge_assignments.list({ where: { hallUid }, limit: 500 }),
-  ]);
+  if (ordered) {
+    const [dutyRows, cardRows, assignmentRows] = await Promise.all([
+      db.system.hall_bridge_duties.list({
+        where: { hallUid },
+        orderBy: { weekStart: "asc" },
+        limit: BRIDGE_DUTIES_LIMIT,
+      }),
+      db.system.hall_bridge_cards.list({
+        where: { hallUid },
+        orderBy: { sortOrder: "asc" },
+        limit: BRIDGE_CARDS_LIMIT,
+      }),
+      db.system.hall_bridge_assignments.list({
+        where: { hallUid },
+        orderBy: { scheduledMonth: "desc" },
+        limit: BRIDGE_ASSIGNMENTS_LIMIT,
+      }),
+    ]);
+
+    const timestamps: string[] = [];
+    const hallDuties: BridgeDutyPayload[] = [];
+    for (let i = 0; i < dutyRows.length; i += 1) {
+      const row = dutyRows[i];
+      if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+      timestamps.push(row.updatedAtIso);
+      hallDuties.push(serializeDutyRow(row));
+    }
+
+    const maintenanceCards: BridgeCardPayload[] = [];
+    for (let i = 0; i < cardRows.length; i += 1) {
+      const row = cardRows[i];
+      if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+      timestamps.push(row.updatedAtIso);
+      maintenanceCards.push(serializeCardRow(row));
+    }
+
+    const maintenanceAssignments: BridgeAssignmentPayload[] = [];
+    for (let i = 0; i < assignmentRows.length; i += 1) {
+      const row = assignmentRows[i];
+      if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+      timestamps.push(row.updatedAtIso);
+      maintenanceAssignments.push(serializeAssignmentRow(row));
+    }
+
+    const watermark =
+      timestamps.length > 0
+        ? maxIsoWatermark(timestamps)
+        : since !== ""
+          ? since
+          : new Date().toISOString();
+
+    return { hallDuties, maintenanceCards, maintenanceAssignments, watermark };
+  }
+
+  const { dutyRowsRaw, cardRowsRaw, assignmentRowsRaw } = await loadBridgeChangeRows(
+    db,
+    hallUid,
+    since,
+  );
+
+  const dutiesTruncated = dutyRowsRaw.length > BRIDGE_DUTIES_LIMIT;
+  const dutyLimit = dutiesTruncated ? BRIDGE_DUTIES_LIMIT : dutyRowsRaw.length;
+
+  const cardsTruncated = cardRowsRaw.length > BRIDGE_CARDS_LIMIT;
+  const cardLimit = cardsTruncated ? BRIDGE_CARDS_LIMIT : cardRowsRaw.length;
+
+  const assignmentsTruncated = assignmentRowsRaw.length > BRIDGE_ASSIGNMENTS_LIMIT;
+  const assignmentLimit = assignmentsTruncated
+    ? BRIDGE_ASSIGNMENTS_LIMIT
+    : assignmentRowsRaw.length;
 
   const timestamps: string[] = [];
   const hallDuties: BridgeDutyPayload[] = [];
-  for (let i = 0; i < dutyRows.length; i += 1) {
-    const row = dutyRows[i];
+  let lastDutyUpdatedAt = "";
+  for (let i = 0; i < dutyLimit; i += 1) {
+    const row = dutyRowsRaw[i];
     if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+    lastDutyUpdatedAt = row.updatedAtIso;
     timestamps.push(row.updatedAtIso);
     hallDuties.push(serializeDutyRow(row));
   }
 
   const maintenanceCards: BridgeCardPayload[] = [];
-  for (let i = 0; i < cardRows.length; i += 1) {
-    const row = cardRows[i];
+  let lastCardUpdatedAt = "";
+  for (let i = 0; i < cardLimit; i += 1) {
+    const row = cardRowsRaw[i];
     if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+    lastCardUpdatedAt = row.updatedAtIso;
     timestamps.push(row.updatedAtIso);
     maintenanceCards.push(serializeCardRow(row));
   }
 
   const maintenanceAssignments: BridgeAssignmentPayload[] = [];
-  for (let i = 0; i < assignmentRows.length; i += 1) {
-    const row = assignmentRows[i];
+  let lastAssignmentUpdatedAt = "";
+  for (let i = 0; i < assignmentLimit; i += 1) {
+    const row = assignmentRowsRaw[i];
     if (!row || (since !== "" && row.updatedAtIso <= since)) continue;
+    lastAssignmentUpdatedAt = row.updatedAtIso;
     timestamps.push(row.updatedAtIso);
     maintenanceAssignments.push(serializeAssignmentRow(row));
   }
 
-  const watermark =
-    timestamps.length > 0
-      ? maxIsoWatermark(timestamps)
-      : since !== ""
-        ? since
-        : new Date().toISOString();
+  let watermark = "";
+  if (timestamps.length > 0) {
+    watermark = maxIsoWatermark(timestamps);
+  } else if (since !== "") {
+    watermark = since;
+  } else {
+    watermark = new Date().toISOString();
+  }
+
+  let clampBoundary = "";
+  if (dutiesTruncated && lastDutyUpdatedAt !== "") {
+    clampBoundary = lastDutyUpdatedAt;
+  }
+  if (cardsTruncated && lastCardUpdatedAt !== "") {
+    if (clampBoundary === "" || lastCardUpdatedAt < clampBoundary) {
+      clampBoundary = lastCardUpdatedAt;
+    }
+  }
+  if (assignmentsTruncated && lastAssignmentUpdatedAt !== "") {
+    if (clampBoundary === "" || lastAssignmentUpdatedAt < clampBoundary) {
+      clampBoundary = lastAssignmentUpdatedAt;
+    }
+  }
+  if (clampBoundary !== "" && clampBoundary < watermark) {
+    watermark = clampBoundary;
+  }
 
   return { hallDuties, maintenanceCards, maintenanceAssignments, watermark };
 }

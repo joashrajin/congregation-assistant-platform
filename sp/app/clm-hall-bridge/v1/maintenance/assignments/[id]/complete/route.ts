@@ -34,7 +34,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return bridgeError(400, "invalid_request", "completedDate (YYYY-MM-DD) is required.");
   }
 
-  const loaded = await loadAssignmentForMutation(db, peer.hallUid, bridgeAssignmentId, expectedVersion);
+  const loaded = await loadAssignmentForMutation(db, peer, bridgeAssignmentId, expectedVersion);
   if (!loaded.ok) return loaded.error!;
   const row = loaded.row!;
 

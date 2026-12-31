@@ -236,12 +236,33 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                   {app.applicantName} ({app.applicantRole}) · {app.applicantEmail} · submitted{" "}
                   {app.createdAt}
                 </p>
-                <form action={resendApplicationVerification}>
-                  <input type="hidden" name="applicationId" value={String(app.id)} />
-                  <button className="button button-secondary button-full" type="submit">
-                    Resend verification email
-                  </button>
-                </form>
+                <div className="decision-row">
+                  <form action={resendApplicationVerification}>
+                    <input type="hidden" name="applicationId" value={String(app.id)} />
+                    <button className="button button-secondary button-full" type="submit">
+                      Resend verification email
+                    </button>
+                  </form>
+
+                  <form action={reviewApplication}>
+                    <input type="hidden" name="applicationId" value={String(app.id)} />
+                    <input type="hidden" name="decision" value="decline" />
+                    <div className="field">
+                      <label htmlFor={`note-decline-unverified-${app.id}`}>
+                        Decline note (optional)
+                      </label>
+                      <input
+                        id={`note-decline-unverified-${app.id}`}
+                        name="decisionNote"
+                        type="text"
+                        maxLength={600}
+                      />
+                    </div>
+                    <button className="button button-danger button-full" type="submit">
+                      Decline
+                    </button>
+                  </form>
+                </div>
               </article>
             ))}
           </div>

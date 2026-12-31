@@ -1,3 +1,4 @@
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
 import {
@@ -42,27 +43,13 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
         backend. One-time codes are stored only as keyed HMAC-SHA256 digests.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="devices" />
 
       <section className="section">
         <h2>Server address</h2>
-        <div className="mono-box">{mobileServerUrl}</div>
+        <div className="mono-box" tabIndex={0} role="region" aria-label="Mobile API server address">
+          {mobileServerUrl}
+        </div>
         <p className="eyebrow-note">
           Android pairing accepts any HTTPS URL ending in <code>/clm-mobile/v1</code> with contract
           version <code>2</code> and canonical P-256 device keys.
@@ -93,11 +80,17 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
           <details className="qr-details">
             <summary>Manual setup details (code &amp; JSON payload)</summary>
             <p className="eyebrow-note">Server address:</p>
-            <div className="mono-box">{pairState.result.serverUrl}</div>
+            <div className="mono-box" tabIndex={0} role="region" aria-label="Pairing server address">
+              {pairState.result.serverUrl}
+            </div>
             <p className="eyebrow-note">43-character pairing code:</p>
-            <div className="mono-box">{pairState.result.pairingCode}</div>
+            <div className="mono-box" tabIndex={0} role="region" aria-label="43-character pairing code">
+              {pairState.result.pairingCode}
+            </div>
             <p className="eyebrow-note">QR payload JSON (contract v2):</p>
-            <div className="mono-box">{pairState.result.qrPayload}</div>
+            <div className="mono-box" tabIndex={0} role="region" aria-label="QR payload JSON (contract v2)">
+              {pairState.result.qrPayload}
+            </div>
           </details>
         </section>
       )}

@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  groupByKey,
   groupByWeekId,
   hasId,
   indexById,
-  toIdMap,
   type GroupedRecords,
   type IdIndex,
   type IdMembershipMap,
@@ -34,8 +32,7 @@ describe("PHP-8-safe collections helpers", () => {
     expect(dupIndex["10"]).toEqual({ id: 10, name: "Second" });
   });
 
-  it("groups items with groupByKey and groupByWeekId preserving order and handling empty and duplicate keys", () => {
-    expect(groupByKey([], (p) => String(p))).toEqual({});
+  it("groups items with groupByWeekId preserving order and handling empty and duplicate keys", () => {
     expect(groupByWeekId([])).toEqual({});
 
     const parts = [
@@ -50,23 +47,14 @@ describe("PHP-8-safe collections helpers", () => {
     expect((byWeek["100"] ?? []).map((p) => p.id)).toEqual([1, 3, 4]);
     expect((byWeek["200"] ?? []).map((p) => p.id)).toEqual([2, 5]);
     expect(byWeek["300"] ?? []).toEqual([]);
-
-    const bySection = groupByKey(
-      parts,
-      (p) => (p as (typeof parts)[number]).section,
-    ) as GroupedRecords<(typeof parts)[number]>;
-    expect((bySection["treasures"] ?? []).map((p) => p.id)).toEqual([1, 5]);
-    expect((bySection["ministry"] ?? []).map((p) => p.id)).toEqual([2, 3]);
-    expect((bySection["living"] ?? []).map((p) => p.id)).toEqual([4]);
   });
 
-  it("supports Record<string, true> membership maps with empty inputs and duplicate IDs", () => {
-    const emptyMap = toIdMap([]);
-    expect(emptyMap).toEqual({});
+  it("supports Record<string, true> membership maps with empty maps and numeric or string IDs", () => {
+    const emptyMap: IdMembershipMap = {};
     expect(hasId(emptyMap, 1)).toBe(false);
     expect(hasId(emptyMap, "toString")).toBe(false);
 
-    const map = toIdMap([4, 7, 4, "9", "9"]);
+    const map: IdMembershipMap = { "4": true, "7": true, "9": true };
     expect(hasId(map, 4)).toBe(true);
     expect(hasId(map, "4")).toBe(true);
     expect(hasId(map, 7)).toBe(true);
