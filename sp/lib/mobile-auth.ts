@@ -5,7 +5,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { hashOpaqueToken } from "./crypto";
+import { generateOpaqueToken, hashOpaqueToken } from "./crypto";
 
 export const PAIRING_CONTRACT_VERSION = 2;
 export const MOBILE_NEVER_EXPIRES = "9999-12-31 23:59:59";
@@ -237,11 +237,7 @@ export function roleLabelForRole(role: string): string {
 }
 
 export function generateMobileToken(): string {
-  return randomBytes(32).toString("base64url") as string;
-}
-
-export function generateInboxVersionToken(): string {
-  return randomBytes(32).toString("hex") as string;
+  return generateOpaqueToken();
 }
 
 export function defaultPlanForParticipant(

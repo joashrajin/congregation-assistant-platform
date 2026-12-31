@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { constantTimeEqualHex, readConfiguredKeys } from "../../../../lib/crypto";
+import { constantTimeEqualHex, readValidConfiguredKeys } from "../../../../lib/crypto";
 import {
   MOBILE_ACCESS_TTL_MS,
   MOBILE_NEVER_EXPIRES,
@@ -21,8 +21,8 @@ import { mobileError, mobileJson, parseJsonObject } from "../../../../lib/mobile
 export const access = "anyone";
 
 export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const keys = readConfiguredKeys();
-  if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+  const keys = readValidConfiguredKeys();
+  if (!keys) {
     return mobileError(503, "mobile_unavailable", "Mobile pairing keys are not configured.");
   }
 

@@ -7,26 +7,21 @@ import {
   generateMobileToken,
   hashMobileSecret,
 } from "../../../../../lib/mobile-auth";
-import { authenticateMobileRequest, mobileJson } from "../../../../../lib/mobile-http";
+import { mobileJson, requireMobileAuth } from "../../../../../lib/mobile-http";
 
 export const access = "anyone";
 
 export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "POST",
     routePath: "/clm-mobile/v1/token/refresh",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
-    requiredScopes: [],
     isRefresh: true,
     skipLastSeenUpdate: true,
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileJson(401, { code: "clm_mobile_auth_failed", message: "Unauthorized", data: { status: 401 } });
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   const now = new Date();
   const accessEndDate = new Date(now.getTime() + MOBILE_ACCESS_TTL_MS);

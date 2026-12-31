@@ -1,31 +1,26 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
-  indexById,
-  type IdIndex,
-  type IndexedParticipant,
-} from "../../../../lib/collections";
-import {
   formatMobileDateTime,
   parseMobileDateTimeMs,
 } from "../../../../lib/mobile-auth";
-import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../lib/mobile-http";
+import { mobileError, mobileJson, requireMobileAuth } from "../../../../lib/mobile-http";
+import {
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../../../../lib/participant-lookup";
 
 export const access = "anyone";
 
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/devices",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["schedule:read", "session:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   if (device.mode !== "admin") {
     return mobileError(
@@ -40,8 +35,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.participants.list({ limit: 500 }),
   ]);
 
-  const participantsById = indexById(allParticipants) as IdIndex<IndexedParticipant>;
-
+  const participantsById = indexParticipantsById(allParticipants);
   const nowMs = Date.now();
   const out: unknown[] = [];
   for (let i = 0; i < deviceRows.length; i += 1) {
@@ -66,8 +60,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       }
     }
 
-    const participant = participantsById[String(row.participantId)] ?? null;
-    const participantName = participant ? participant.displayName : null;
+    const participantName = lookupParticipantDisplayName(participantsById, row.participantId);
     const isAdmin = row.mode === "admin";
     out.push({
       id: row.deviceUid,

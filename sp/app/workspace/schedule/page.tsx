@@ -1,10 +1,9 @@
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
-  indexById,
-  type IdIndex,
-  type IndexedParticipant,
-} from "../../../lib/collections";
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../../../lib/participant-lookup";
 import {
   addMeetingPart,
   assignMeetingPart,
@@ -84,13 +83,7 @@ export default async function WorkspaceSchedulePage({
       })
     : [];
 
-  const participantsById = indexById(participants) as IdIndex<IndexedParticipant>;
-
-  const lookupName = (participantId: number): string => {
-    const participant = participantsById[String(participantId)];
-    return participant ? participant.displayName : "Assigned";
-  };
-
+  const participantsById = indexParticipantsById(participants);
   return (
     <>
       <h1>Meeting schedule</h1>
@@ -214,7 +207,10 @@ export default async function WorkspaceSchedulePage({
                 {weekParts.map((part) => {
                   const currentName =
                     part.assignedParticipantId !== null
-                      ? lookupName(part.assignedParticipantId)
+                      ? (lookupParticipantDisplayName(
+                          participantsById,
+                          part.assignedParticipantId,
+                        ) ?? "Assigned")
                       : "Unassigned";
                   const showAssistant =
                     part.requiresAssistant || part.assistantParticipantId !== null;

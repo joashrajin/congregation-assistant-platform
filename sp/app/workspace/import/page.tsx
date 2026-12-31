@@ -111,6 +111,15 @@ export default function WorkspaceImportPage(_props: PageProps) {
               {previewState.result.adminDevicesToUpdate}.
             </p>
           )}
+          {previewState.result.devicesSkippedRevoked > 0 && (
+            <div className="notice notice-warn">
+              <p>
+                {previewState.result.devicesSkippedRevoked} previously revoked device(s) in this
+                backup will be skipped and remain disconnected. Issue a new pairing code if you
+                want to reconnect a revoked phone.
+              </p>
+            </div>
+          )}
           {previewState.result.deferredModules.length > 0 && (
             <div className="section">
               <h4>Legacy modules not yet imported on this platform</h4>
@@ -141,6 +150,12 @@ export default function WorkspaceImportPage(_props: PageProps) {
             {applyState.result.partsCreated} / ~{applyState.result.partsUpdated} · Devices: +
             {applyState.result.devicesCreated} / ~{applyState.result.devicesUpdated}.
           </p>
+          {applyState.result.devicesSkippedRevoked > 0 && (
+            <p className="eyebrow-note">
+              {applyState.result.devicesSkippedRevoked} previously revoked device(s) were skipped
+              and remain disconnected. Issue a new pairing code to reconnect a revoked phone.
+            </p>
+          )}
           {applyState.result.deferredModules.length > 0 && (
             <p className="eyebrow-note">
               Deferred modules remaining on WordPress:{" "}

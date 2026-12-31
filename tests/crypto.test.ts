@@ -7,6 +7,7 @@ import {
   encryptEnvelope,
   generateOpaqueToken,
   hashOpaqueToken,
+  readValidConfiguredKeys,
   runCryptoSelfTest,
 } from "../sp/lib/crypto";
 
@@ -140,5 +141,53 @@ describe("crypto envelope and token helpers", () => {
     expect(constantTimeEqualHex(digestA1, digestA2.toUpperCase())).toBe(true);
     expect(constantTimeEqualHex(digestA1, digestB)).toBe(false);
     expect(constantTimeEqualHex(digestA1, "short")).toBe(false);
+  });
+
+  it("readValidConfiguredKeys returns both buffers only when distinct and valid", () => {
+    const dataBuf = randomBytes(32);
+    const tokenBuf = randomBytes(32);
+    process.env.CLM_DATA_KEY = dataBuf.toString("hex");
+    process.env.CLM_TOKEN_KEY = tokenBuf.toString("hex");
+
+    const valid = readValidConfiguredKeys();
+    expect(valid).not.toBeNull();
+    expect(valid?.dataKey.equals(dataBuf)).toBe(true);
+    expect(valid?.tokenKey.equals(tokenBuf)).toBe(true);
+
+    delete process.env.CLM_DATA_KEY;
+    expect(readValidConfiguredKeys()).toBeNull();
+
+    process.env.CLM_DATA_KEY = dataBuf.toString("hex");
+    delete process.env.CLM_TOKEN_KEY;
+    expect(readValidConfiguredKeys()).toBeNull();
+
+    process.env.CLM_DATA_KEY = "not-a-valid-key";
+    process.env.CLM_TOKEN_KEY = tokenBuf.toString("hex");
+    expect(readValidConfiguredKeys()).toBeNull();
+
+    process.env.CLM_DATA_KEY = dataBuf.toString("hex");
+    process.env.CLM_TOKEN_KEY = "not-a-valid-key";
+    expect(readValidConfiguredKeys()).toBeNull();
+
+    const same = dataBuf.toString("hex");
+    process.env.CLM_DATA_KEY = same;
+    process.env.CLM_TOKEN_KEY = same;
+    expect(readValidConfiguredKeys()).toBeNull();
+  });
+
+  it("rejects non-32-byte override buffers with key-specific error messages", () => {
+    const shortKey = randomBytes(16);
+    const ctx = { purpose: "application-note", recordId: "42" };
+    const sealed = encryptEnvelope("private payload", ctx);
+
+    expect(() => encryptEnvelope("private payload", ctx, shortKey)).toThrow(
+      "crypto_key_invalid: CLM_DATA_KEY must be 32 bytes.",
+    );
+    expect(() => decryptEnvelope(sealed, ctx, shortKey)).toThrow(
+      "crypto_key_invalid: CLM_DATA_KEY must be 32 bytes.",
+    );
+    expect(() => hashOpaqueToken("tok", shortKey)).toThrow(
+      "crypto_key_invalid: CLM_TOKEN_KEY must be 32 bytes.",
+    );
   });
 });

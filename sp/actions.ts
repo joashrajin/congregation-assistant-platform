@@ -6,7 +6,7 @@ import {
   constantTimeEqualHex,
   generateOpaqueToken,
   hashOpaqueToken,
-  readConfiguredKeys,
+  readValidConfiguredKeys,
   runCryptoSelfTest,
 } from "./lib/crypto";
 import { validateApplicationSubmission } from "./lib/validation";
@@ -68,8 +68,8 @@ export const submitApplication = mutation(
       );
     }
 
-    const keys = readConfiguredKeys();
-    if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+    const keys = readValidConfiguredKeys();
+    if (!keys) {
       throw new HttpError(
         503,
         "verification_unavailable",
@@ -186,8 +186,8 @@ export const verifyApplicationEmail = mutation(
       throw new HttpError(400, "invalid_token", "Enter the verification token from your email.", "/token");
     }
 
-    const keys = readConfiguredKeys();
-    if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+    const keys = readValidConfiguredKeys();
+    if (!keys) {
       throw new HttpError(
         503,
         "verification_unavailable",
@@ -387,8 +387,8 @@ export const resendApplicationVerification = mutation(
       );
     }
 
-    const keys = readConfiguredKeys();
-    if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+    const keys = readValidConfiguredKeys();
+    if (!keys) {
       throw new HttpError(
         503,
         "verification_unavailable",

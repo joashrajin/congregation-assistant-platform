@@ -2,6 +2,25 @@ import { createSign, generateKeyPairSync, randomBytes as realRandomBytes } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db, RouteRequest, RouteResponse } from "spacepress/server";
 
+function asJsonResponse(res: RouteResponse): {
+  status?: number;
+  headers?: Record<string, string>;
+  body?: string;
+} {
+  if ("body" in res && typeof res.body === "string") {
+    return res;
+  }
+  throw new Error("Expected JSON object RouteResponse");
+}
+
+function makeQueryParams(params: Record<string, string | null | undefined>) {
+  return {
+    get(name: string): string | null | undefined {
+      return params[name];
+    },
+  };
+}
+
 function parseResponseBody(res: RouteResponse | null | undefined): Record<string, unknown> {
   if (!res || !("body" in res) || typeof res.body !== "string") {
     return {};
@@ -29,10 +48,17 @@ vi.mock("node:crypto", async (importOriginal) => {
 import {
   MOBILE_LAST_SEEN_THROTTLE_MS,
   MOBILE_NONCE_PRUNE_BATCH_SIZE,
+  MOBILE_SECURITY_HEADERS,
+  type MobileAuthResult,
   authenticateMobileRequest,
+  buildMobileTerminology,
+  parseMobileDateRange,
   pruneExpiredMobileNonces,
+  requireMobileAuth,
+  resolveMobileAuthResult,
 } from "../sp/lib/mobile-http";
 import {
+  MOBILE_NEVER_EXPIRES,
   MOBILE_NEVER_EXPIRES_ISO,
   buildCanonicalRequest,
   hashMobileSecret,
@@ -40,6 +66,183 @@ import {
 import { POST as tokenRefreshPost } from "../sp/app/clm-mobile/v1/token/refresh/route";
 import { POST as disconnectPost } from "../sp/app/clm-mobile/v1/disconnect/route";
 import { GET as scheduleGet } from "../sp/app/clm-mobile/v1/schedule/route";
+
+describe("parseMobileDateRange", () => {
+  const fixedNowMs = Date.parse("2026-06-01T12:00:00.000Z");
+
+  it("defaults to today and 90 days ahead from a single timestamp", () => {
+    const result = parseMobileDateRange(makeQueryParams({}), fixedNowMs);
+    expect(result).toEqual({
+      ok: true,
+      range: {
+        today: "2026-06-01",
+        fromDate: "2026-06-01",
+        toDate: "2026-08-30",
+      },
+      error: null,
+    });
+  });
+
+  it("computes today and 90-day end date consistently at the end of a UTC day", () => {
+    const endOfDayMs = Date.parse("2026-06-01T23:59:59.999Z");
+    const result = parseMobileDateRange(makeQueryParams({}), endOfDayMs);
+    expect(result).toEqual({
+      ok: true,
+      range: {
+        today: "2026-06-01",
+        fromDate: "2026-06-01",
+        toDate: "2026-08-30",
+      },
+      error: null,
+    });
+  });
+
+  it("trims whitespace around explicit from and to parameters", () => {
+    const result = parseMobileDateRange(
+      makeQueryParams({ from: "  2026-07-01 \t", to: "\n 2026-07-31  " }),
+      fixedNowMs,
+    );
+    expect(result).toEqual({
+      ok: true,
+      range: {
+        today: "2026-06-01",
+        fromDate: "2026-07-01",
+        toDate: "2026-07-31",
+      },
+      error: null,
+    });
+  });
+
+  it("treats blank whitespace parameters as missing and applies defaults", () => {
+    const result = parseMobileDateRange(
+      makeQueryParams({ from: "   ", to: "\t  " }),
+      fixedNowMs,
+    );
+    expect(result).toEqual({
+      ok: true,
+      range: {
+        today: "2026-06-01",
+        fromDate: "2026-06-01",
+        toDate: "2026-08-30",
+      },
+      error: null,
+    });
+  });
+
+  it("allows partial date parameters and equal from/to dates", () => {
+    const onlyFrom = parseMobileDateRange(
+      makeQueryParams({ from: "2026-06-15" }),
+      fixedNowMs,
+    );
+    expect(onlyFrom).toEqual({
+      ok: true,
+      range: {
+        today: "2026-06-01",
+        fromDate: "2026-06-15",
+        toDate: "2026-08-30",
+      },
+      error: null,
+    });
+
+    const sameDay = parseMobileDateRange(
+      makeQueryParams({ from: "2026-06-15", to: "2026-06-15" }),
+      fixedNowMs,
+    );
+    expect(sameDay).toEqual({
+      ok: true,
+      range: {
+        today: "2026-06-01",
+        fromDate: "2026-06-15",
+        toDate: "2026-06-15",
+      },
+      error: null,
+    });
+  });
+
+  it("returns HTTP 400 clm_invalid_date_range for invalid ISO dates", () => {
+    const invalidInputs = [
+      { from: "2026-6-1", to: "2026-07-01" },
+      { from: "not-a-date", to: "2026-07-01" },
+      { from: "2026-06-01", to: "2026-13-01" },
+      { from: "2026-06-01", to: "2026/07/01" },
+    ];
+
+    for (const input of invalidInputs) {
+      const result = parseMobileDateRange(makeQueryParams(input), fixedNowMs);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.range).toBeNull();
+        const response = asJsonResponse(result.error);
+        expect(response.status).toBe(400);
+        expect(response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+        expect(JSON.parse(response.body ?? "")).toEqual({
+          code: "clm_invalid_date_range",
+          message: "from and to must be valid YYYY-MM-DD dates with from <= to.",
+          data: { status: 400 },
+        });
+      }
+    }
+  });
+
+  it("returns HTTP 400 clm_invalid_date_range for inverted ranges", () => {
+    const invertedCases = [
+      { from: "2026-08-01", to: "2026-07-31" },
+      { to: "2026-05-31" }, // default from (2026-06-01) > to
+      { from: "2026-09-01" }, // from > default to (2026-08-30)
+    ];
+
+    for (const input of invertedCases) {
+      const result = parseMobileDateRange(makeQueryParams(input), fixedNowMs);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.range).toBeNull();
+        const response = asJsonResponse(result.error);
+        expect(response.status).toBe(400);
+        expect(JSON.parse(response.body ?? "")).toEqual({
+          code: "clm_invalid_date_range",
+          message: "from and to must be valid YYYY-MM-DD dates with from <= to.",
+          data: { status: 400 },
+        });
+      }
+    }
+  });
+});
+
+describe("buildMobileTerminology", () => {
+  it("returns default terminology when workspace_settings is missing", () => {
+    const expected = {
+      midweekMeetingDay: "thursday",
+      midweekMeetingDayLabel: "Thursday",
+      midweekMeetingLabel: "Thursday meeting",
+      weekendMeetingDay: "sunday",
+      weekendMeetingDayLabel: "Sunday",
+      weekendMeetingLabel: "Sunday meeting",
+      publicTalkLabel: "Public talk",
+    };
+
+    expect(buildMobileTerminology(undefined)).toEqual(expected);
+    expect(buildMobileTerminology(null)).toEqual(expected);
+    expect(buildMobileTerminology()).toEqual(expected);
+  });
+
+  it("formats custom workspace_settings labels into the 7-field terminology payload", () => {
+    expect(
+      buildMobileTerminology({
+        midweekMeetingDay: "tuesday",
+        weekendMeetingDay: "saturday",
+        publicTalkLabel: "Bible discourse",
+      }),
+    ).toEqual({
+      midweekMeetingDay: "tuesday",
+      midweekMeetingDayLabel: "Tuesday",
+      midweekMeetingLabel: "Tuesday meeting",
+      weekendMeetingDay: "saturday",
+      weekendMeetingDayLabel: "Saturday",
+      weekendMeetingLabel: "Saturday meeting",
+      publicTalkLabel: "Bible discourse",
+    });
+  });
+});
 
 class MockHttpError extends Error {
   readonly status: number;
@@ -759,5 +962,231 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
       requiredScopes: ["schedule:read"],
     });
     expect(resilientRes.ok).toBe(true);
+  });
+});
+
+describe("requireMobileAuth", () => {
+  const originalDataKey = process.env.CLM_DATA_KEY;
+  const originalTokenKey = process.env.CLM_TOKEN_KEY;
+  const dataKey = realRandomBytes(32);
+  const tokenKey = realRandomBytes(32);
+
+  beforeEach(() => {
+    process.env.CLM_DATA_KEY = dataKey.toString("base64");
+    process.env.CLM_TOKEN_KEY = tokenKey.toString("base64");
+    mockState.nextPruneRoll = 200;
+  });
+
+  afterEach(() => {
+    mockState.nextPruneRoll = null;
+    if (originalDataKey === undefined) {
+      delete process.env.CLM_DATA_KEY;
+    } else {
+      process.env.CLM_DATA_KEY = originalDataKey;
+    }
+    if (originalTokenKey === undefined) {
+      delete process.env.CLM_TOKEN_KEY;
+    } else {
+      process.env.CLM_TOKEN_KEY = originalTokenKey;
+    }
+  });
+
+  it("returns ok with authenticated device on valid signed request", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/assignments",
+      scopes: ["assignments:self", "schedule:read"],
+      queryEntries: [["from", "2026-12-01"]],
+      lastSeenAt: null,
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const result = await requireMobileAuth(
+      { headers: fixture.headers, query: fixture.query, body: fixture.body },
+      mock.db,
+      {
+        method: "GET",
+        routePath: "/clm-mobile/v1/assignments",
+        requiredScopes: ["assignments:self"],
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.device.deviceRowId).toBe(10);
+      expect(result.device.deviceUid).toBe("dev_test_001");
+      expect(result.device.participantUid).toBe("prt_test_042");
+      expect(result.device.participantDisplayName).toBe("Test Publisher");
+      expect(result.device.scopes).toEqual(["assignments:self", "schedule:read"]);
+      expect(result.device.refreshExpiresAt).toBe(MOBILE_NEVER_EXPIRES);
+    }
+    expect(mock.nonces).toHaveLength(1);
+    expect(mock.getDeviceUpdateCalls()).toBe(1);
+  });
+
+  it("returns 403 clm_mobile_scope_denied when device lacks required scopes", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "PUT",
+      routePath: "/clm-mobile/v1/assignment-slots",
+      scopes: ["assignments:self"],
+      body: '{"meetingPartId":"p1"}',
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const result = await requireMobileAuth(
+      { headers: fixture.headers, query: fixture.query, body: fixture.body },
+      mock.db,
+      {
+        method: "PUT",
+        routePath: "/clm-mobile/v1/assignment-slots",
+        requiredScopes: ["schedule:swap"],
+      },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      expect(result.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(result.response)).toEqual({
+        code: "clm_mobile_scope_denied",
+        message: "This device does not have permission for this action.",
+        data: { status: 403 },
+      });
+    }
+  });
+
+  it("authenticates refresh tokens when isRefresh is true and forwards skipLastSeenUpdate", async () => {
+    const refreshFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "POST",
+      routePath: "/clm-mobile/v1/token/refresh",
+      isRefresh: true,
+      scopes: [],
+      lastSeenAt: null,
+    });
+    const refreshMock = makeMockDb({
+      devices: [refreshFixture.device],
+      participants: [refreshFixture.participant],
+    });
+
+    const refreshResult = await requireMobileAuth(
+      { headers: refreshFixture.headers, query: refreshFixture.query, body: refreshFixture.body },
+      refreshMock.db,
+      {
+        method: "POST",
+        routePath: "/clm-mobile/v1/token/refresh",
+        isRefresh: true,
+        skipLastSeenUpdate: true,
+      },
+    );
+
+    expect(refreshResult.ok).toBe(true);
+    if (refreshResult.ok) {
+      expect(refreshResult.device.deviceUid).toBe("dev_test_001");
+    }
+    expect(refreshMock.getDeviceUpdateCalls()).toBe(0);
+
+    const accessOnRefreshFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "POST",
+      routePath: "/clm-mobile/v1/token/refresh",
+      isRefresh: false,
+      scopes: [],
+    });
+    const accessMock = makeMockDb({
+      devices: [accessOnRefreshFixture.device],
+      participants: [accessOnRefreshFixture.participant],
+    });
+    const rejected = await requireMobileAuth(
+      {
+        headers: accessOnRefreshFixture.headers,
+        query: accessOnRefreshFixture.query,
+        body: accessOnRefreshFixture.body,
+      },
+      accessMock.db,
+      {
+        method: "POST",
+        routePath: "/clm-mobile/v1/token/refresh",
+        isRefresh: true,
+      },
+    );
+
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) {
+      expect(rejected.response.status).toBe(401);
+      expect(rejected.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(rejected.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Mobile authentication failed.",
+        data: { status: 401 },
+      });
+    }
+  });
+
+  it("returns 401 response on missing auth headers and on the 401 fallback path", async () => {
+    const mock = makeMockDb({});
+    const missingAuthResult = await requireMobileAuth(
+      {
+        headers: {},
+        query: makeQuery(),
+        body: "",
+      },
+      mock.db,
+      {
+        method: "GET",
+        routePath: "/clm-mobile/v1/me",
+      },
+    );
+
+    expect(missingAuthResult.ok).toBe(false);
+    if (!missingAuthResult.ok) {
+      expect(missingAuthResult.response.status).toBe(401);
+      expect(missingAuthResult.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(missingAuthResult.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Mobile authentication failed.",
+        data: { status: 401 },
+      });
+    }
+
+    const nullErrorFallback = resolveMobileAuthResult({
+      ok: false,
+      device: null,
+      error: null,
+    } as unknown as MobileAuthResult);
+    expect(nullErrorFallback.ok).toBe(false);
+    if (!nullErrorFallback.ok) {
+      expect(nullErrorFallback.response.status).toBe(401);
+      expect(nullErrorFallback.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(nullErrorFallback.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Unauthorized",
+        data: { status: 401 },
+      });
+    }
+
+    const nullDeviceFallback = resolveMobileAuthResult({
+      ok: true,
+      device: null,
+      error: null,
+    } as unknown as MobileAuthResult);
+    expect(nullDeviceFallback.ok).toBe(false);
+    if (!nullDeviceFallback.ok) {
+      expect(nullDeviceFallback.response.status).toBe(401);
+      expect(nullDeviceFallback.response.headers).toEqual(MOBILE_SECURITY_HEADERS);
+      expect(parseResponseBody(nullDeviceFallback.response)).toEqual({
+        code: "clm_mobile_auth_failed",
+        message: "Unauthorized",
+        data: { status: 401 },
+      });
+    }
   });
 });

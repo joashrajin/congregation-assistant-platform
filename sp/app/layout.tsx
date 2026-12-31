@@ -20,6 +20,35 @@ export const metadata = {
   ],
 };
 
+type NavIconName = "home" | "calendar" | "queue" | "apply" | "selfHost" | "devices" | "account";
+
+const NAV_ICON_PATHS: Record<NavIconName, string> = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  calendar:
+    "M7 3v3m10-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z",
+  queue:
+    "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-6 9 2 2 4-4",
+  apply: "M12 5v14m-7-7h14",
+  selfHost: "M4 6h16M4 12h16M4 18h10",
+  devices: "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm5 16h.01",
+  account: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+};
+
+function NavIcon({ name }: { name: NavIconName }) {
+  return (
+    <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d={NAV_ICON_PATHS[name]}
+      />
+    </svg>
+  );
+}
+
 export default function Layout({ children, user }: LayoutProps) {
   const isAdmin = user?.role === "admin";
   const platformMode = isPlatformMode();
@@ -79,142 +108,52 @@ export default function Layout({ children, user }: LayoutProps) {
         {platformMode ? (
           <>
             <Link className="bottom-nav-link" href="/">
-              <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
-                />
-              </svg>
+              <NavIcon name="home" />
               <span>Overview</span>
             </Link>
             {isAdmin && (
               <Link className="bottom-nav-link" href="/workspace">
-                <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M7 3v3m10-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"
-                  />
-                </svg>
+                <NavIcon name="calendar" />
                 <span>Workspace</span>
               </Link>
             )}
             {isAdmin && (
               <Link className="bottom-nav-link" href="/admin/applications">
-                <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-6 9 2 2 4-4"
-                  />
-                </svg>
+                <NavIcon name="queue" />
                 <span>Queue</span>
               </Link>
             )}
             <Link className="bottom-nav-link" href="/apply">
-              <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M12 5v14m-7-7h14"
-                />
-              </svg>
+              <NavIcon name="apply" />
               <span>Apply</span>
             </Link>
             {!isAdmin && (
               <Link className="bottom-nav-link" href="/self-host">
-                <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M4 6h16M4 12h16M4 18h10"
-                  />
-                </svg>
+                <NavIcon name="selfHost" />
                 <span>Self-host</span>
               </Link>
             )}
             <Link className="bottom-nav-link" href="/account">
-              <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"
-                />
-              </svg>
+              <NavIcon name="account" />
               <span>Account</span>
             </Link>
           </>
         ) : (
           <>
             <Link className="bottom-nav-link" href="/workspace">
-              <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
-                />
-              </svg>
+              <NavIcon name="home" />
               <span>Workspace</span>
             </Link>
             <Link className="bottom-nav-link" href="/workspace/schedule">
-              <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M7 3v3m10-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"
-                />
-              </svg>
+              <NavIcon name="calendar" />
               <span>Schedule</span>
             </Link>
             <Link className="bottom-nav-link" href="/workspace/devices">
-              <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm5 16h.01"
-                />
-              </svg>
+              <NavIcon name="devices" />
               <span>Devices</span>
             </Link>
             <Link className="bottom-nav-link" href="/account">
-              <svg className="bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"
-                />
-              </svg>
+              <NavIcon name="account" />
               <span>Account</span>
             </Link>
           </>

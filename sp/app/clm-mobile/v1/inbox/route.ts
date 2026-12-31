@@ -1,27 +1,22 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
-  authenticateMobileRequest,
   buildInboxFeedPayload,
-  mobileError,
   mobileJson,
+  requireMobileAuth,
 } from "../../../../lib/mobile-http";
 
 export const access = "anyone";
 
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/inbox",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["assignments:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   const feed = await buildInboxFeedPayload(db, device);
   return mobileJson(200, feed);

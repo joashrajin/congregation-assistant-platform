@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Db, RouteResponse } from "spacepress/server";
-import { constantTimeEqualHex, readConfiguredKeys } from "./crypto";
+import { constantTimeEqualHex, readValidConfiguredKeys } from "./crypto";
 import {
   MOBILE_NEVER_EXPIRES,
   MOBILE_NEVER_EXPIRES_ISO,
@@ -9,8 +9,10 @@ import {
   computeInboxVersion,
   defaultPlanForParticipant,
   deriveInboxVersionToken,
+  formatDayLabel,
   formatMobileDateTime,
   hashMobileSecret,
+  isValidIsoDate,
   parseMobileDateTimeMs,
   parseScopesJson,
   verifyMobileSignature,
@@ -22,6 +24,96 @@ export const MOBILE_NONCE_PRUNE_THRESHOLD = 10;
 
 export interface QueryLike {
   entries(): [string, string][];
+}
+
+export interface QueryGetter {
+  get(name: string): string | null | undefined;
+}
+
+export interface MobileDateRange {
+  today: string;
+  fromDate: string;
+  toDate: string;
+}
+
+export type MobileDateRangeResult =
+  | { ok: true; range: MobileDateRange; error: null }
+  | { ok: false; range: null; error: RouteResponse };
+
+export interface MobileTerminologySettings {
+  midweekMeetingDay: string;
+  weekendMeetingDay: string;
+  publicTalkLabel: string;
+}
+
+export interface MobileTerminology {
+  midweekMeetingDay: string;
+  midweekMeetingDayLabel: string;
+  midweekMeetingLabel: string;
+  weekendMeetingDay: string;
+  weekendMeetingDayLabel: string;
+  weekendMeetingLabel: string;
+  publicTalkLabel: string;
+}
+
+const DEFAULT_DATE_RANGE_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function parseMobileDateRange(
+  query: QueryGetter,
+  nowMs?: number,
+): MobileDateRangeResult {
+  const referenceMs = typeof nowMs === "number" ? nowMs : Date.now();
+  const today = new Date(referenceMs).toISOString().slice(0, 10);
+  const fromParam = (query.get("from") ?? "").trim();
+  const toParam = (query.get("to") ?? "").trim();
+  const fromDate = fromParam !== "" ? fromParam : today;
+  const toDate =
+    toParam !== ""
+      ? toParam
+      : new Date(referenceMs + DEFAULT_DATE_RANGE_DAYS * DAY_MS).toISOString().slice(0, 10);
+
+  if (!isValidIsoDate(fromDate) || !isValidIsoDate(toDate) || fromDate > toDate) {
+    return {
+      ok: false,
+      range: null,
+      error: mobileError(
+        400,
+        "invalid_date_range",
+        "from and to must be valid YYYY-MM-DD dates with from <= to.",
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    range: {
+      today,
+      fromDate,
+      toDate,
+    },
+    error: null,
+  };
+}
+
+export function buildMobileTerminology(
+  settings?: MobileTerminologySettings | null,
+): MobileTerminology {
+  const midweekDay = settings ? settings.midweekMeetingDay : "thursday";
+  const weekendDay = settings ? settings.weekendMeetingDay : "sunday";
+  const midweekLabel = formatDayLabel(midweekDay);
+  const weekendLabel = formatDayLabel(weekendDay);
+  const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
+
+  return {
+    midweekMeetingDay: midweekDay,
+    midweekMeetingDayLabel: midweekLabel,
+    midweekMeetingLabel: `${midweekLabel} meeting`,
+    weekendMeetingDay: weekendDay,
+    weekendMeetingDayLabel: weekendLabel,
+    weekendMeetingLabel: `${weekendLabel} meeting`,
+    publicTalkLabel,
+  };
 }
 
 export const MOBILE_SECURITY_HEADERS: Record<string, string> = {
@@ -117,6 +209,54 @@ export type MobileAuthResult =
   | { ok: true; device: AuthenticatedMobileDevice; error: null }
   | { ok: false; device: null; error: RouteResponse };
 
+export interface MobileAuthRequest {
+  headers: Record<string, string>;
+  query: QueryLike;
+  body: string;
+}
+
+export interface RequireMobileAuthOptions {
+  method: string;
+  routePath: string;
+  requiredScopes?: readonly string[];
+  isRefresh?: boolean;
+  skipLastSeenUpdate?: boolean;
+}
+
+export type RequireMobileAuthResult =
+  | { ok: true; device: AuthenticatedMobileDevice }
+  | { ok: false; response: RouteResponse };
+
+export function resolveMobileAuthResult(auth: MobileAuthResult): RequireMobileAuthResult {
+  if (!auth.ok || !auth.device) {
+    return {
+      ok: false,
+      response: auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized"),
+    };
+  }
+  return { ok: true, device: auth.device };
+}
+
+export async function requireMobileAuth(
+  request: MobileAuthRequest,
+  db: Db,
+  options: RequireMobileAuthOptions,
+): Promise<RequireMobileAuthResult> {
+  const defaultScopes: readonly string[] = [];
+  const auth = await authenticateMobileRequest({
+    method: options.method,
+    routePath: options.routePath,
+    headers: request.headers,
+    query: request.query,
+    body: request.body,
+    db,
+    requiredScopes: options.requiredScopes ?? defaultScopes,
+    isRefresh: options.isRefresh,
+    skipLastSeenUpdate: options.skipLastSeenUpdate,
+  });
+  return resolveMobileAuthResult(auth);
+}
+
 async function recordMobileNonce(
   db: Db,
   deviceUid: string,
@@ -172,8 +312,8 @@ export async function authenticateMobileRequest(params: {
   isRefresh?: boolean;
   skipLastSeenUpdate?: boolean;
 }): Promise<MobileAuthResult> {
-  const keys = readConfiguredKeys();
-  if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+  const keys = readValidConfiguredKeys();
+  if (!keys) {
     return {
       ok: false,
       device: null,
@@ -405,6 +545,14 @@ export async function authenticateMobileRequest(params: {
   };
 }
 
+export async function listRecentMobileNotifications(db: Db, participantId: number) {
+  return db.system.mobile_notifications.list({
+    where: { participantId },
+    orderBy: { createdAt: "desc" },
+    limit: 50,
+  });
+}
+
 export interface InboxNotificationRow {
   notificationUid: string;
   kind: string;
@@ -467,11 +615,7 @@ export async function buildInboxFeedPayload(
   db: Db,
   device: AuthenticatedMobileDevice,
 ): Promise<InboxFeedPayload> {
-  const rows = await db.system.mobile_notifications.list({
-    where: { participantId: device.participantRowId },
-    orderBy: { createdAt: "desc" },
-    limit: 50,
-  });
+  const rows = await listRecentMobileNotifications(db, device.participantRowId);
 
   return formatInboxFeedPayload(rows, device);
 }

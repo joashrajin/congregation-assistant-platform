@@ -62,6 +62,7 @@ type ApplyMigrationHandler = (
   partsUpdated: number;
   devicesCreated: number;
   devicesUpdated: number;
+  devicesSkippedRevoked: number;
   deferredModules: { module: string; count: number }[];
 }>;
 
@@ -337,7 +338,7 @@ describe("applyMigrationBundle batched upserts", () => {
     else process.env.CLM_TOKEN_KEY = originalTokenKey;
   });
 
-  it("resolves foreign keys, clears mobile_devices.revokedAt on re-import, derives inbox token hash, and stays idempotent", async () => {
+  it("resolves foreign keys, preserves mobile_devices.revokedAt on re-import, derives inbox token hash, and stays idempotent", async () => {
     const transferKey = randomBytes(32).toString("hex");
     const bundle = buildSizedBundle({ participants: 4, weeks: 2, parts: 6, devices: 2 });
     const bundleJson = encryptMigrationBundle(bundle, transferKey);
@@ -361,6 +362,7 @@ describe("applyMigrationBundle batched upserts", () => {
       partsUpdated: 0,
       devicesCreated: 2,
       devicesUpdated: 0,
+      devicesSkippedRevoked: 0,
       deferredModules: [{ module: "web_push_subscriptions", count: 4 }],
     });
 
@@ -412,7 +414,7 @@ describe("applyMigrationBundle batched upserts", () => {
     device0!.revokedAt = "2026-12-26T00:00:00.000Z";
     mock.resetMetrics();
 
-    // Second import: idempotent updates without duplicates, and revokedAt cleared
+    // Second import: idempotent updates without duplicates, and revokedAt preserved
     const updatedBundle: MigrationBundleV1 = {
       ...bundle,
       sourceSite: { ...bundle.sourceSite, congregationName: "Updated Central Congregation" },
@@ -445,7 +447,8 @@ describe("applyMigrationBundle batched upserts", () => {
       partsCreated: 0,
       partsUpdated: 6,
       devicesCreated: 0,
-      devicesUpdated: 2,
+      devicesUpdated: 1,
+      devicesSkippedRevoked: 1,
       deferredModules: [{ module: "web_push_subscriptions", count: 4 }],
     });
 
@@ -457,7 +460,7 @@ describe("applyMigrationBundle batched upserts", () => {
     expect(mock.tables.mobile_devices).toHaveLength(2);
 
     const reimportedDevice0 = mock.tables.mobile_devices.find((d) => d.deviceUid === "device_0000");
-    expect(reimportedDevice0?.revokedAt).toBeNull();
+    expect(reimportedDevice0?.revokedAt).toBe("2026-12-26T00:00:00.000Z");
     expect(reimportedDevice0?.accessTokenHash).toBe("a".repeat(64));
     expect(reimportedDevice0?.refreshTokenHash).toBe("b".repeat(64));
   });

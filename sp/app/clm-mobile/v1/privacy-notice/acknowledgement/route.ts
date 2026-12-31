@@ -1,27 +1,22 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
-  authenticateMobileRequest,
   mobileError,
   mobileJson,
   parseJsonObject,
+  requireMobileAuth,
 } from "../../../../../lib/mobile-http";
 
 export const access = "anyone";
 
 export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "POST",
     routePath: "/clm-mobile/v1/privacy-notice/acknowledgement",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
-    requiredScopes: [],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileJson(401, { code: "clm_mobile_auth_failed", message: "Unauthorized", data: { status: 401 } });
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
   const body = parseJsonObject(request.body);
   if (!body) {

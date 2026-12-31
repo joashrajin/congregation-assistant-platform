@@ -1,48 +1,47 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import {
   groupByWeekId,
-  indexById,
   type GroupedRecords,
-  type IdIndex,
   type IndexedMeetingPart,
-  type IndexedParticipant,
 } from "../../../../lib/collections";
-import { formatDayLabel, isValidIsoDate } from "../../../../lib/mobile-auth";
-import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../lib/mobile-http";
+import {
+  buildMobileTerminology,
+  mobileError,
+  mobileJson,
+  parseMobileDateRange,
+  requireMobileAuth,
+} from "../../../../lib/mobile-http";
+import {
+  indexParticipantsById,
+  lookupParticipantById,
+} from "../../../../lib/participant-lookup";
 
 export const access = "anyone";
 
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/schedule",
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["schedule:read", "assignments:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
 
-  const today = new Date().toISOString().slice(0, 10);
-  const fromParam = (request.query.get("from") ?? "").trim();
-  const toParam = (request.query.get("to") ?? "").trim();
-  const fromDate = fromParam !== "" ? fromParam : today;
-  const toDate =
-    toParam !== ""
-      ? toParam
-      : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-  if (!isValidIsoDate(fromDate) || !isValidIsoDate(toDate) || fromDate > toDate) {
-    return mobileError(
-      400,
-      "invalid_date_range",
-      "from and to must be valid YYYY-MM-DD dates with from <= to.",
+  const dateRange = parseMobileDateRange(request.query);
+  const range = dateRange.range;
+  if (!dateRange.ok || !range) {
+    return (
+      dateRange.error ??
+      mobileError(
+        400,
+        "invalid_date_range",
+        "from and to must be valid YYYY-MM-DD dates with from <= to.",
+      )
     );
   }
+  const { today, fromDate, toDate } = range;
 
   const [settingsRows, allWeeks, allParticipants] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
@@ -74,16 +73,11 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const settings = settingsRows[0];
   const congregationName = settings ? settings.congregationName : "Congregation Assistant";
   const timezone = settings ? settings.timezone : "Africa/Johannesburg";
-  const midweekDay = settings ? settings.midweekMeetingDay : "thursday";
-  const weekendDay = settings ? settings.weekendMeetingDay : "sunday";
-  const midweekLabel = formatDayLabel(midweekDay);
-  const weekendLabel = formatDayLabel(weekendDay);
-  const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
+  const terminology = buildMobileTerminology(settings);
 
-  const participantsById = indexById(allParticipants) as IdIndex<IndexedParticipant>;
+  const participantsById = indexParticipantsById(allParticipants);
   const partsByWeekId = groupByWeekId(allParts) as GroupedRecords<IndexedMeetingPart>;
   const emptyParts: IndexedMeetingPart[] = [];
-
   const canSwap = device.mode === "admin" && device.scopes.includes("schedule:swap");
 
   const weeksOut: unknown[] = [];
@@ -126,7 +120,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       const primaryRole = part.partType === "chairman" ? "chairman" : "assignee";
       const primary =
         part.assignedParticipantId !== null
-          ? (participantsById[String(part.assignedParticipantId)] ?? null)
+          ? lookupParticipantById(participantsById, part.assignedParticipantId)
           : null;
       let primaryEntry: {
         id: string;
@@ -155,7 +149,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
       const assistant =
         part.assistantParticipantId !== null
-          ? (participantsById[String(part.assistantParticipantId)] ?? null)
+          ? lookupParticipantById(participantsById, part.assistantParticipantId)
           : null;
       let assistantEntry: {
         id: string;
@@ -230,15 +224,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     to: toDate,
     today,
     timezone,
-    terminology: {
-      midweekMeetingDay: midweekDay,
-      midweekMeetingDayLabel: midweekLabel,
-      midweekMeetingLabel: `${midweekLabel} meeting`,
-      weekendMeetingDay: weekendDay,
-      weekendMeetingDayLabel: weekendLabel,
-      weekendMeetingLabel: `${weekendLabel} meeting`,
-      publicTalkLabel,
-    },
+    terminology,
     supportRoles: {
       hallAttendant: {
         label: "Hall attendant",

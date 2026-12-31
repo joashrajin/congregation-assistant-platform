@@ -4,10 +4,10 @@ import { isValidBridgeDate, isValidBridgeId, slugifyPeerId } from "../../../../.
 import { buildHallCongregations } from "../../../../../../../lib/mobile-hall-duties";
 import { formatMaintenanceAssignment } from "../../../../../../../lib/mobile-maintenance";
 import {
-  authenticateMobileRequest,
   mobileError,
   mobileJson,
   parseJsonObject,
+  requireMobileAuth,
 } from "../../../../../../../lib/mobile-http";
 
 export const access = "anyone";
@@ -18,19 +18,15 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(400, "invalid_request", "Invalid maintenance assignment ID.");
   }
 
-  const auth = await authenticateMobileRequest({
+  const auth = await requireMobileAuth(request, db, {
     method: "POST",
     routePath: `/clm-mobile/v1/maintenance/assignments/${assignmentId}/complete`,
-    headers: request.headers,
-    query: request.query,
-    body: request.body,
-    db,
     requiredScopes: ["assignments:self", "schedule:read", "session:self"],
   });
-  const device = auth.device;
-  if (!auth.ok || !device) {
-    return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  if (!auth.ok) {
+    return auth.response!;
   }
+  const device = auth.device!;
   if (device.mode !== "admin") {
     return mobileError(403, "forbidden", "Only a maintenance manager can complete assignments.");
   }
