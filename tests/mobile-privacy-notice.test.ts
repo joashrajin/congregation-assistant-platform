@@ -73,6 +73,10 @@ function makeMockDb(seed: Partial<Record<string, Row[]>>) {
     hall_bridge_duties: [...(seed.hall_bridge_duties ?? [])],
     hall_bridge_assignments: [...(seed.hall_bridge_assignments ?? [])],
     hall_bridge_peers: [...(seed.hall_bridge_peers ?? [])],
+    special_events: [...(seed.special_events ?? [])],
+    notices: [...(seed.notices ?? [])],
+    attendance_entries: [...(seed.attendance_entries ?? [])],
+    memorial_attendance: [...(seed.memorial_attendance ?? [])],
     audit_events: [...(seed.audit_events ?? [])],
   };
   let nextId = 1000;
