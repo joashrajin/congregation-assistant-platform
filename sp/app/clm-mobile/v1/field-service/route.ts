@@ -103,17 +103,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       where: { year: parsed.year, month: parsed.month },
       limit: 500,
     }),
-    isAdmin && requestedGroupId === null
-      ? db.system.branch_report_submissions.list({ where: { periodKey }, limit: 1 })
-      : Promise.resolve([] as {
-          periodKey: string;
-          month: number;
-          year: number;
-          state: "running" | "sent";
-          sentAt: string | null;
-          sentReportCount: number | null;
-          lateReportCount: number;
-        }[]),
+    db.system.branch_report_submissions.list({ where: { periodKey }, limit: 1 }),
   ]);
 
   const allGroups = buildLocalGroups(participants);
