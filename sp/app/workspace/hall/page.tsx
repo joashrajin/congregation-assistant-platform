@@ -27,10 +27,60 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
   const reassignState = useFormState(reassignHallBridgeHolder);
 
   const [peers, duties, cards, assignments] = await Promise.all([
-    db.system.hall_bridge_peers.list({ orderBy: { createdAt: "desc" }, limit: 20 }),
-    db.system.hall_bridge_duties.list({ orderBy: { weekStart: "asc" }, limit: 100 }),
-    db.system.hall_bridge_cards.list({ orderBy: { sortOrder: "asc" }, limit: 100 }),
-    db.system.hall_bridge_assignments.list({ orderBy: { scheduledMonth: "desc" }, limit: 100 }),
+    db.system.hall_bridge_peers.list({
+      orderBy: { createdAt: "desc" },
+      limit: 20,
+      columns: {
+        id: true,
+        peerId: true,
+        displayName: true,
+        role: true,
+        platform: true,
+        hallName: true,
+        lastSyncAt: true,
+        revokedAt: true,
+      },
+    }),
+    db.system.hall_bridge_duties.list({
+      orderBy: { weekStart: "asc" },
+      limit: 100,
+      columns: {
+        id: true,
+        dutyKey: true,
+        weekStart: true,
+        duty: true,
+        holderPeerId: true,
+        localGroupLabel: true,
+        rowVersion: true,
+      },
+    }),
+    db.system.hall_bridge_cards.list({
+      orderBy: { sortOrder: "asc" },
+      limit: 100,
+      columns: {
+        id: true,
+        bridgeCardId: true,
+        code: true,
+        title: true,
+        defaultHolderPeerId: true,
+        rowVersion: true,
+        isHighRisk: true,
+      },
+    }),
+    db.system.hall_bridge_assignments.list({
+      orderBy: { scheduledMonth: "desc" },
+      limit: 100,
+      columns: {
+        id: true,
+        bridgeAssignmentId: true,
+        code: true,
+        scheduledMonth: true,
+        holderPeerId: true,
+        previousHolderPeerId: true,
+        rowVersion: true,
+        status: true,
+      },
+    }),
   ]);
 
   const activePeers = peers.filter((p) => !p.revokedAt);

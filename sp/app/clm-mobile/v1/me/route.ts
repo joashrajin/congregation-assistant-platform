@@ -19,10 +19,13 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       where: { singletonKey: "default" },
       limit: 1,
     }),
-    db.system.hall_bridge_cards.list({
-      where: { active: true },
-      limit: 1,
-    }),
+    device.mode === "admin"
+      ? Promise.resolve([] as Array<{ id: number }>)
+      : db.system.hall_bridge_cards.list({
+          where: { active: true },
+          limit: 1,
+          columns: { id: true },
+        }),
   ]);
   const settings = settingsRows[0];
 
