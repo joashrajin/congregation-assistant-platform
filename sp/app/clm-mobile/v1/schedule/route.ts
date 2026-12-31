@@ -15,6 +15,10 @@ import {
   indexParticipantsById,
   lookupParticipantById,
 } from "../../../../lib/participant-lookup";
+import {
+  SPECIAL_EVENT_SCHEDULE_MAX,
+  filterPublicEventsForRange,
+} from "../../../../lib/mobile-special-events";
 
 export const access = "anyone";
 
@@ -43,7 +47,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const { today, fromDate, toDate } = range;
 
-  const [settingsRows, allWeeks, allParticipants] = await Promise.all([
+  const [settingsRows, allWeeks, allParticipants, specialEventRows] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.meeting_weeks.list({
       where: { meetingDate: { gte: fromDate, lte: toDate } },
@@ -51,6 +55,11 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       limit: 100,
     }),
     db.system.participants.list({ limit: 500 }),
+    db.system.special_events.list({
+      where: { startDate: { lte: toDate }, endDate: { gte: fromDate } },
+      orderBy: { startDate: "asc" },
+      limit: 100,
+    }),
   ]);
 
   const weekIds: number[] = [];
@@ -244,6 +253,14 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     },
     canManagePublicTalks: device.scopes.includes("public-talks:swap"),
     canExportPublicTalks: false,
+    canManageSpecialEvents:
+      device.mode === "admin" && device.participantRoleKind === "coordinator",
+    specialEvents: filterPublicEventsForRange(
+      specialEventRows,
+      fromDate,
+      toDate,
+      SPECIAL_EVENT_SCHEDULE_MAX,
+    ),
     weeks: weeksOut,
   });
 }

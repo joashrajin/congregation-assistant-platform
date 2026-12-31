@@ -193,6 +193,7 @@ class InstrumentedMockDb {
       "mobile_request_nonces",
       "meeting_weeks",
       "meeting_parts",
+      "special_events",
     ];
     for (const name of tableNames) {
       api[name] = this.makeTableApi(name);
