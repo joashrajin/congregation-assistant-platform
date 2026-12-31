@@ -5,6 +5,7 @@ export type WorkspaceSection =
   | "schedule"
   | "notices"
   | "attendance"
+  | "reports"
   | "devices"
   | "hall"
   | "import";
@@ -27,6 +28,9 @@ export function WorkspaceSubnav({ active }: { active: WorkspaceSection }) {
       </Link>
       <Link className={pillClass("attendance", active)} href="/workspace/attendance">
         Attendance
+      </Link>
+      <Link className={pillClass("reports", active)} href="/workspace/reports">
+        Reports
       </Link>
       <Link className={pillClass("devices", active)} href="/workspace/devices">
         Mobile devices

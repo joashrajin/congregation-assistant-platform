@@ -465,4 +465,46 @@ export const memorial_attendance = table(
   },
 );
 
+// Forward-only Field Service Reports & S-1 Branch Report tables
 
+export const service_reports = table(
+  {
+    reportKey: f.text().min(10).max(80).unique(),
+    participantId: f.ref(participants),
+    participantUid: f.text().min(2).max(64),
+    month: f.integer(),
+    year: f.integer(),
+    sharedInMinistry: f.boolean().default(false),
+    bibleStudies: f.integer().default(0),
+    auxiliaryPioneer: f.boolean().default(false),
+    hoursTenths: f.integer().optional(),
+    creditHoursTenths: f.integer().optional(),
+    remarks: f.text({ multiline: true }).max(1000).optional(),
+    submittedBy: f.select(["self", "leader", "congregation"]).default("self"),
+    submittedByParticipantId: f.integer().optional(),
+    locked: f.boolean().default(false),
+    createdAt: f.timestamp().defaultNow(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["year", "month"])
+  .index(["participantId", "year", "month"]);
+
+export const branch_report_submissions = table(
+  {
+    periodKey: f.text().min(7).max(7).unique(),
+    month: f.integer(),
+    year: f.integer(),
+    state: f.select(["running", "sent"]).default("running"),
+    sentAt: f.text().max(40).optional(),
+    sentReportCount: f.integer().optional(),
+    lateReportCount: f.integer().default(0),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+);
