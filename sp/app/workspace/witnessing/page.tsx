@@ -1,0 +1,196 @@
+import { Link, useFormState, type PageProps } from "spacepress/app";
+import {
+  cancelWitnessingBooking,
+  createWitnessingShift,
+  deleteWitnessingShift,
+} from "../../../care-actions";
+import { parseStringListJson } from "../../../lib/mobile-requests";
+
+export const access = "admin";
+
+export const metadata = {
+  title: "Public Witnessing",
+  description: "Manage upcoming public witnessing shifts and publisher bookings.",
+  robots: { index: false, follow: false },
+};
+
+export default async function WorkspaceWitnessingPage({ db }: PageProps) {
+  const createState = useFormState(createWitnessingShift);
+  const deleteState = useFormState(deleteWitnessingShift);
+  const cancelState = useFormState(cancelWitnessingBooking);
+
+  const [shifts, participants] = await Promise.all([
+    db.system.public_witnessing_shifts.list({
+      orderBy: { shiftDate: "asc" },
+      limit: 150,
+    }),
+    db.system.participants.list({ limit: 500 }),
+  ]);
+
+  const participantNames = new Map<string, string>();
+  for (let i = 0; i < participants.length; i += 1) {
+    const p = participants[i];
+    if (p) participantNames.set(p.participantUid, p.displayName);
+  }
+
+  const activeShifts = shifts.filter((s) => s.active);
+  const errorMessage =
+    createState.error?.message ?? deleteState.error?.message ?? cancelState.error?.message ?? "";
+
+  return (
+    <>
+      <p className="eyebrow-note">
+        <Link href="/workspace">← Workspace</Link>
+      </p>
+      <h1>Public Witnessing</h1>
+      <p className="lead">
+        Add upcoming cart or public witnessing shifts, review bookings, and cancel slots when plans
+        change.
+      </p>
+
+      {errorMessage !== "" && (
+        <div className="notice notice-error" role="alert">
+          <p>{errorMessage}</p>
+        </div>
+      )}
+
+      {createState.result && (
+        <div className="notice notice-ok" role="status">
+          <p>Witnessing shift added.</p>
+        </div>
+      )}
+      {deleteState.result && (
+        <div className="notice notice-ok" role="status">
+          <p>Witnessing shift deleted.</p>
+        </div>
+      )}
+      {cancelState.result && (
+        <div className="notice notice-ok" role="status">
+          <p>Booking cancelled.</p>
+        </div>
+      )}
+
+      <section className="section">
+        <h2>Add a shift</h2>
+        <form className="card" action={createWitnessingShift}>
+          <div className="field-grid">
+            <div className="field">
+              <label htmlFor="shiftDate">Date</label>
+              <input id="shiftDate" name="shiftDate" type="date" required />
+            </div>
+            <div className="field">
+              <label htmlFor="shiftCapacity">Capacity</label>
+              <input
+                id="shiftCapacity"
+                name="capacity"
+                type="number"
+                min={1}
+                max={10}
+                defaultValue={2}
+              />
+            </div>
+          </div>
+          <div className="field-grid">
+            <div className="field">
+              <label htmlFor="shiftStartTime">Start time</label>
+              <input id="shiftStartTime" name="startTime" type="time" required defaultValue="09:00" />
+            </div>
+            <div className="field">
+              <label htmlFor="shiftEndTime">End time</label>
+              <input id="shiftEndTime" name="endTime" type="time" required defaultValue="11:00" />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="shiftLocation">Location</label>
+            <input
+              id="shiftLocation"
+              name="locationLabel"
+              type="text"
+              required
+              maxLength={160}
+              placeholder="e.g. Main Square"
+            />
+          </div>
+          <button type="submit" className="btn">
+            Add shift
+          </button>
+        </form>
+      </section>
+
+      <section className="section">
+        <h2>Upcoming shifts ({activeShifts.length})</h2>
+        {activeShifts.length === 0 ? (
+          <p className="eyebrow-note">No public witnessing shifts scheduled yet.</p>
+        ) : (
+          <div className="card-stack">
+            {activeShifts.map((shift) => {
+              const booked = parseStringListJson(shift.bookedJson);
+              const isFull = booked.length >= shift.capacity;
+              return (
+                <div key={shift.shiftUid} className="card">
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: "0.75rem",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <div>
+                      <strong>{shift.locationLabel}</strong>{" "}
+                      <span className={isFull ? "status-pill status-ok" : "status-pill"}>
+                        {booked.length}/{shift.capacity} booked
+                      </span>
+                      <p className="eyebrow-note">
+                        {shift.shiftDate} · {shift.startTime}–{shift.endTime}
+                      </p>
+                    </div>
+                    <form action={deleteWitnessingShift}>
+                      <input type="hidden" name="shiftUid" value={shift.shiftUid} />
+                      <button type="submit" className="btn btn-secondary">
+                        Delete shift
+                      </button>
+                    </form>
+                  </div>
+
+                  {booked.length > 0 && (
+                    <div style={{ marginTop: "0.75rem" }}>
+                      {booked.map((participantUid) => {
+                        const label = participantNames.get(participantUid) ?? participantUid;
+                        return (
+                          <div
+                            key={`${shift.shiftUid}-${participantUid}`}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: "0.5rem",
+                              padding: "0.35rem 0",
+                            }}
+                          >
+                            <span>{label}</span>
+                            <form action={cancelWitnessingBooking}>
+                              <input type="hidden" name="shiftUid" value={shift.shiftUid} />
+                              <input
+                                type="hidden"
+                                name="participantUid"
+                                value={participantUid}
+                              />
+                              <button type="submit" className="btn btn-secondary">
+                                Cancel booking
+                              </button>
+                            </form>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
