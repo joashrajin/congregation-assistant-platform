@@ -52,6 +52,8 @@ import {
   type MobileAuthResult,
   authenticateMobileRequest,
   buildMobileTerminology,
+  extractQueryRecord,
+  extractStrictQueryRecord,
   parseMobileDateRange,
   pruneExpiredMobileNonces,
   requireMobileAuth,
@@ -68,6 +70,8 @@ import { POST as tokenRefreshPost } from "../sp/app/clm-mobile/v1/token/refresh/
 import { POST as disconnectPost } from "../sp/app/clm-mobile/v1/disconnect/route";
 import { GET as scheduleGet } from "../sp/app/clm-mobile/v1/schedule/route";
 import { GET as assignmentsGet } from "../sp/app/clm-mobile/v1/assignments/route";
+import { GET as candidatesGet } from "../sp/app/clm-mobile/v1/parts/[id]/candidates/route";
+import { GET as hallDutiesGet } from "../sp/app/clm-mobile/v1/hall-duties/route";
 
 describe("parseMobileDateRange", () => {
   const fixedNowMs = Date.parse("2026-06-01T12:00:00.000Z");
@@ -1327,5 +1331,336 @@ describe("requireMobileAuth", () => {
         data: { status: 401 },
       });
     }
+  });
+});
+
+function makeRouteQuery(rawQuery: string) {
+  const params = new URLSearchParams(rawQuery);
+  return {
+    entries: (): [string, string][] => Array.from(params.entries()),
+    get: (name: string): string | null => params.get(name),
+  };
+}
+
+describe("strict query key validation and parameter smuggling prevention", () => {
+  const originalDataKey = process.env.CLM_DATA_KEY;
+  const originalTokenKey = process.env.CLM_TOKEN_KEY;
+  const dataKey = realRandomBytes(32);
+  const tokenKey = realRandomBytes(32);
+
+  beforeEach(() => {
+    process.env.CLM_DATA_KEY = dataKey.toString("base64");
+    process.env.CLM_TOKEN_KEY = tokenKey.toString("base64");
+    mockState.nextPruneRoll = 200;
+  });
+
+  afterEach(() => {
+    mockState.nextPruneRoll = null;
+    if (originalDataKey === undefined) {
+      delete process.env.CLM_DATA_KEY;
+    } else {
+      process.env.CLM_DATA_KEY = originalDataKey;
+    }
+    if (originalTokenKey === undefined) {
+      delete process.env.CLM_TOKEN_KEY;
+    } else {
+      process.env.CLM_TOKEN_KEY = originalTokenKey;
+    }
+  });
+
+  it("accepts unique keys and rejects duplicate, empty, or __proto__ keys without Object.prototype collisions", () => {
+    const valid = extractStrictQueryRecord(
+      makeRouteQuery("from=2026-01-01&to=2026-01-07&constructor=ok&toString=safe"),
+    );
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.query).toEqual({
+        from: "2026-01-01",
+        to: "2026-01-07",
+        constructor: "ok",
+        toString: "safe",
+      });
+    }
+    expect(extractQueryRecord(makeRouteQuery("from=2026-01-01&to=2026-01-07"))).toEqual({
+      from: "2026-01-01",
+      to: "2026-01-07",
+    });
+
+    const dup = extractStrictQueryRecord(
+      makeRouteQuery("from=2020-01-01&from=2026-01-01"),
+    );
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) {
+      expect(dup.error.status).toBe(400);
+      expect(parseResponseBody(dup.error)).toMatchObject({ code: "clm_invalid_query" });
+    }
+    expect(() =>
+      extractQueryRecord(makeRouteQuery("from=2020-01-01&from=2026-01-01")),
+    ).toThrow(/invalid_query/);
+
+    const dupProtoName = extractStrictQueryRecord(
+      makeRouteQuery("constructor=first&constructor=second"),
+    );
+    expect(dupProtoName.ok).toBe(false);
+    if (!dupProtoName.ok) {
+      expect(dupProtoName.error.status).toBe(400);
+      expect(parseResponseBody(dupProtoName.error)).toMatchObject({ code: "clm_invalid_query" });
+    }
+
+    const emptyKey = extractStrictQueryRecord(makeRouteQuery("=evil&from=2026-01-01"));
+    expect(emptyKey.ok).toBe(false);
+    if (!emptyKey.ok) {
+      expect(emptyKey.error.status).toBe(400);
+      expect(parseResponseBody(emptyKey.error)).toMatchObject({ code: "clm_invalid_query" });
+    }
+
+    const protoKey = extractStrictQueryRecord(makeRouteQuery("__proto__=polluted"));
+    expect(protoKey.ok).toBe(false);
+    if (!protoKey.ok) {
+      expect(protoKey.error.status).toBe(400);
+      expect(parseResponseBody(protoKey.error)).toMatchObject({ code: "clm_invalid_query" });
+    }
+  });
+
+  it("rejects duplicate and empty query keys in authenticateMobileRequest without mutating nonces or devices", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/schedule",
+      queryEntries: [
+        ["from", "2026-01-01"],
+        ["to", "2026-01-07"],
+      ],
+      lastSeenAt: null,
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const dupRes = await authenticateMobileRequest({
+      method: fixture.method,
+      routePath: fixture.routePath,
+      headers: fixture.headers,
+      query: makeRouteQuery("from=2020-01-01&to=2099-12-31&from=2026-01-01&to=2026-01-07"),
+      body: fixture.body,
+      db: mock.db,
+      requiredScopes: ["schedule:read"],
+    });
+    expect(dupRes.ok).toBe(false);
+    expect(dupRes.error?.status).toBe(400);
+    expect(parseResponseBody(dupRes.error)).toMatchObject({ code: "clm_invalid_query" });
+    expect(mock.nonces).toHaveLength(0);
+    expect(mock.getDeviceUpdateCalls()).toBe(0);
+    expect(mock.devices[0]?.lastSeenAt).toBeNull();
+
+    const emptyRes = await authenticateMobileRequest({
+      method: fixture.method,
+      routePath: fixture.routePath,
+      headers: fixture.headers,
+      query: makeRouteQuery("=ignored&from=2026-01-01&to=2026-01-07"),
+      body: fixture.body,
+      db: mock.db,
+      requiredScopes: ["schedule:read"],
+    });
+    expect(emptyRes.ok).toBe(false);
+    expect(emptyRes.error?.status).toBe(400);
+    expect(parseResponseBody(emptyRes.error)).toMatchObject({ code: "clm_invalid_query" });
+    expect(mock.nonces).toHaveLength(0);
+    expect(mock.getDeviceUpdateCalls()).toBe(0);
+    expect(mock.devices[0]?.lastSeenAt).toBeNull();
+
+    // Clean signed request with the same unused nonce still succeeds and returns verified query
+    const okRes = await authenticateMobileRequest({
+      method: fixture.method,
+      routePath: fixture.routePath,
+      headers: fixture.headers,
+      query: makeRouteQuery("from=2026-01-01&to=2026-01-07"),
+      body: fixture.body,
+      db: mock.db,
+      requiredScopes: ["schedule:read"],
+    });
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) {
+      expect(okRes.query).toEqual({ from: "2026-01-01", to: "2026-01-07" });
+    }
+    expect(mock.nonces).toHaveLength(1);
+  });
+
+  it("blocks prepended duplicate query smuggling on GET /clm-mobile/v1/schedule and reads verified auth.query", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/schedule",
+      queryEntries: [
+        ["from", "2026-01-01"],
+        ["to", "2026-01-07"],
+      ],
+      lastSeenAt: null,
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const smuggleQuery = "from=2020-01-01&to=2099-12-31&from=2026-01-01&to=2026-01-07";
+    const smuggleRes = await scheduleGet(
+      {
+        method: "GET",
+        url: `https://example.test/clm-mobile/v1/schedule?${smuggleQuery}`,
+        path: "/clm-mobile/v1/schedule",
+        params: {},
+        query: makeRouteQuery(smuggleQuery),
+        headers: fixture.headers,
+        body: "",
+      } as unknown as RouteRequest,
+      { db: mock.db } as never,
+    );
+    expect(smuggleRes.status).toBe(400);
+    expect(parseResponseBody(smuggleRes)).toMatchObject({ code: "clm_invalid_query" });
+    expect(mock.nonces).toHaveLength(0);
+    expect(mock.getDeviceUpdateCalls()).toBe(0);
+
+    // Even if request.query.get disagrees with entries(), route reads verified auth.query
+    const cleanRes = await scheduleGet(
+      {
+        method: "GET",
+        url: "https://example.test/clm-mobile/v1/schedule?from=2026-01-01&to=2026-01-07",
+        path: "/clm-mobile/v1/schedule",
+        params: {},
+        query: {
+          entries: () => [
+            ["from", "2026-01-01"],
+            ["to", "2026-01-07"],
+          ],
+          get: (key: string) => (key === "from" ? "2020-01-01" : "2099-12-31"),
+        },
+        headers: fixture.headers,
+        body: "",
+      } as unknown as RouteRequest,
+      { db: mock.db } as never,
+    );
+    expect(cleanRes.status).toBe(200);
+    expect(parseResponseBody(cleanRes)).toMatchObject({
+      from: "2026-01-01",
+      to: "2026-01-07",
+    });
+  });
+
+  it("blocks prepended duplicate query smuggling on GET /clm-mobile/v1/assignments and reads verified auth.query", async () => {
+    const fixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/assignments",
+      scopes: ["assignments:self"],
+      queryEntries: [
+        ["from", "2026-02-01"],
+        ["to", "2026-02-28"],
+      ],
+      lastSeenAt: null,
+    });
+    const mock = makeMockDb({
+      devices: [fixture.device],
+      participants: [fixture.participant],
+    });
+
+    const smuggleQuery = "from=2020-01-01&to=2099-12-31&from=2026-02-01&to=2026-02-28";
+    const smuggleRes = await assignmentsGet(
+      {
+        method: "GET",
+        params: {},
+        query: makeRouteQuery(smuggleQuery),
+        headers: fixture.headers,
+        body: "",
+      } as unknown as RouteRequest,
+      { db: mock.db } as never,
+    );
+    expect(smuggleRes.status).toBe(400);
+    expect(parseResponseBody(smuggleRes)).toMatchObject({ code: "clm_invalid_query" });
+    expect(mock.nonces).toHaveLength(0);
+    expect(mock.getDeviceUpdateCalls()).toBe(0);
+
+    const cleanRes = await assignmentsGet(
+      {
+        method: "GET",
+        params: {},
+        query: makeRouteQuery("from=2026-02-01&to=2026-02-28"),
+        headers: fixture.headers,
+        body: "",
+      } as unknown as RouteRequest,
+      { db: mock.db } as never,
+    );
+    expect(cleanRes.status).toBe(200);
+    expect(parseResponseBody(cleanRes)).toMatchObject({
+      from: "2026-02-01",
+      to: "2026-02-28",
+    });
+  });
+
+  it("blocks prepended duplicate query smuggling on GET /clm-mobile/v1/parts/[id]/candidates and GET /clm-mobile/v1/hall-duties", async () => {
+    const candFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/parts/part_target/candidates",
+      scopes: ["schedule:candidates"],
+      queryEntries: [
+        ["role", "assignee"],
+        ["includeSameWeekConflicts", "0"],
+      ],
+      lastSeenAt: null,
+    });
+    candFixture.device.mode = "admin";
+    const candMock = makeMockDb({
+      devices: [candFixture.device],
+      participants: [candFixture.participant],
+    });
+
+    const candSmuggleRes = await candidatesGet(
+      {
+        method: "GET",
+        params: { id: "part_target" },
+        query: makeRouteQuery(
+          "role=chairman&includeSameWeekConflicts=1&role=assignee&includeSameWeekConflicts=0",
+        ),
+        headers: candFixture.headers,
+        body: "",
+      } as unknown as RouteRequest,
+      { db: candMock.db } as never,
+    );
+    expect(candSmuggleRes.status).toBe(400);
+    expect(parseResponseBody(candSmuggleRes)).toMatchObject({ code: "clm_invalid_query" });
+    expect(candMock.nonces).toHaveLength(0);
+    expect(candMock.getDeviceUpdateCalls()).toBe(0);
+
+    const hallFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/hall-duties",
+      scopes: ["schedule:read"],
+      queryEntries: [
+        ["from", "2026-03-02"],
+        ["weeks", "4"],
+      ],
+      lastSeenAt: null,
+    });
+    const hallMock = makeMockDb({
+      devices: [hallFixture.device],
+      participants: [hallFixture.participant],
+    });
+
+    const hallSmuggleRes = await hallDutiesGet(
+      {
+        method: "GET",
+        params: {},
+        query: makeRouteQuery("from=2020-01-06&weeks=60&from=2026-03-02&weeks=4"),
+        headers: hallFixture.headers,
+        body: "",
+      } as unknown as RouteRequest,
+      { db: hallMock.db } as never,
+    );
+    expect(hallSmuggleRes.status).toBe(400);
+    expect(parseResponseBody(hallSmuggleRes)).toMatchObject({ code: "clm_invalid_query" });
+    expect(hallMock.nonces).toHaveLength(0);
+    expect(hallMock.getDeviceUpdateCalls()).toBe(0);
   });
 });

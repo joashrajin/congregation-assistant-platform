@@ -32,8 +32,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.response!;
   }
   const device = auth.device!;
+  const query = auth.query!;
 
-  const dateRange = parseMobileDateRange(request.query);
+  const dateRange = parseMobileDateRange(query);
   const range = dateRange.range;
   if (!dateRange.ok || !range) {
     return (
