@@ -1,0 +1,291 @@
+import { randomBytes } from "node:crypto";
+import type { Db } from "spacepress/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PushSendResult, PushSubscriptionTarget } from "../sp/lib/web-push-sender";
+
+const mockSend = vi.fn<
+  (target: PushSubscriptionTarget, payload: Record<string, unknown>) => Promise<PushSendResult>
+>();
+
+vi.mock("../sp/lib/web-push-sender", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sp/lib/web-push-sender")>();
+  return {
+    ...actual,
+    sendWebPushNotification: (...args: Parameters<typeof actual.sendWebPushNotification>) =>
+      mockSend(args[0], args[1]),
+  };
+});
+
+import { fanOutWebPush } from "../sp/lib/web-push-fanout";
+
+interface SubRow {
+  id: number;
+  deviceUid: string;
+  participantId: number;
+  endpoint: string;
+  p256dh: string;
+  authSecret: string;
+  notifyMessages: boolean;
+  notifyAssignments: boolean;
+  notifyInbox: boolean;
+  notifyReports: boolean;
+}
+
+function makeSub(overrides: Partial<SubRow> & { id: number }): SubRow {
+  return {
+    deviceUid: `dev_${overrides.id}`,
+    participantId: overrides.id,
+    endpoint: `https://push.example.invalid/send/${overrides.id}`,
+    p256dh: "B".repeat(87),
+    authSecret: "A".repeat(22),
+    notifyMessages: true,
+    notifyAssignments: true,
+    notifyInbox: true,
+    notifyReports: false,
+    ...overrides,
+  };
+}
+
+function makeDb(initial: SubRow[]) {
+  const rows = [...initial];
+  const list = vi.fn(async (opts: { limit: number }) => rows.slice(0, opts.limit));
+  const purge = vi.fn(async (id: number) => {
+    const idx = rows.findIndex((r) => r.id === id);
+    if (idx >= 0) rows.splice(idx, 1);
+  });
+  const db = {
+    system: {
+      push_subscriptions: {
+        list,
+        purge,
+      },
+    },
+  } as unknown as Db;
+  return { db, rows, list, purge };
+}
+
+describe("fanOutWebPush", () => {
+  const prevPub = process.env.CLM_VAPID_PUBLIC_KEY;
+  const prevPriv = process.env.CLM_VAPID_PRIVATE_KEY;
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    mockSend.mockResolvedValue({ ok: true, status: 201, gone: false, error: null });
+    process.env.CLM_VAPID_PUBLIC_KEY = randomBytes(16).toString("base64url");
+    process.env.CLM_VAPID_PRIVATE_KEY = randomBytes(16).toString("base64url");
+  });
+
+  afterEach(() => {
+    if (prevPub === undefined) delete process.env.CLM_VAPID_PUBLIC_KEY;
+    else process.env.CLM_VAPID_PUBLIC_KEY = prevPub;
+    if (prevPriv === undefined) delete process.env.CLM_VAPID_PRIVATE_KEY;
+    else process.env.CLM_VAPID_PRIVATE_KEY = prevPriv;
+  });
+
+  it("skips immediately with zero DB reads when VAPID is not configured", async () => {
+    delete process.env.CLM_VAPID_PUBLIC_KEY;
+    delete process.env.CLM_VAPID_PRIVATE_KEY;
+    const { db, list, purge } = makeDb([makeSub({ id: 1 })]);
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 0, skipped: true, purged: 0, failed: 0 });
+    expect(list).not.toHaveBeenCalled();
+    expect(purge).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it("filters subscriptions by category flag", async () => {
+    const { db } = makeDb([
+      makeSub({
+        id: 1,
+        notifyMessages: true,
+        notifyAssignments: false,
+        notifyInbox: false,
+        notifyReports: false,
+      }),
+      makeSub({
+        id: 2,
+        notifyMessages: false,
+        notifyAssignments: true,
+        notifyInbox: false,
+        notifyReports: false,
+      }),
+      makeSub({
+        id: 3,
+        notifyMessages: false,
+        notifyAssignments: false,
+        notifyInbox: true,
+        notifyReports: false,
+      }),
+      makeSub({
+        id: 4,
+        notifyMessages: false,
+        notifyAssignments: false,
+        notifyInbox: false,
+        notifyReports: true,
+      }),
+    ]);
+
+    for (const [category, expectedId] of [
+      ["messages", 1],
+      ["assignments", 2],
+      ["inbox", 3],
+      ["reports", 4],
+    ] as const) {
+      mockSend.mockClear();
+      const res = await fanOutWebPush(db, {
+        category,
+        payload: { type: category },
+      });
+      expect(res).toEqual({ sent: 1, skipped: false, purged: 0, failed: 0 });
+      expect(mockSend.mock.calls.map((c) => c[0].endpoint)).toEqual([
+        `https://push.example.invalid/send/${expectedId}`,
+      ]);
+    }
+  });
+
+  it("filters by participantIds allowlist and handles empty allowlist", async () => {
+    const { db, list } = makeDb([
+      makeSub({ id: 1, participantId: 10 }),
+      makeSub({ id: 2, participantId: 20 }),
+      makeSub({ id: 3, participantId: 30 }),
+    ]);
+
+    const emptyRes = await fanOutWebPush(db, {
+      category: "messages",
+      participantIds: [],
+      payload: { type: "messages" },
+    });
+    expect(emptyRes).toEqual({ sent: 0, skipped: false, purged: 0, failed: 0 });
+    expect(list).not.toHaveBeenCalled();
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      participantIds: [10, 30],
+      payload: { type: "messages" },
+    });
+    expect(res).toEqual({ sent: 2, skipped: false, purged: 0, failed: 0 });
+    expect(mockSend.mock.calls.map((c) => c[0].endpoint)).toEqual([
+      "https://push.example.invalid/send/1",
+      "https://push.example.invalid/send/3",
+    ]);
+  });
+
+  it("excludes excludeDeviceUid", async () => {
+    const { db } = makeDb([
+      makeSub({ id: 1, deviceUid: "dev_sender" }),
+      makeSub({ id: 2, deviceUid: "dev_other" }),
+    ]);
+
+    const res = await fanOutWebPush(db, {
+      category: "inbox",
+      excludeDeviceUid: "dev_sender",
+      payload: { type: "inbox" },
+    });
+    expect(res).toEqual({ sent: 1, skipped: false, purged: 0, failed: 0 });
+    expect(mockSend.mock.calls.map((c) => c[0].endpoint)).toEqual([
+      "https://push.example.invalid/send/2",
+    ]);
+  });
+
+  it("delivers in bounded batches with concurrency <= 5", async () => {
+    const subs: SubRow[] = [];
+    for (let i = 1; i <= 11; i += 1) {
+      subs.push(makeSub({ id: i }));
+    }
+    const { db } = makeDb(subs);
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    mockSend.mockImplementation(async () => {
+      inFlight += 1;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return { ok: true, status: 201, gone: false, error: null };
+    });
+
+    const res = await fanOutWebPush(db, {
+      category: "assignments",
+      payload: { type: "assignments" },
+    });
+
+    expect(res).toEqual({ sent: 11, skipped: false, purged: 0, failed: 0 });
+    expect(maxInFlight).toBeGreaterThan(0);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+  });
+
+  it("auto-purges subscriptions returning gone (404/410)", async () => {
+    const { db, rows, purge } = makeDb([
+      makeSub({ id: 1 }),
+      makeSub({ id: 2 }),
+      makeSub({ id: 3 }),
+    ]);
+
+    mockSend.mockImplementation(async (target) => {
+      if (target.endpoint.endsWith("/1")) {
+        return { ok: false, status: 404, gone: true, error: "HTTP 404" };
+      }
+      if (target.endpoint.endsWith("/2")) {
+        return { ok: false, status: 410, gone: true, error: "HTTP 410" };
+      }
+      return { ok: true, status: 201, gone: false, error: null };
+    });
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 1, skipped: false, purged: 2, failed: 0 });
+    expect(purge).toHaveBeenCalledTimes(2);
+    expect(rows.map((r) => r.id)).toEqual([3]);
+  });
+
+  it("handles sender errors, HTTP 500, and DB errors without throwing", async () => {
+    const { db, purge } = makeDb([
+      makeSub({ id: 1 }),
+      makeSub({ id: 2 }),
+      makeSub({ id: 3 }),
+      makeSub({ id: 4 }),
+    ]);
+    purge.mockRejectedValue(new Error("purge_failed"));
+
+    mockSend.mockImplementation(async (target) => {
+      if (target.endpoint.endsWith("/1")) throw new Error("network_down");
+      if (target.endpoint.endsWith("/2")) {
+        return { ok: false, status: 500, gone: false, error: "HTTP 500" };
+      }
+      if (target.endpoint.endsWith("/3")) {
+        return { ok: false, status: 410, gone: true, error: "HTTP 410" };
+      }
+      return { ok: true, status: 201, gone: false, error: null };
+    });
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+    expect(res).toEqual({ sent: 1, skipped: false, purged: 0, failed: 3 });
+
+    const brokenDb = {
+      system: {
+        push_subscriptions: {
+          list: async () => {
+            throw new Error("db_unavailable");
+          },
+          purge: async () => {},
+        },
+      },
+    } as unknown as Db;
+    const dbErrRes = await fanOutWebPush(brokenDb, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+    expect(dbErrRes).toEqual({ sent: 0, skipped: false, purged: 0, failed: 0 });
+  });
+});
