@@ -61,6 +61,25 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return bridgeError(401, "clm_bridge_pairing_expired", "Pairing token has expired.");
   }
 
+  if (partnerPeerId === tokenRow.hostPeerId) {
+    return bridgeError(409, "clm_bridge_peer_conflict", "Peer ID conflicts with the host peer.");
+  }
+
+  const existingPeers = await db.system.hall_bridge_peers.list({
+    where: { peerId: partnerPeerId },
+    limit: 1,
+  });
+  const existing = existingPeers[0];
+  if (existing) {
+    if (
+      !existing.revokedAt ||
+      existing.role !== "partner" ||
+      existing.hallUid !== tokenRow.hallUid
+    ) {
+      return bridgeError(409, "clm_bridge_peer_conflict", "Peer ID is already in use.");
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const bridgeSecret = generateOpaqueToken();
   const secretEncrypted = encryptEnvelope(
@@ -73,11 +92,6 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     consumedAt: nowIso,
   });
 
-  const existingPeers = await db.system.hall_bridge_peers.list({
-    where: { peerId: partnerPeerId },
-    limit: 1,
-  });
-  const existing = existingPeers[0];
   if (existing) {
     await db.system.hall_bridge_peers.update(existing.id, {
       hallUid: tokenRow.hallUid,
