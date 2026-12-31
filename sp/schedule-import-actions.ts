@@ -1,11 +1,20 @@
 import { randomBytes } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
-import { chunkUids } from "./lib/migration-bundle";
 import {
   parseScheduleImportJson,
   type NormalizedImportWeek,
 } from "./lib/schedule-import";
+
+const UID_CHUNK_SIZE = 25;
+
+function chunkList(items: readonly string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < items.length; i += UID_CHUNK_SIZE) {
+    chunks.push(items.slice(i, i + UID_CHUNK_SIZE));
+  }
+  return chunks;
+}
 
 export interface PreviewScheduleImportInput {
   scheduleJson: string;
@@ -27,25 +36,6 @@ export interface ScheduleImportPreviewWeek {
   action: "create" | "update";
 }
 
-export interface ScheduleImportPreviewResult {
-  weekCount: number;
-  partCount: number;
-  weeksToCreate: number;
-  weeksToUpdate: number;
-  partsToCreate: number;
-  partsToUpdate: number;
-  weeks: ScheduleImportPreviewWeek[];
-}
-
-export interface ScheduleImportApplyResult {
-  totalWeeks: number;
-  totalParts: number;
-  weeksCreated: number;
-  weeksUpdated: number;
-  partsCreated: number;
-  partsUpdated: number;
-}
-
 function uidKey(uid: string): string {
   return `u:${uid}`;
 }
@@ -60,7 +50,7 @@ function parseOrThrow(rawJson: string): { weeks: NormalizedImportWeek[]; totalPa
 
 export const previewScheduleImport = mutation(
   { access: "admin", rateLimit: "30/min" },
-  async ({ db, user }, input: PreviewScheduleImportInput): Promise<ScheduleImportPreviewResult> => {
+  async ({ db, user }, input: PreviewScheduleImportInput) => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const parsed = parseOrThrow(input.scheduleJson);
 
@@ -77,7 +67,7 @@ export const previewScheduleImport = mutation(
     }
 
     const existingWeekUids: Record<string, true> = {};
-    const weekChunks = chunkUids(weekUids);
+    const weekChunks = chunkList(weekUids);
     for (let i = 0; i < weekChunks.length; i += 1) {
       const chunk = weekChunks[i];
       if (!chunk || chunk.length === 0) continue;
@@ -93,7 +83,7 @@ export const previewScheduleImport = mutation(
     }
 
     const existingPartUids: Record<string, true> = {};
-    const partChunks = chunkUids(partUids);
+    const partChunks = chunkList(partUids);
     for (let i = 0; i < partChunks.length; i += 1) {
       const chunk = partChunks[i];
       if (!chunk || chunk.length === 0) continue;
@@ -158,7 +148,7 @@ export const previewScheduleImport = mutation(
 
 export const applyScheduleImport = mutation(
   { access: "admin", rateLimit: "10/min" },
-  async ({ db, user }, input: ApplyScheduleImportInput): Promise<ScheduleImportApplyResult> => {
+  async ({ db, user }, input: ApplyScheduleImportInput) => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const confirmRaw = (input.confirmImport ?? "").trim().toLowerCase();
     const confirmed = confirmRaw === "on" || confirmRaw === "true" || confirmRaw === "1";
@@ -187,7 +177,7 @@ export const applyScheduleImport = mutation(
     }
 
     const existingWeekIdByUid: Record<string, number> = {};
-    const weekChunks = chunkUids(weekUids);
+    const weekChunks = chunkList(weekUids);
     for (let i = 0; i < weekChunks.length; i += 1) {
       const chunk = weekChunks[i];
       if (!chunk || chunk.length === 0) continue;
@@ -203,7 +193,7 @@ export const applyScheduleImport = mutation(
     }
 
     const existingPartIdByUid: Record<string, number> = {};
-    const partChunks = chunkUids(partUids);
+    const partChunks = chunkList(partUids);
     for (let i = 0; i < partChunks.length; i += 1) {
       const chunk = partChunks[i];
       if (!chunk || chunk.length === 0) continue;

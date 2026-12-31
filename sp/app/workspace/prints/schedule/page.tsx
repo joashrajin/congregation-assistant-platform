@@ -25,25 +25,23 @@ export default async function PrintSchedulePage({
   const monthFilter = (query?.month ?? "").trim();
   const hasValidMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(monthFilter);
 
-  const [settingsRows, weeks, participants] = await Promise.all([
+  const [settingsRows, allWeeks, participants] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    hasValidMonth
-      ? db.system.meeting_weeks.list({
-          where: { scheduleMonth: monthFilter, archived: false },
-          orderBy: { meetingDate: "asc" },
-          limit: 52,
-        })
-      : db.system.meeting_weeks.list({
-          where: { archived: false },
-          orderBy: { meetingDate: "asc" },
-          limit: 24,
-        }),
+    db.system.meeting_weeks.list({
+      where: { archived: false },
+      orderBy: { meetingDate: "asc" },
+      limit: 52,
+    }),
     db.system.participants.list({
       where: { active: true },
       orderBy: { displayName: "asc" },
       limit: 500,
     }),
   ]);
+
+  const weeks = hasValidMonth
+    ? allWeeks.filter((w) => w.scheduleMonth === monthFilter)
+    : allWeeks.slice(0, 24);
 
   const weekIds: number[] = [];
   for (let i = 0; i < weeks.length; i += 1) {
