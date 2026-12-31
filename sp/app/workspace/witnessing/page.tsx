@@ -14,6 +14,17 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+function findParticipantName(
+  participants: Array<{ participantUid: string; displayName: string }>,
+  uid: string,
+): string {
+  for (let i = 0; i < participants.length; i += 1) {
+    const p = participants[i];
+    if (p && p.participantUid === uid) return p.displayName;
+  }
+  return uid;
+}
+
 export default async function WorkspaceWitnessingPage({ db }: PageProps) {
   const createState = useFormState(createWitnessingShift);
   const deleteState = useFormState(deleteWitnessingShift);
@@ -26,12 +37,6 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
     }),
     db.system.participants.list({ limit: 500 }),
   ]);
-
-  const participantNames = new Map<string, string>();
-  for (let i = 0; i < participants.length; i += 1) {
-    const p = participants[i];
-    if (p) participantNames.set(p.participantUid, p.displayName);
-  }
 
   const activeShifts = shifts.filter((s) => s.active);
   const errorMessage =
@@ -156,7 +161,7 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
                   {booked.length > 0 && (
                     <div style={{ marginTop: "0.75rem" }}>
                       {booked.map((participantUid) => {
-                        const label = participantNames.get(participantUid) ?? participantUid;
+                        const label = findParticipantName(participants, participantUid);
                         return (
                           <div
                             key={`${shift.shiftUid}-${participantUid}`}

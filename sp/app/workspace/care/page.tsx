@@ -19,6 +19,14 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+function formatElders(one: string | null | undefined, two: string | null | undefined): string {
+  const a = one ? one.trim() : "";
+  const b = two ? two.trim() : "";
+  if (a !== "" && b !== "") return `${a} & ${b}`;
+  if (a !== "") return a;
+  return b;
+}
+
 export default async function WorkspaceCarePage({ db }: PageProps) {
   const createCallState = useFormState(createShepherdingCall);
   const deleteCallState = useFormState(deleteShepherdingCall);
@@ -143,7 +151,9 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
         ) : (
           <div className="card-stack">
             {calls.map((call) => {
-              const hasCiphertext = Boolean(call.notesEncrypted && call.notesEncrypted.trim() !== "");
+              const hasCiphertext =
+                typeof call.notesEncrypted === "string" && call.notesEncrypted.trim() !== "";
+              const eldersLabel = formatElders(call.elderOneName, call.elderTwoName);
               let notesDisplay = "";
               let notesLocked = false;
               if (hasCiphertext) {
@@ -181,11 +191,7 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
                           {call.groupLabel}
                         </span>
                       )}
-                      {(call.elderOneName || call.elderTwoName) && (
-                        <p className="eyebrow-note">
-                          {[call.elderOneName, call.elderTwoName].filter(Boolean).join(" & ")}
-                        </p>
-                      )}
+                      {eldersLabel !== "" && <p className="eyebrow-note">{eldersLabel}</p>}
                     </div>
                     <form action={deleteShepherdingCall}>
                       <input type="hidden" name="callUid" value={call.callUid} />
@@ -199,13 +205,14 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
                       Skip reason: {call.skipReason}
                     </p>
                   )}
-                  {notesLocked ? (
+                  {notesLocked && (
                     <p className="eyebrow-note" style={{ marginTop: "0.5rem" }}>
                       Encrypted note locked — valid <code>CLM_DATA_KEY</code> required to view.
                     </p>
-                  ) : notesDisplay !== "" ? (
+                  )}
+                  {!notesLocked && notesDisplay !== "" && (
                     <p style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>{notesDisplay}</p>
-                  ) : null}
+                  )}
                 </div>
               );
             })}
@@ -284,21 +291,20 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
               <tbody>
                 {families.map((fam) => {
                   const memberCount = parseStringListJson(fam.memberParticipantUidsJson).length;
-                  const hasRecord = Boolean(
-                    fam.recordEncrypted && fam.recordEncrypted.trim() !== "",
-                  );
+                  const hasRecord =
+                    typeof fam.recordEncrypted === "string" && fam.recordEncrypted.trim() !== "";
+                  let recordStatus = "None";
+                  if (hasRecord) {
+                    recordStatus = encryptionReady
+                      ? "Stored (encrypted)"
+                      : "Stored (key unavailable)";
+                  }
                   return (
                     <tr key={fam.familyUid}>
                       <td>{fam.householdName}</td>
                       <td>{fam.groupLabel}</td>
                       <td>{memberCount}</td>
-                      <td>
-                        {hasRecord
-                          ? encryptionReady
-                            ? "Stored (encrypted)"
-                            : "Stored (key unavailable)"
-                          : "None"}
-                      </td>
+                      <td>{recordStatus}</td>
                     </tr>
                   );
                 })}
