@@ -530,3 +530,352 @@ export const push_subscriptions = table(
   },
 ).index(["participantId"]);
 
+// Forward-only Cluster 1 mobile parity tables
+
+export const pioneer_hour_entries = table(
+  {
+    entryKey: f.text().min(12).max(96).unique(),
+    participantId: f.ref(participants),
+    entryDate: f.text().min(10).max(10),
+    minutes: f.integer().default(0),
+    creditMinutes: f.integer().default(0),
+    creditKind: f.text().max(32).optional(),
+    note: f.text().max(190).optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["participantId", "entryDate"]);
+
+export const pioneer_hour_goals = table(
+  {
+    goalKey: f.text().min(12).max(96).unique(),
+    participantId: f.ref(participants),
+    period: f.text().min(7).max(7),
+    goalHours: f.integer().default(50),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["participantId", "period"]);
+
+export const auxiliary_pioneer_applications = table(
+  {
+    applicationUid: f.text().min(4).max(64).unique(),
+    participantId: f.ref(participants),
+    year: f.integer(),
+    month: f.integer(),
+    continuous: f.boolean().default(false),
+    declared: f.boolean().default(true),
+    status: f.select(["open", "approved", "declined", "withdrawn"]).default("open"),
+    decidedByParticipantId: f.ref(participants).optional(),
+    decidedByName: f.text().max(120).optional(),
+    decidedAt: f.text().max(40).optional(),
+    createdAt: f.timestamp().defaultNow(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["participantId", "year", "month"])
+  .index(["status"]);
+
+export const notice_proposals = table(
+  {
+    proposalUid: f.text().min(4).max(64).unique(),
+    authorParticipantId: f.ref(participants),
+    authorName: f.text().min(1).max(120),
+    noticeUid: f.text().max(64).optional(),
+    baseRevision: f.text().max(64).optional(),
+    revisesProposalUid: f.text().max(64).optional(),
+    title: f.text().max(120).default(""),
+    body: f.text({ multiline: true }).max(4000).default(""),
+    category: f
+      .select(["general", "letters", "accounts", "schedules", "field_service"])
+      .default("general"),
+    audienceType: f
+      .select(["all", "elders", "ministerial_servants", "pioneers", "group"])
+      .default("all"),
+    audienceGroupLabel: f.text().max(60).optional(),
+    isStanding: f.boolean().default(false),
+    expiryDays: f.integer().optional(),
+    status: f.select(["waiting", "approved", "declined", "withdrawn"]).default("waiting"),
+    decisionNote: f.text().max(300).optional(),
+    decidedByName: f.text().max(120).optional(),
+    decidedAt: f.text().max(40).optional(),
+    createdAt: f.timestamp().defaultNow(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["status"])
+  .index(["authorParticipantId"]);
+
+export const assignment_notices = table(
+  {
+    noticeUid: f.text().min(4).max(64).unique(),
+    participantId: f.ref(participants),
+    participantName: f.text().min(1).max(120),
+    kind: f
+      .select(["midweek", "support", "service", "public_talk", "field_service"])
+      .default("midweek"),
+    target: f.text().min(1).max(160),
+    date: f.text().max(10).optional(),
+    part: f.text().max(190).default(""),
+    role: f.text().max(120).default(""),
+    reason: f.text().max(1000).default(""),
+    status: f.select(["open", "handled", "withdrawn"]).default("open"),
+    handledByName: f.text().max(120).optional(),
+    handledAt: f.text().max(40).optional(),
+    sentAt: f.text().min(10).max(40),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["status"])
+  .index(["participantId"]);
+
+export const away_dates = table(
+  {
+    awayKey: f.text().min(4).max(64).unique(),
+    participantId: f.ref(participants),
+    startDate: f.text().min(10).max(10),
+    endDate: f.text().min(10).max(10),
+    daysJson: f.text().max(200).optional(),
+    note: f.text().max(240).default(""),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["participantId", "startDate"]);
+
+export const field_service_arrangements = table(
+  {
+    arrangementUid: f.text().min(4).max(64).unique(),
+    groupLabel: f.text().max(60).default("Congregation"),
+    weekday: f.integer().default(6),
+    startTime: f.text().min(5).max(5),
+    locationLabel: f.text().min(1).max(160),
+    locationNotes: f.text().max(500).optional(),
+    zoomUrl: f.text().max(500).optional(),
+    meetingType: f.select(["midweek", "weekend", "special"]).default("midweek"),
+    active: f.boolean().default(true),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["weekday", "startTime"]);
+
+export const field_service_dates = table(
+  {
+    dateUid: f.text().min(4).max(64).unique(),
+    arrangementUid: f.text().min(4).max(64),
+    meetingDate: f.text().min(10).max(10),
+    status: f.select(["scheduled", "cancelled"]).default("scheduled"),
+    conductorParticipantId: f.ref(participants).optional(),
+    conductorName: f.text().max(120).optional(),
+    locationOverride: f.text().max(160).optional(),
+    notes: f.text().max(500).optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["meetingDate"])
+  .index(["arrangementUid"]);
+
+export const group_visits = table(
+  {
+    visitUid: f.text().min(4).max(64).unique(),
+    groupLabel: f.text().min(1).max(60),
+    visitDate: f.text().min(10).max(10),
+    endDate: f.text().max(10).optional(),
+    overseerParticipantId: f.ref(participants).optional(),
+    overseerName: f.text().max(120).optional(),
+    status: f.select(["scheduled", "completed", "cancelled"]).default("scheduled"),
+    notes: f.text().max(1000).optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["visitDate"]);
+
+export const public_talks = table(
+  {
+    talkUid: f.text().min(4).max(64).unique(),
+    talkDate: f.text().min(10).max(10),
+    outlineNumber: f.integer().optional(),
+    title: f.text().max(240).default(""),
+    songNumber: f.integer().optional(),
+    speakerName: f.text().max(120).default(""),
+    speakerCongregation: f.text().max(120).default(""),
+    chairmanParticipantId: f.ref(participants).optional(),
+    chairmanName: f.text().max(120).optional(),
+    watchtowerReaderParticipantId: f.ref(participants).optional(),
+    watchtowerReaderName: f.text().max(120).optional(),
+    hospitalityGroup: f.text().max(60).optional(),
+    hospitalityHostName: f.text().max(120).optional(),
+    hospitalityHostParticipantId: f.ref(participants).optional(),
+    notes: f.text().max(1000).optional(),
+    isDraft: f.boolean().default(false),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["talkDate"]);
+
+export const away_talks = table(
+  {
+    awayTalkUid: f.text().min(4).max(64).unique(),
+    talkDate: f.text().min(10).max(10),
+    speakerParticipantId: f.ref(participants).optional(),
+    speakerName: f.text().min(1).max(120),
+    hostCongregation: f.text().min(1).max(160),
+    outlineNumber: f.integer().optional(),
+    title: f.text().max(240).default(""),
+    notes: f.text().max(500).optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["talkDate"]);
+
+// Elder-only shepherding calls — notes envelope-encrypted with CLM_DATA_KEY
+export const shepherding_calls = table(
+  {
+    callUid: f.text().min(4).max(64).unique(),
+    participantId: f.ref(participants).optional(),
+    groupLabel: f.text().max(60).optional(),
+    scheduledDate: f.text().min(10).max(10),
+    status: f.select(["planned", "completed", "skipped"]).default("planned"),
+    elderOneName: f.text().max(120).optional(),
+    elderTwoName: f.text().max(120).optional(),
+    notesEncrypted: f.text({ multiline: true }).max(4000).optional(),
+    skipReason: f.text().max(240).optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["scheduledDate"])
+  .index(["participantId"]);
+
+export const public_witnessing_shifts = table(
+  {
+    shiftUid: f.text().min(4).max(64).unique(),
+    shiftDate: f.text().min(10).max(10),
+    startTime: f.text().min(5).max(5),
+    endTime: f.text().min(5).max(5),
+    locationLabel: f.text().min(1).max(160),
+    capacity: f.integer().default(2),
+    bookedJson: f.text().max(2000).default("[]"),
+    active: f.boolean().default(true),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["shiftDate"]);
+
+export const territories = table(
+  {
+    territoryUid: f.text().min(4).max(64).unique(),
+    code: f.text().min(1).max(32),
+    label: f.text().min(1).max(160),
+    category: f.text().max(60).default("general"),
+    assigneeParticipantId: f.ref(participants).optional(),
+    assigneeName: f.text().max(120).optional(),
+    checkedOutDate: f.text().max(10).optional(),
+    dueDate: f.text().max(10).optional(),
+    lastWorkedDate: f.text().max(10).optional(),
+    notes: f.text().max(1000).optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["assigneeParticipantId"])
+  .index(["code"]);
+
+export const territory_requests = table(
+  {
+    requestUid: f.text().min(4).max(64).unique(),
+    participantId: f.ref(participants),
+    participantName: f.text().min(1).max(120),
+    territoryUid: f.text().max(64).optional(),
+    note: f.text().max(500).default(""),
+    status: f.select(["open", "approved", "declined"]).default("open"),
+    decidedByName: f.text().max(120).optional(),
+    decidedAt: f.text().max(40).optional(),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["status"])
+  .index(["participantId"]);
+
+// Emergency Management — PII strictly envelope-encrypted with CLM_DATA_KEY (fails closed if unset)
+export const emergency_families = table(
+  {
+    familyUid: f.text().min(4).max(64).unique(),
+    groupLabel: f.text().max(60).default("Group 1"),
+    householdName: f.text().min(1).max(160),
+    memberParticipantUidsJson: f.text().max(2000).default("[]"),
+    recordEncrypted: f.text({ multiline: true }).max(16000).optional(),
+    recordUpdatedAt: f.text().max(40).optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["groupLabel"]);
+
+export const emergency_deletion_requests = table(
+  {
+    requestUid: f.text().min(4).max(64).unique(),
+    familyUid: f.text().min(4).max(64),
+    requestedByParticipantId: f.ref(participants),
+    requestedByName: f.text().min(1).max(120),
+    reason: f.text().max(500).default(""),
+    status: f.select(["open", "resolved_deleted", "resolved_kept"]).default("open"),
+    resolvedByName: f.text().max(120).optional(),
+    resolvedAt: f.text().max(40).optional(),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["status"]);
+
+export const pioneer_profiles = table(
+  {
+    participantId: f.ref(participants).unique(),
+    status: f
+      .select(["none", "auxiliary_continuous", "regular", "special", "missionary"])
+      .default("none"),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+);
+
+
+

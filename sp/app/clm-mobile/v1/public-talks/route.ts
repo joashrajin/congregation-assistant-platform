@@ -1,0 +1,120 @@
+import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import {
+  mobileError,
+  mobileJson,
+  parseJsonObject,
+  requireMobileAuth,
+} from "../../../../lib/mobile-http";
+import { canManagePublicTalks } from "../../../../lib/mobile-ministry";
+import { isValidIsoDate } from "../../../../lib/mobile-pioneers";
+import { generateUid } from "../../../../lib/mobile-requests";
+
+export const access = "anyone";
+
+export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
+  const auth = await requireMobileAuth(request, db, {
+    method: "GET",
+    routePath: "/clm-mobile/v1/public-talks",
+    requiredScopes: ["schedule:read"],
+  });
+  if (!auth.ok) return auth.response!;
+  const device = auth.device!;
+  const canManage = canManagePublicTalks(device.mode, device.participantRoleKind);
+  const [talks, awayTalks] = await Promise.all([
+    db.system.public_talks.list({ limit: 200 }),
+    db.system.away_talks.list({ limit: 100 }),
+  ]);
+
+  const visibleTalks = canManage ? talks : talks.filter((t) => !t.isDraft);
+  return mobileJson(200, {
+    contractVersion: 1,
+    canManage,
+    talks: visibleTalks.map((t) => ({
+      id: t.talkUid,
+      date: t.talkDate,
+      outlineNumber: t.outlineNumber ?? null,
+      title: t.title,
+      songNumber: t.songNumber ?? null,
+      speakerName: t.speakerName,
+      speakerCongregation: t.speakerCongregation,
+      chairmanName: t.chairmanName ?? null,
+      watchtowerReaderName: t.watchtowerReaderName ?? null,
+      hospitalityGroup: t.hospitalityGroup ?? null,
+      hospitalityHostName: t.hospitalityHostName ?? null,
+      notes: t.notes ?? "",
+      isDraft: t.isDraft,
+    })),
+    awayTalks: awayTalks.map((a) => ({
+      id: a.awayTalkUid,
+      date: a.talkDate,
+      speakerName: a.speakerName,
+      hostCongregation: a.hostCongregation,
+      outlineNumber: a.outlineNumber ?? null,
+      title: a.title,
+      notes: a.notes ?? "",
+    })),
+  });
+}
+
+export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
+  const auth = await requireMobileAuth(request, db, {
+    method: "POST",
+    routePath: "/clm-mobile/v1/public-talks",
+    requiredScopes: ["schedule:read"],
+  });
+  if (!auth.ok) return auth.response!;
+  const device = auth.device!;
+  if (!canManagePublicTalks(device.mode, device.participantRoleKind)) {
+    return mobileError(403, "forbidden", "Managing public talks requires authorization.");
+  }
+  const body = parseJsonObject(request.body);
+  if (!body) {
+    return mobileError(400, "invalid_request", "Request body must be a JSON object.");
+  }
+  const talkDate = typeof body.date === "string" ? body.date.trim() : "";
+  if (!isValidIsoDate(talkDate)) {
+    return mobileError(400, "invalid_request", "Valid date (YYYY-MM-DD) is required.");
+  }
+  const talkUid = generateUid("talk");
+  const outlineNumber = typeof body.outlineNumber === "number" ? Math.floor(body.outlineNumber) : undefined;
+  const songNumber = typeof body.songNumber === "number" ? Math.floor(body.songNumber) : undefined;
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 240) : "";
+  const speakerName = typeof body.speakerName === "string" ? body.speakerName.trim().slice(0, 120) : "";
+  const speakerCongregation =
+    typeof body.speakerCongregation === "string" ? body.speakerCongregation.trim().slice(0, 120) : "";
+  const chairmanName =
+    (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "") !== "" ? (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "").slice(0, 120)
+      : undefined;
+  const watchtowerReaderName =
+    (typeof body.watchtowerReaderName === "string" ? body.watchtowerReaderName.trim() : "") !== "" ? (typeof body.watchtowerReaderName === "string" ? body.watchtowerReaderName.trim() : "").slice(0, 120)
+      : undefined;
+  const isDraft = body.isDraft === true;
+  const notes =
+    (typeof body.notes === "string" ? body.notes.trim() : "") !== "" ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 1000)
+      : undefined;
+
+  await db.system.public_talks.create({
+    talkUid,
+    talkDate,
+    outlineNumber,
+    title,
+    songNumber,
+    speakerName,
+    speakerCongregation,
+    chairmanName,
+    watchtowerReaderName,
+    notes,
+    isDraft,
+    updatedAt: new Date().toISOString(),
+  });
+
+  return mobileJson(201, {
+    id: talkUid,
+    date: talkDate,
+    outlineNumber: outlineNumber ?? null,
+    title,
+    speakerName,
+    speakerCongregation,
+    isDraft,
+  });
+}

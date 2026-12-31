@@ -1,0 +1,149 @@
+import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import {
+  mobileError,
+  mobileJson,
+  parseJsonObject,
+  requireMobileAuth,
+} from "../../../../lib/mobile-http";
+import {
+  SHEPHERDING_NOTE_PURPOSE,
+  decryptProtectedText,
+  encryptProtectedText,
+  isElderAuthorized,
+} from "../../../../lib/mobile-care-and-witnessing";
+import { isValidIsoDate } from "../../../../lib/mobile-pioneers";
+import { generateUid, isValidRequestId } from "../../../../lib/mobile-requests";
+
+export const access = "anyone";
+
+export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
+  const auth = await requireMobileAuth(request, db, {
+    method: "GET",
+    routePath: "/clm-mobile/v1/shepherding-calls",
+    requiredScopes: ["schedule:read"],
+  });
+  if (!auth.ok) return auth.response!;
+  const device = auth.device!;
+  if (!isElderAuthorized(device.mode, device.participantRoleKind)) {
+    return mobileError(403, "forbidden", "Shepherding records are restricted to elders.");
+  }
+
+  const rows = await db.system.shepherding_calls.list({ limit: 200 });
+  const calls: unknown[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row) continue;
+    const dec = decryptProtectedText(SHEPHERDING_NOTE_PURPOSE, row.callUid, row.notesEncrypted);
+    if (!dec.ok) {
+      return mobileError(
+        503,
+        "encryption_unavailable",
+        "Encryption keys must be configured to read shepherding notes.",
+      );
+    }
+    calls.push({
+      id: row.callUid,
+      groupLabel: row.groupLabel ?? null,
+      scheduledDate: row.scheduledDate,
+      status: row.status,
+      elderOneName: row.elderOneName ?? null,
+      elderTwoName: row.elderTwoName ?? null,
+      notes: dec.plaintext,
+      skipReason: row.skipReason ?? null,
+    });
+  }
+
+  return mobileJson(200, { contractVersion: 1, calls });
+}
+
+export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
+  const auth = await requireMobileAuth(request, db, {
+    method: "PUT",
+    routePath: "/clm-mobile/v1/shepherding-calls",
+    requiredScopes: ["schedule:read"],
+  });
+  if (!auth.ok) return auth.response!;
+  const device = auth.device!;
+  if (!isElderAuthorized(device.mode, device.participantRoleKind)) {
+    return mobileError(403, "forbidden", "Shepherding records are restricted to elders.");
+  }
+  const body = parseJsonObject(request.body);
+  if (!body) return mobileError(400, "invalid_request", "Request body must be a JSON object.");
+  const scheduledDate = typeof body.scheduledDate === "string" ? body.scheduledDate.trim() : "";
+  if (!isValidIsoDate(scheduledDate)) {
+    return mobileError(400, "invalid_request", "Valid scheduledDate (YYYY-MM-DD) is required.");
+  }
+  const rawId = typeof body.id === "string" ? body.id.trim() : "";
+  const callUid = rawId !== "" && isValidRequestId(rawId) ? rawId : generateUid("shep");
+  const statusRaw = typeof body.status === "string" ? body.status.trim() : "planned";
+  const status: "planned" | "completed" | "skipped" =
+    statusRaw === "completed" ? "completed" : statusRaw === "skipped" ? "skipped" : "planned";
+  const groupLabel =
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
+      : undefined;
+  const elderOneName =
+    (typeof body.elderOneName === "string" ? body.elderOneName.trim() : "") !== "" ? (typeof body.elderOneName === "string" ? body.elderOneName.trim() : "").slice(0, 120)
+      : undefined;
+  const elderTwoName =
+    (typeof body.elderTwoName === "string" ? body.elderTwoName.trim() : "") !== "" ? (typeof body.elderTwoName === "string" ? body.elderTwoName.trim() : "").slice(0, 120)
+      : undefined;
+  const skipReason =
+    (typeof body.skipReason === "string" ? body.skipReason.trim() : "") !== "" ? (typeof body.skipReason === "string" ? body.skipReason.trim() : "").slice(0, 240)
+      : undefined;
+  const notesRaw = typeof body.notes === "string" ? body.notes.trim().slice(0, 2000) : "";
+
+  let notesEncrypted: string | undefined;
+  if (notesRaw !== "") {
+    const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, callUid, notesRaw);
+    if (!enc.ok) {
+      return mobileError(
+        503,
+        "encryption_unavailable",
+        "Encryption keys must be configured to store shepherding notes.",
+      );
+    }
+    notesEncrypted = enc.ciphertext;
+  }
+
+  const nowIso = new Date().toISOString();
+  const existing = await db.system.shepherding_calls.list({
+    where: { callUid },
+    limit: 1,
+  });
+  const existingRow = existing[0];
+  if (existingRow) {
+    await db.system.shepherding_calls.update(existingRow.id, {
+      groupLabel,
+      scheduledDate,
+      status,
+      elderOneName,
+      elderTwoName,
+      notesEncrypted,
+      skipReason,
+      updatedAt: nowIso,
+    });
+  } else {
+    await db.system.shepherding_calls.create({
+      callUid,
+      groupLabel,
+      scheduledDate,
+      status,
+      elderOneName,
+      elderTwoName,
+      notesEncrypted,
+      skipReason,
+      updatedAt: nowIso,
+    });
+  }
+
+  return mobileJson(200, {
+    id: callUid,
+    groupLabel: groupLabel ?? null,
+    scheduledDate,
+    status,
+    elderOneName: elderOneName ?? null,
+    elderTwoName: elderTwoName ?? null,
+    notes: notesRaw,
+    skipReason: skipReason ?? null,
+  });
+}
