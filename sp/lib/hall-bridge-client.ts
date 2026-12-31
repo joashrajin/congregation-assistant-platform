@@ -267,21 +267,17 @@ export async function applyBridgeBatchToDb(
       const code = typeof item.code === "string" ? item.code.trim() : "";
       const scheduledMonth =
         typeof item.scheduledMonth === "string" ? item.scheduledMonth.trim() : "";
+      const rawDueDate = typeof item.dueDate === "string" ? item.dueDate.trim() : "";
       const dueDate =
-        typeof item.dueDate === "string" && isValidBridgeDate(item.dueDate.trim())
-          ? item.dueDate.trim()
-          : null;
+        rawDueDate !== "" && isValidBridgeDate(rawDueDate) ? rawDueDate : null;
       const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+      const rawPrevHolder =
+        typeof item.previousHolderPeerId === "string" ? item.previousHolderPeerId.trim() : "";
       const previousHolderPeerId =
-        typeof item.previousHolderPeerId === "string" &&
-        isValidPeerId(item.previousHolderPeerId.trim())
-          ? item.previousHolderPeerId.trim()
-          : null;
+        rawPrevHolder !== "" && isValidPeerId(rawPrevHolder) ? rawPrevHolder : null;
       const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
-      const recordedAt =
-        typeof item.recordedAt === "string" && item.recordedAt.trim() !== ""
-          ? item.recordedAt.trim()
-          : null;
+      const rawRecordedAt = typeof item.recordedAt === "string" ? item.recordedAt.trim() : "";
+      const recordedAt = rawRecordedAt !== "" ? rawRecordedAt : null;
       const rowVersion =
         typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : trackConflicts ? 0 : 1;
       const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";

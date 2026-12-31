@@ -85,14 +85,27 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
   ]);
 
   const activePeers = peers.filter((p) => !p.revokedAt);
-  const pairingResult = pairingState.result;
+  const pairingResult = pairingState.result as {
+    hallName?: string;
+    hostPeerId?: string;
+    pairingPayload?: string;
+    token?: string;
+    expiresAt?: string;
+  } | null;
   const syncResult = syncState.result as {
     hostPeerId?: string;
     applied?: number;
     skipped?: number;
   } | null;
-  const rotaResult = rotaState.result;
-  const joinResult = joinState.result;
+  const rotaResult = rotaState.result as {
+    applied?: number;
+    skipped?: number;
+    congregation?: string;
+  } | null;
+  const joinResult = joinState.result as {
+    hallName?: string;
+    hostPeerId?: string;
+  } | null;
 
   return (
     <>
