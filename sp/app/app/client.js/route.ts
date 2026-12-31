@@ -13,6 +13,7 @@ const CLIENT_JS = `"use strict";
   var pairError = document.getElementById("pair-error");
   var appError = document.getElementById("app-error");
   var currentTab = "home";
+  var currentMe = null;
 
   function b64url(bytes) {
     var bin = "";
@@ -177,6 +178,341 @@ const CLIENT_JS = `"use strict";
     return json;
   }
 
+  function makeTextEl(tag, text, className) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    el.textContent = text;
+    return el;
+  }
+
+  function makeButton(label, className) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    if (className) btn.className = className;
+    btn.textContent = label;
+    return btn;
+  }
+
+  function setStatusMsg(el, msg, isErr) {
+    el.textContent = msg || "";
+    el.className = isErr ? "err" : "ok";
+    el.classList.toggle("hidden", !msg);
+  }
+
+  function appendPushSection(container) {
+    var wrap = document.createElement("div");
+    wrap.className = "inline-form";
+    wrap.appendChild(makeTextEl("h3", "Push Notifications"));
+    var msgEl = makeTextEl("p", "Checking notification settings...", "muted");
+    msgEl.style.margin = "0 0 8px";
+    wrap.appendChild(msgEl);
+    var actions = document.createElement("div");
+    actions.className = "row";
+    wrap.appendChild(actions);
+    var feedback = makeTextEl("p", "", "hidden");
+    wrap.appendChild(feedback);
+    container.appendChild(wrap);
+
+    function renderPushState(info) {
+      clearChildren(actions);
+      var available = Boolean(info && info.vapidPublicKey);
+      var subscribed = Boolean(info && info.subscribed);
+      if (!available) {
+        msgEl.textContent = "Push notifications are not enabled on this server yet.";
+        return;
+      }
+      msgEl.textContent = subscribed
+        ? "Notifications are enabled for this device."
+        : "Notifications are currently disabled for this device.";
+
+      if (!subscribed) {
+        var enableBtn = makeButton("Enable notifications");
+        enableBtn.addEventListener("click", async function () {
+          setStatusMsg(feedback, "", false);
+          if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+            setStatusMsg(feedback, "This browser does not support web push notifications.", true);
+            return;
+          }
+          enableBtn.disabled = true;
+          try {
+            var perm = await Notification.requestPermission();
+            if (perm !== "granted") {
+              setStatusMsg(feedback, "Notification permission was not granted.", true);
+              enableBtn.disabled = false;
+              return;
+            }
+            var reg = await navigator.serviceWorker.ready;
+            var sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: fromB64url(info.vapidPublicKey),
+            });
+            var subJson = sub && typeof sub.toJSON === "function" ? sub.toJSON() : null;
+            if (!subJson || !subJson.endpoint || !subJson.keys || !subJson.keys.p256dh || !subJson.keys.auth) {
+              throw new Error("Browser returned an incomplete push subscription.");
+            }
+            var saved = await signedFetch(
+              "PUT",
+              "/clm-mobile/v1/web-push/subscription",
+              JSON.stringify({
+                endpoint: subJson.endpoint,
+                keys: {
+                  p256dh: subJson.keys.p256dh,
+                  auth: subJson.keys.auth,
+                },
+                notifyMessages: true,
+                notifyAssignments: true,
+                notifyInbox: true,
+                notifyReports: false,
+              })
+            );
+            setStatusMsg(feedback, "Push notifications enabled.", false);
+            renderPushState(saved);
+          } catch (err) {
+            enableBtn.disabled = false;
+            setStatusMsg(feedback, err && err.message ? err.message : "Could not enable notifications.", true);
+          }
+        });
+        actions.appendChild(enableBtn);
+      } else {
+        var testBtn = makeButton("Send test push", "secondary");
+        testBtn.addEventListener("click", async function () {
+          setStatusMsg(feedback, "", false);
+          testBtn.disabled = true;
+          try {
+            await signedFetch("POST", "/clm-mobile/v1/web-push/test", "{}");
+            setStatusMsg(feedback, "Test push notification sent.", false);
+          } catch (err) {
+            setStatusMsg(feedback, err && err.message ? err.message : "Could not send test push.", true);
+          } finally {
+            testBtn.disabled = false;
+          }
+        });
+        actions.appendChild(testBtn);
+
+        var disableBtn = makeButton("Disable notifications", "danger");
+        disableBtn.addEventListener("click", async function () {
+          setStatusMsg(feedback, "", false);
+          disableBtn.disabled = true;
+          try {
+            await signedFetch("DELETE", "/clm-mobile/v1/web-push/subscription");
+            if ("serviceWorker" in navigator) {
+              try {
+                var reg = await navigator.serviceWorker.ready;
+                var existing = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+                if (existing) await existing.unsubscribe();
+              } catch (e) {
+                // Server subscription already removed.
+              }
+            }
+            setStatusMsg(feedback, "Push notifications disabled.", false);
+            renderPushState({
+              vapidPublicKey: info.vapidPublicKey,
+              subscribed: false,
+            });
+          } catch (err) {
+            disableBtn.disabled = false;
+            setStatusMsg(feedback, err && err.message ? err.message : "Could not disable notifications.", true);
+          }
+        });
+        actions.appendChild(disableBtn);
+      }
+    }
+
+    signedFetch("GET", "/clm-mobile/v1/web-push/subscription")
+      .then(renderPushState)
+      .catch(function (err) {
+        msgEl.textContent = "Could not load push settings.";
+        setStatusMsg(feedback, err && err.message ? err.message : "Request failed.", true);
+      });
+  }
+
+  function appendAdminNoticeForm(container) {
+    var form = document.createElement("div");
+    form.className = "inline-form";
+    form.appendChild(makeTextEl("h3", "Post a Notice"));
+
+    var titleLabel = makeTextEl("label", "Title (optional)");
+    var titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.maxLength = 120;
+    titleInput.placeholder = "Short heading";
+    titleLabel.appendChild(titleInput);
+    form.appendChild(titleLabel);
+
+    var bodyLabel = makeTextEl("label", "Message");
+    var bodyInput = document.createElement("textarea");
+    bodyInput.placeholder = "Write a notice for the congregation...";
+    bodyLabel.appendChild(bodyInput);
+    form.appendChild(bodyLabel);
+
+    var submitBtn = makeButton("Post notice");
+    var feedback = makeTextEl("p", "", "hidden");
+    form.appendChild(submitBtn);
+    form.appendChild(feedback);
+
+    submitBtn.addEventListener("click", async function () {
+      setStatusMsg(feedback, "", false);
+      var titleVal = titleInput.value.trim();
+      var bodyVal = bodyInput.value.trim();
+      if (!bodyVal) {
+        setStatusMsg(feedback, "Enter a notice message.", true);
+        return;
+      }
+      submitBtn.disabled = true;
+      try {
+        await signedFetch(
+          "POST",
+          "/clm-mobile/v1/messages",
+          JSON.stringify({
+            title: titleVal,
+            body: bodyVal,
+          })
+        );
+        titleInput.value = "";
+        bodyInput.value = "";
+        await renderTab("notices");
+      } catch (err) {
+        submitBtn.disabled = false;
+        setStatusMsg(feedback, err && err.message ? err.message : "Could not post notice.", true);
+      }
+    });
+
+    container.appendChild(form);
+  }
+
+  function appendReportItem(container, row) {
+    var existing = row.report || null;
+    var locked = Boolean(existing && existing.locked);
+    var mLabel = row.label || (row.year + "-" + String(row.month).padStart(2, "0"));
+    var mStatus = existing
+      ? (locked ? "Submitted (locked)" : "Submitted")
+      : (row.due ? "Due now" : "Open");
+
+    var wrap = document.createElement("div");
+    wrap.className = "item";
+    var titleEl = makeTextEl("div", mLabel);
+    titleEl.style.fontWeight = "600";
+    wrap.appendChild(titleEl);
+    var metaEl = makeTextEl("div", mStatus, "muted");
+    metaEl.style.margin = "2px 0 0";
+    wrap.appendChild(metaEl);
+
+    if (!locked) {
+      var form = document.createElement("div");
+      form.className = "inline-form";
+
+      var sharedLabel = document.createElement("label");
+      sharedLabel.className = "check-row";
+      var sharedInput = document.createElement("input");
+      sharedInput.type = "checkbox";
+      sharedInput.checked = Boolean(existing && existing.sharedInMinistry);
+      sharedLabel.appendChild(sharedInput);
+      sharedLabel.appendChild(document.createTextNode("Shared in the ministry"));
+      form.appendChild(sharedLabel);
+
+      var auxLabel = document.createElement("label");
+      auxLabel.className = "check-row";
+      var auxInput = document.createElement("input");
+      auxInput.type = "checkbox";
+      auxInput.checked = Boolean(existing && existing.auxiliaryPioneer);
+      auxLabel.appendChild(auxInput);
+      auxLabel.appendChild(document.createTextNode("Auxiliary pioneer"));
+      form.appendChild(auxLabel);
+
+      var studiesLabel = makeTextEl("label", "Bible studies (optional)");
+      var studiesInput = document.createElement("input");
+      studiesInput.type = "number";
+      studiesInput.min = "0";
+      studiesInput.step = "1";
+      studiesInput.placeholder = "0";
+      if (existing && typeof existing.bibleStudies === "number" && existing.bibleStudies > 0) {
+        studiesInput.value = String(existing.bibleStudies);
+      }
+      studiesLabel.appendChild(studiesInput);
+      form.appendChild(studiesLabel);
+
+      var hoursLabel = makeTextEl("label", "Hours (auxiliary pioneer only)");
+      var hoursInput = document.createElement("input");
+      hoursInput.type = "number";
+      hoursInput.min = "0";
+      hoursInput.max = "744";
+      hoursInput.step = "0.5";
+      hoursInput.placeholder = "0";
+      if (existing && typeof existing.hours === "number") {
+        hoursInput.value = String(existing.hours);
+      }
+      hoursLabel.appendChild(hoursInput);
+      form.appendChild(hoursLabel);
+
+      var saveBtn = makeButton("Save report");
+      var feedback = makeTextEl("p", "", "hidden");
+      form.appendChild(saveBtn);
+      form.appendChild(feedback);
+
+      function syncFieldState() {
+        var shared = sharedInput.checked;
+        auxInput.disabled = !shared;
+        studiesInput.disabled = !shared;
+        if (!shared) {
+          auxInput.checked = false;
+          studiesInput.value = "";
+        }
+        var aux = shared && auxInput.checked;
+        hoursInput.disabled = !aux;
+        if (!aux) {
+          hoursInput.value = "";
+        }
+      }
+
+      sharedInput.addEventListener("change", syncFieldState);
+      auxInput.addEventListener("change", syncFieldState);
+      syncFieldState();
+
+      saveBtn.addEventListener("click", async function () {
+        setStatusMsg(feedback, "", false);
+        var shared = sharedInput.checked;
+        var aux = shared && auxInput.checked;
+        var studiesStr = shared ? studiesInput.value.trim() : "";
+        var studiesVal = studiesStr === "" ? 0 : Number(studiesStr);
+        if (!Number.isInteger(studiesVal) || studiesVal < 0) {
+          setStatusMsg(feedback, "Bible studies must be a whole number.", true);
+          return;
+        }
+        var hoursStr = aux ? hoursInput.value.trim() : "";
+        var hoursVal = hoursStr === "" ? null : Number(hoursStr);
+        if (hoursVal !== null && (isNaN(hoursVal) || hoursVal < 0 || hoursVal > 744)) {
+          setStatusMsg(feedback, "Hours must be between 0 and 744.", true);
+          return;
+        }
+        saveBtn.disabled = true;
+        try {
+          await signedFetch(
+            "PUT",
+            "/clm-mobile/v1/reports",
+            JSON.stringify({
+              year: row.year,
+              month: row.month,
+              sharedInMinistry: shared,
+              auxiliaryPioneer: aux,
+              bibleStudies: studiesVal,
+              hours: aux ? hoursVal : null,
+            })
+          );
+          setStatusMsg(feedback, "Report saved.", false);
+          metaEl.textContent = "Submitted";
+        } catch (err) {
+          setStatusMsg(feedback, err && err.message ? err.message : "Could not save report.", true);
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+
+      wrap.appendChild(form);
+    }
+
+    container.appendChild(wrap);
+  }
+
   async function renderTab(tab) {
     currentTab = tab;
     var btns = tabBar.querySelectorAll("button");
@@ -189,6 +525,7 @@ const CLIENT_JS = `"use strict";
     try {
       if (tab === "home") {
         var me = await signedFetch("GET", "/clm-mobile/v1/me");
+        currentMe = me;
         clearChildren(contentEl);
         var displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
         addHeading(displayName);
@@ -198,6 +535,7 @@ const CLIENT_JS = `"use strict";
           addItem("Group", firstGroup);
         }
         statusEl.textContent = "Paired as " + displayName;
+        appendPushSection(contentEl);
       } else if (tab === "schedule") {
         var data = await signedFetch("GET", "/clm-mobile/v1/assignments");
         clearChildren(contentEl);
@@ -210,9 +548,15 @@ const CLIENT_JS = `"use strict";
           addItem(item.title || "Assignment", meta);
         }
       } else if (tab === "notices") {
+        if (!currentMe) {
+          currentMe = await signedFetch("GET", "/clm-mobile/v1/me");
+        }
         var msgs = await signedFetch("GET", "/clm-mobile/v1/messages");
         clearChildren(contentEl);
         addHeading("Notice Board");
+        if (currentMe && currentMe.isAdministrator === true) {
+          appendAdminNoticeForm(contentEl);
+        }
         var notices = msgs.messages || [];
         if (notices.length === 0) addItem("No active notices", "");
         for (var k = 0; k < notices.length; k += 1) {
@@ -226,10 +570,7 @@ const CLIENT_JS = `"use strict";
         var months = selfPerson && selfPerson.reports ? selfPerson.reports : (rep.months || []);
         if (months.length === 0) addItem("No open report months", "");
         for (var m = 0; m < months.length; m += 1) {
-          var row = months[m];
-          var mLabel = row.label || (row.year + "-" + String(row.month).padStart(2, "0"));
-          var mStatus = row.report ? "Submitted" : (row.due ? "Due now" : "Not submitted yet");
-          addItem(mLabel, mStatus);
+          appendReportItem(contentEl, months[m]);
         }
       } else if (tab === "hall") {
         var hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties");
@@ -298,6 +639,7 @@ const CLIENT_JS = `"use strict";
         accessToken: data.accessToken,
         privateKeyPkcs8: b64url(pkcs8),
       });
+      currentMe = null;
       updateView();
     } catch (err) {
       showErr(pairError, err && err.message ? err.message : "Pairing failed.");
@@ -314,6 +656,7 @@ const CLIENT_JS = `"use strict";
     } catch (e) {
       // Clear local key material even if offline.
     }
+    currentMe = null;
     clearDevice();
     statusEl.textContent = "Disconnected.";
     updateView();
