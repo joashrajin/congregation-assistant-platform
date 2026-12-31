@@ -212,7 +212,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   const nowIso = new Date().toISOString();
   let filled = 0;
-  const changedByHall: Record<string, string[]> = {};
+  const changedDutyKeys: string[] = [];
 
   for (let w = 0; w < weeksCountRaw; w += 1) {
     const weekStart = addDaysIso(startWeek, w * 7);
@@ -240,23 +240,12 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
         updatedAtIso: nowIso,
       });
       filled += 1;
-      const hKey = `h:${defaultHallUid}`;
-      if (!Object.hasOwn(changedByHall, hKey)) {
-        changedByHall[hKey] = [];
-      }
-      changedByHall[hKey]?.push(dutyKey);
+      changedDutyKeys.push(dutyKey);
     }
   }
 
-  const hallEntries = Object.entries(changedByHall);
-  for (let i = 0; i < hallEntries.length; i += 1) {
-    const pair = hallEntries[i];
-    if (!pair) continue;
-    const hallUid = pair[0].slice(2);
-    const dutyKeys = pair[1];
-    if (dutyKeys && dutyKeys.length > 0 && activePeer) {
-      await hallBridgePushJob.enqueue({ hallUid, dutyKeys });
-    }
+  if (changedDutyKeys.length > 0 && activePeer) {
+    await hallBridgePushJob.enqueue({ hallUid: defaultHallUid, dutyKeys: changedDutyKeys });
   }
 
   const refreshed = await db.system.hall_bridge_duties.list({
