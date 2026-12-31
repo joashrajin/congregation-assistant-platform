@@ -3,7 +3,7 @@ import {
   isValidBridgeId,
   isValidChecklistStatus,
   mergeChecklistItem,
-  sanitizeChecklistState,
+  parseChecklistStateJson,
 } from "../../../../../../../lib/hall-bridge";
 import {
   authenticateBridgeRequest,
@@ -82,16 +82,10 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     );
   }
 
-  let existingStateRaw: unknown = {};
-  try {
-    existingStateRaw = JSON.parse(row.checklistStateJson);
-  } catch {
-    existingStateRaw = {};
-  }
   const checklistStatus: "done" | "na" | "" =
     statusRaw === "done" ? "done" : statusRaw === "na" ? "na" : "";
   const merged = mergeChecklistItem(
-    sanitizeChecklistState(existingStateRaw),
+    parseChecklistStateJson(row.checklistStateJson),
     itemId,
     checklistStatus,
     updatedAt,

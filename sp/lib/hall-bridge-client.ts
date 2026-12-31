@@ -9,6 +9,7 @@ import {
   isValidBridgeMonth,
   isValidPeerId,
   mergeChecklistStates,
+  parseChecklistStateJson,
   sanitizeChecklistState,
   serializeAssignmentRow,
   serializeCardRow,
@@ -726,14 +727,8 @@ export async function applyBridgeBatchToDb(
         skipped += 1;
         continue;
       }
-      let existingStateRaw: unknown = {};
-      try {
-        existingStateRaw = JSON.parse(existing.checklistStateJson);
-      } catch {
-        existingStateRaw = {};
-      }
       const mergedState = mergeChecklistStates(
-        sanitizeChecklistState(existingStateRaw),
+        parseChecklistStateJson(existing.checklistStateJson),
         incomingState,
       );
       const isPartnerActor = actor !== null && actor.role === "partner";

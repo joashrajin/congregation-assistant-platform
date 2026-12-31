@@ -18,24 +18,18 @@ export {
   serializeCardRow,
   serializeDutyRow,
 } from "./hall-bridge";
-import { getHeader, type QueryLike } from "./mobile-http";
+import {
+  getHeader,
+  mobileJson,
+  type QueryLike,
+} from "./mobile-http";
+export { MOBILE_SECURITY_HEADERS as BRIDGE_SECURITY_HEADERS } from "./mobile-http";
 
 export const BRIDGE_NONCE_PRUNE_BATCH_SIZE = 20;
 export const BRIDGE_NONCE_PRUNE_THRESHOLD = 26;
 
-export const BRIDGE_SECURITY_HEADERS: Record<string, string> = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-};
-
 export function bridgeJson(status: number, payload: unknown): RouteResponse {
-  return {
-    status,
-    headers: BRIDGE_SECURITY_HEADERS,
-    body: JSON.stringify(payload),
-  };
+  return mobileJson(status, payload);
 }
 
 export function bridgeError(
@@ -75,6 +69,14 @@ export interface AuthenticatedBridgePeer {
 export type BridgeAuthResult =
   | { ok: true; peer: AuthenticatedBridgePeer; error: null }
   | { ok: false; peer: null; error: RouteResponse };
+
+function unauthorizedBridge(): BridgeAuthResult {
+  return {
+    ok: false,
+    peer: null,
+    error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
+  };
+}
 
 async function recordBridgeNonce(
   db: Db,
@@ -153,11 +155,7 @@ export async function authenticateBridgeRequest(params: {
     signature === "" ||
     !isBridgeTimestampFresh(timestamp)
   ) {
-    return {
-      ok: false,
-      peer: null,
-      error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
-    };
+    return unauthorizedBridge();
   }
 
   const peerRows = await params.db.system.hall_bridge_peers.list({
@@ -166,11 +164,7 @@ export async function authenticateBridgeRequest(params: {
   });
   const peerRow = peerRows[0];
   if (!peerRow || peerRow.revokedAt) {
-    return {
-      ok: false,
-      peer: null,
-      error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
-    };
+    return unauthorizedBridge();
   }
 
   let sharedSecret = "";
@@ -181,11 +175,7 @@ export async function authenticateBridgeRequest(params: {
       dataKey,
     );
   } catch {
-    return {
-      ok: false,
-      peer: null,
-      error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
-    };
+    return unauthorizedBridge();
   }
 
   const pathAndQuery = buildBridgePathAndQuery(params.routePath, params.query.entries());
@@ -199,11 +189,7 @@ export async function authenticateBridgeRequest(params: {
     signature,
   );
   if (!valid) {
-    return {
-      ok: false,
-      peer: null,
-      error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
-    };
+    return unauthorizedBridge();
   }
 
   const nonceHash = hashBridgeNonce(peerRow.peerId, nonce, tokenKey);
@@ -218,11 +204,7 @@ export async function authenticateBridgeRequest(params: {
     nonceExpiresAt,
   );
   if (!nonceAccepted) {
-    return {
-      ok: false,
-      peer: null,
-      error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
-    };
+    return unauthorizedBridge();
   }
 
   const pruneRoll = randomBytes(1)[0] ?? 255;
