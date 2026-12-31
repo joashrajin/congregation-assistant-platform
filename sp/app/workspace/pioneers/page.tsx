@@ -21,50 +21,34 @@ function statusLabel(status: string): string {
   return "None";
 }
 
-function sumMinutesByParticipant(
-  entries: readonly { participantId: number; minutes: number; creditMinutes: number }[],
-): Record<string, number> {
-  const totals: Record<string, number> = {};
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
-    if (!entry) continue;
-    const key = String(entry.participantId);
-    const prev = Object.hasOwn(totals, key) ? (totals[key] ?? 0) : 0;
-    totals[key] = prev + Math.max(0, entry.minutes) + Math.max(0, entry.creditMinutes);
-  }
-  return totals;
-}
-
-function latestGoalByParticipant(
-  goals: readonly { participantId: number; period: string; goalHours: number }[],
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (let i = 0; i < goals.length; i += 1) {
-    const goal = goals[i];
-    if (!goal) continue;
-    const key = String(goal.participantId);
-    if (!Object.hasOwn(out, key)) {
-      out[key] = `${String(goal.goalHours)}h (${goal.period})`;
-    }
-  }
-  return out;
-}
-
 export default async function WorkspacePioneersPage({ db }: PageProps) {
   const statusState = useFormState(setWorkspacePioneerStatus);
   const appState = useFormState(decideWorkspaceAuxiliaryApplication);
 
-  const [participants, profiles, applications, hourEntries] = await Promise.all([
-    db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
-    db.system.pioneer_profiles.list({ limit: 200 }),
-    db.system.auxiliary_pioneer_applications.list({ orderBy: { createdAt: "desc" }, limit: 100 }),
-    db.system.pioneer_hour_entries.list({ orderBy: { entryDate: "desc" }, limit: 200 }),
-  ]);
+  const participants = await db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 });
+  const profiles = await db.system.pioneer_profiles.list({ limit: 200 });
+  const applications = await db.system.auxiliary_pioneer_applications.list({ orderBy: { createdAt: "desc" }, limit: 100 });
+  const hourEntries = await db.system.pioneer_hour_entries.list({ orderBy: { entryDate: "desc" }, limit: 200 });
   const hourGoals = await db.system.pioneer_hour_goals.list({ orderBy: { period: "desc" }, limit: 200 });
 
   const participantsById = indexParticipantsById(participants);
-  const minutesByParticipant = sumMinutesByParticipant(hourEntries);
-  const goalByParticipant = latestGoalByParticipant(hourGoals);
+  const minutesByParticipant: Record<string, number> = {};
+  for (let i = 0; i < hourEntries.length; i += 1) {
+    const entry = hourEntries[i];
+    if (!entry) continue;
+    const key = String(entry.participantId);
+    const prev = Object.hasOwn(minutesByParticipant, key) ? (minutesByParticipant[key] ?? 0) : 0;
+    minutesByParticipant[key] = prev + Math.max(0, entry.minutes) + Math.max(0, entry.creditMinutes);
+  }
+  const goalByParticipant: Record<string, string> = {};
+  for (let i = 0; i < hourGoals.length; i += 1) {
+    const goal = hourGoals[i];
+    if (!goal) continue;
+    const key = String(goal.participantId);
+    if (!Object.hasOwn(goalByParticipant, key)) {
+      goalByParticipant[key] = `${String(goal.goalHours)}h (${goal.period})`;
+    }
+  }
 
   const openApplications = applications.filter((a) => a.status === "open");
   const errorMessage = statusState.error?.message ?? appState.error?.message;

@@ -18,11 +18,9 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
   const returnState = useFormState(returnWorkspaceTerritory);
   const decideState = useFormState(decideWorkspaceTerritoryRequest);
 
-  const [territories, requests, participants] = await Promise.all([
-    db.system.territories.list({ orderBy: { code: "asc" }, limit: 120 }),
-    db.system.territory_requests.list({ orderBy: { createdAt: "desc" }, limit: 80 }),
-    db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
-  ]);
+  const territories = await db.system.territories.list({ orderBy: { code: "asc" }, limit: 120 });
+  const requests = await db.system.territory_requests.list({ orderBy: { createdAt: "desc" }, limit: 80 });
+  const participants = await db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 });
 
   const openRequests = requests.filter((r) => r.status === "open");
   const errorMessage =

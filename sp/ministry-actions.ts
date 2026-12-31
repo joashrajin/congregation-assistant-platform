@@ -28,21 +28,20 @@ function isChecked(raw: string | undefined): boolean {
   return raw === "1" || raw === "on" || raw === "true";
 }
 
-function actorLabel(user: { name: string }): string {
-  const trimmed = user.name.trim();
+function actorLabel(name: string): string {
+  const trimmed = name.trim();
   return trimmed !== "" ? trimmed.slice(0, 120) : "Administrator";
 }
 
-function isValidPioneerStatus(
+function parsePioneerStatus(
   raw: string,
-): raw is "none" | "auxiliary_continuous" | "regular" | "special" | "missionary" {
-  return (
-    raw === "none" ||
-    raw === "auxiliary_continuous" ||
-    raw === "regular" ||
-    raw === "special" ||
-    raw === "missionary"
-  );
+): "none" | "auxiliary_continuous" | "regular" | "special" | "missionary" | null {
+  if (raw === "none") return "none";
+  if (raw === "auxiliary_continuous") return "auxiliary_continuous";
+  if (raw === "regular") return "regular";
+  if (raw === "special") return "special";
+  if (raw === "missionary") return "missionary";
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -312,12 +311,10 @@ export const issueWorkspaceTerritory = mutation(
       throw new HttpError(422, "invalid_input", "Due date must be YYYY-MM-DD.");
     }
 
-    const [tRows, pRows] = await Promise.all([
-      db.system.territories.list({ where: { territoryUid }, limit: 1 }),
-      db.system.participants.list({ where: { participantUid }, limit: 1 }),
-    ]);
+    const tRows = await db.system.territories.list({ where: { territoryUid }, limit: 1 });
     const territory = tRows[0];
     if (!territory) throw new HttpError(404, "not_found", "Territory not found.");
+    const pRows = await db.system.participants.list({ where: { participantUid }, limit: 1 });
     const participant = pRows[0];
     if (!participant || !participant.active) {
       throw new HttpError(404, "not_found", "Active publisher not found.");
@@ -423,7 +420,7 @@ export const decideWorkspaceTerritoryRequest = mutation(
     const nowIso = new Date().toISOString();
     await db.system.territory_requests.update(reqRow.id, {
       status: decision,
-      decidedByName: actorLabel(user),
+      decidedByName: actorLabel(user.name),
       decidedAt: nowIso,
     });
 
@@ -444,7 +441,10 @@ export const decideWorkspaceTerritoryRequest = mutation(
     }
 
     await db.system.audit_events.create({
-      action: `ministry.territory_request_${decision}`,
+      action:
+        decision === "approved"
+          ? "ministry.territory_request_approved"
+          : "ministry.territory_request_declined",
       targetType: "territory_requests",
       targetId: reqRow.id,
       actorUserId: user.id,
@@ -471,11 +471,11 @@ export const setWorkspacePioneerStatus = mutation(
   async ({ db, user }, input: SetPioneerStatusInput) => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const participantUid = input.participantUid.trim();
-    const status = input.status.trim();
+    const status = parsePioneerStatus(input.status.trim());
     if (participantUid === "") {
       throw new HttpError(422, "invalid_input", "Choose a publisher.");
     }
-    if (!isValidPioneerStatus(status)) {
+    if (!status) {
       throw new HttpError(422, "invalid_input", "Choose a valid pioneer status.");
     }
 
@@ -552,7 +552,7 @@ export const decideWorkspaceAuxiliaryApplication = mutation(
     await db.system.auxiliary_pioneer_applications.update(appRow.id, {
       status: decision,
       decidedByParticipantId: null,
-      decidedByName: actorLabel(user),
+      decidedByName: actorLabel(user.name),
       decidedAt: nowIso,
       updatedAt: nowIso,
     });
@@ -578,7 +578,10 @@ export const decideWorkspaceAuxiliaryApplication = mutation(
     }
 
     await db.system.audit_events.create({
-      action: `ministry.aux_pioneer_app_${decision}`,
+      action:
+        decision === "approved"
+          ? "ministry.aux_pioneer_app_approved"
+          : "ministry.aux_pioneer_app_declined",
       targetType: "auxiliary_pioneer_applications",
       targetId: appRow.id,
       actorUserId: user.id,

@@ -22,10 +22,8 @@ export default async function WorkspaceTalksPage({ db }: PageProps) {
   const createAwayState = useFormState(createWorkspaceAwayTalk);
   const deleteAwayState = useFormState(deleteWorkspaceAwayTalk);
 
-  const [publicTalks, awayTalks] = await Promise.all([
-    db.system.public_talks.list({ orderBy: { talkDate: "asc" }, limit: 80 }),
-    db.system.away_talks.list({ orderBy: { talkDate: "asc" }, limit: 80 }),
-  ]);
+  const publicTalks = await db.system.public_talks.list({ orderBy: { talkDate: "asc" }, limit: 80 });
+  const awayTalks = await db.system.away_talks.list({ orderBy: { talkDate: "asc" }, limit: 80 });
 
   const errorMessage =
     createTalkState.error?.message ??
