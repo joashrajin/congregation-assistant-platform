@@ -9,10 +9,12 @@ import {
   isValidBridgeMonth,
   isValidPeerId,
   mergeChecklistStates,
+  parseChecklistStateJson,
   sanitizeChecklistState,
   serializeAssignmentRow,
   serializeCardRow,
   serializeDutyRow,
+  type BridgeAssignmentStatus,
   type BridgeDutyKind,
 } from "./hall-bridge";
 export { slugifyPeerId } from "./hall-bridge";
@@ -30,6 +32,40 @@ export interface BridgeSyncConflict {
   resource: "hallDuties" | "maintenanceCards" | "maintenanceAssignments";
   key: string;
   current: unknown;
+}
+
+type SyncVersionAction = "create" | "update" | "skip" | "conflict";
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveSyncVersionAction(params: {
+  existingRowVersion: number | null;
+  rowVersion: number;
+  trackConflicts: boolean;
+  skipSameVersionWhenNotTracking?: boolean;
+}): SyncVersionAction {
+  const existingRowVersion = params.existingRowVersion;
+  if (existingRowVersion === null) {
+    return "create";
+  }
+  if (params.trackConflicts) {
+    if (params.rowVersion === existingRowVersion) {
+      return "skip";
+    }
+    if (params.rowVersion < existingRowVersion) {
+      return "conflict";
+    }
+    return "update";
+  }
+  if (params.rowVersion < existingRowVersion) {
+    return "skip";
+  }
+  if (params.rowVersion === existingRowVersion) {
+    return params.skipSameVersionWhenNotTracking === false ? "update" : "skip";
+  }
+  return "update";
 }
 
 const ROTA_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -150,7 +186,7 @@ export async function applyBridgeBatchToDb(
 
   for (let i = 0; i < dutiesInput.length; i += 1) {
     const raw = dutiesInput[i];
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    if (!isPlainRecord(raw)) {
       skipped += 1;
       continue;
     }
@@ -179,34 +215,28 @@ export async function applyBridgeBatchToDb(
       limit: 1,
     });
     const existing = existingRows[0];
-    if (existing) {
-      if (trackConflicts) {
-        if (rowVersion === existing.rowVersion) {
-          skipped += 1;
-          continue;
-        }
-        if (rowVersion < existing.rowVersion) {
-          conflicts.push({
-            resource: "hallDuties",
-            key: dutyKey,
-            current: serializeDutyRow(existing),
-          });
-          continue;
-        }
-      } else {
-        if (rowVersion < existing.rowVersion) {
-          skipped += 1;
-          continue;
-        }
-        if (
-          rowVersion === existing.rowVersion &&
-          existing.holderPeerId === holderPeerId &&
-          existing.updatedAtIso >= updatedAt
-        ) {
-          skipped += 1;
-          continue;
-        }
-      }
+    const action = resolveSyncVersionAction({
+      existingRowVersion: existing ? existing.rowVersion : null,
+      rowVersion,
+      trackConflicts,
+      skipSameVersionWhenNotTracking:
+        existing !== undefined &&
+        existing.holderPeerId === holderPeerId &&
+        existing.updatedAtIso >= updatedAt,
+    });
+    if (action === "skip") {
+      skipped += 1;
+      continue;
+    }
+    if (action === "conflict" && existing) {
+      conflicts.push({
+        resource: "hallDuties",
+        key: dutyKey,
+        current: serializeDutyRow(existing),
+      });
+      continue;
+    }
+    if (action === "update" && existing) {
       await db.hall_bridge_duties.update(existing.id, {
         holderPeerId,
         rowVersion,
@@ -228,7 +258,7 @@ export async function applyBridgeBatchToDb(
 
   for (let i = 0; i < cardsInput.length; i += 1) {
     const raw = cardsInput[i];
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    if (!isPlainRecord(raw)) {
       skipped += 1;
       continue;
     }
@@ -279,64 +309,54 @@ export async function applyBridgeBatchToDb(
       limit: 1,
     });
     const existing = existingRows[0];
-    if (existing) {
-      if (trackConflicts) {
-        if (rowVersion === existing.rowVersion) {
-          skipped += 1;
-          continue;
-        }
-        if (rowVersion < existing.rowVersion) {
-          conflicts.push({
-            resource: "maintenanceCards",
-            key: bridgeCardId,
-            current: serializeCardRow(existing),
-          });
-          continue;
-        }
-      } else if (rowVersion <= existing.rowVersion) {
-        skipped += 1;
-        continue;
-      }
-      await db.hall_bridge_cards.update(existing.id, {
-        code,
-        title,
-        category,
-        frequencyMonths,
-        scheduledMonthsJson: JSON.stringify(scheduledMonths),
-        isHighRisk,
-        defaultHolderPeerId,
-        remindersJson: JSON.stringify(reminders),
-        checklistJson: JSON.stringify(checklist),
-        active,
-        sortOrder,
-        rowVersion,
-        updatedAtIso: updatedAt,
+    const action = resolveSyncVersionAction({
+      existingRowVersion: existing ? existing.rowVersion : null,
+      rowVersion,
+      trackConflicts,
+    });
+    if (action === "skip") {
+      skipped += 1;
+      continue;
+    }
+    if (action === "conflict" && existing) {
+      conflicts.push({
+        resource: "maintenanceCards",
+        key: bridgeCardId,
+        current: serializeCardRow(existing),
       });
+      continue;
+    }
+    const cardFields = {
+      code,
+      title,
+      category,
+      frequencyMonths,
+      scheduledMonthsJson: JSON.stringify(scheduledMonths),
+      isHighRisk,
+      defaultHolderPeerId,
+      remindersJson: JSON.stringify(reminders),
+      checklistJson: JSON.stringify(checklist),
+      active,
+      sortOrder,
+      rowVersion,
+      updatedAtIso: updatedAt,
+    };
+    if (action === "update" && existing) {
+      await db.hall_bridge_cards.update(existing.id, cardFields);
     } else {
-      await db.hall_bridge_cards.create({
+      const createCardFields = {
         bridgeCardId,
         hallUid,
-        code,
-        title,
-        category,
-        frequencyMonths,
-        scheduledMonthsJson: JSON.stringify(scheduledMonths),
-        isHighRisk,
-        defaultHolderPeerId,
-        remindersJson: JSON.stringify(reminders),
-        checklistJson: JSON.stringify(checklist),
-        active,
-        sortOrder,
-        rowVersion,
-        updatedAtIso: updatedAt,
-      });
+        ...cardFields,
+      };
+      await db.hall_bridge_cards.create(createCardFields);
     }
     applied += 1;
   }
 
   for (let i = 0; i < assignmentsInput.length; i += 1) {
     const raw = assignmentsInput[i];
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    if (!isPlainRecord(raw)) {
       skipped += 1;
       continue;
     }
@@ -347,22 +367,19 @@ export async function applyBridgeBatchToDb(
     const code = typeof item.code === "string" ? item.code.trim() : "";
     const scheduledMonth =
       typeof item.scheduledMonth === "string" ? item.scheduledMonth.trim() : "";
-    const dueDate =
-      typeof item.dueDate === "string" && isValidBridgeDate(item.dueDate.trim())
-        ? item.dueDate.trim()
-        : null;
+    const dueDateRaw = typeof item.dueDate === "string" ? item.dueDate.trim() : "";
+    const dueDate = isValidBridgeDate(dueDateRaw) ? dueDateRaw : null;
     const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
-    const previousHolderPeerId =
-      typeof item.previousHolderPeerId === "string" &&
-      isValidPeerId(item.previousHolderPeerId.trim())
-        ? item.previousHolderPeerId.trim()
-        : null;
+    const previousHolderPeerIdRaw =
+      typeof item.previousHolderPeerId === "string" ? item.previousHolderPeerId.trim() : "";
+    const previousHolderPeerId = isValidPeerId(previousHolderPeerIdRaw)
+      ? previousHolderPeerIdRaw
+      : null;
     const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
     const incomingState = sanitizeChecklistState(item.checklistState);
-    const completedDate =
-      typeof item.completedDate === "string" && isValidBridgeDate(item.completedDate.trim())
-        ? item.completedDate.trim()
-        : null;
+    const completedDateRaw =
+      typeof item.completedDate === "string" ? item.completedDate.trim() : "";
+    const completedDate = isValidBridgeDate(completedDateRaw) ? completedDateRaw : null;
     const durationMinutes =
       typeof item.durationMinutes === "number" && item.durationMinutes >= 0
         ? Math.floor(item.durationMinutes)
@@ -399,98 +416,68 @@ export async function applyBridgeBatchToDb(
       continue;
     }
 
-    const assignmentStatus:
-      | "assigned"
-      | "in_progress"
-      | "completed"
-      | "recorded"
-      | "cancelled" =
-      statusRaw === "in_progress"
-        ? "in_progress"
-        : statusRaw === "completed"
-          ? "completed"
-          : statusRaw === "recorded"
-            ? "recorded"
-            : statusRaw === "cancelled"
-              ? "cancelled"
-              : "assigned";
-
     const existingRows = await db.hall_bridge_assignments.list({
       where: { bridgeAssignmentId },
       limit: 1,
     });
     const existing = existingRows[0];
-    if (existing) {
-      if (trackConflicts) {
-        if (rowVersion === existing.rowVersion) {
-          skipped += 1;
-          continue;
-        }
-        if (rowVersion < existing.rowVersion) {
-          conflicts.push({
-            resource: "maintenanceAssignments",
-            key: bridgeAssignmentId,
-            current: serializeAssignmentRow(existing),
-          });
-          continue;
-        }
-      } else if (rowVersion <= existing.rowVersion) {
-        skipped += 1;
-        continue;
-      }
-      let existingStateRaw: unknown = {};
-      try {
-        existingStateRaw = JSON.parse(existing.checklistStateJson);
-      } catch {
-        existingStateRaw = {};
-      }
+    const action = resolveSyncVersionAction({
+      existingRowVersion: existing ? existing.rowVersion : null,
+      rowVersion,
+      trackConflicts,
+    });
+    if (action === "skip") {
+      skipped += 1;
+      continue;
+    }
+    if (action === "conflict" && existing) {
+      conflicts.push({
+        resource: "maintenanceAssignments",
+        key: bridgeAssignmentId,
+        current: serializeAssignmentRow(existing),
+      });
+      continue;
+    }
+    const assignmentFields = {
+      bridgeCardId,
+      code,
+      scheduledMonth,
+      dueDate,
+      holderPeerId,
+      status: statusRaw as BridgeAssignmentStatus,
+      completedDate,
+      durationMinutes,
+      volunteerCount,
+      repairNotes,
+      completedAtIso: completedAt,
+      recordedAtIso: recordedAt,
+      rowVersion,
+      updatedAtIso: updatedAt,
+    };
+    if (action === "update" && existing) {
       const mergedState = mergeChecklistStates(
-        sanitizeChecklistState(existingStateRaw),
+        parseChecklistStateJson(existing.checklistStateJson),
         incomingState,
       );
-      await db.hall_bridge_assignments.update(existing.id, {
-        bridgeCardId,
-        code,
-        scheduledMonth,
-        dueDate,
-        holderPeerId,
+      const updateAssignmentFields = {
+        ...assignmentFields,
         previousHolderPeerId:
           previousHolderPeerId ??
           (existing.holderPeerId !== holderPeerId
             ? existing.holderPeerId
             : existing.previousHolderPeerId),
-        status: assignmentStatus,
         checklistStateJson: JSON.stringify(mergedState),
-        completedDate,
-        durationMinutes,
-        volunteerCount,
-        repairNotes,
-        completedAtIso: completedAt,
-        recordedAtIso: recordedAt,
-        rowVersion,
-        updatedAtIso: updatedAt,
-      });
+      };
+      await db.hall_bridge_assignments.update(existing.id, updateAssignmentFields);
     } else {
-      await db.hall_bridge_assignments.create({
+      const createAssignmentFields = {
         bridgeAssignmentId,
         hallUid,
-        bridgeCardId,
-        code,
-        scheduledMonth,
-        dueDate,
-        holderPeerId,
+        ...assignmentFields,
         previousHolderPeerId,
-        status: assignmentStatus,
         checklistStateJson: JSON.stringify(incomingState),
-        completedDate,
-        durationMinutes,
-        volunteerCount,
-        repairNotes,
-        completedAtIso: completedAt,
-        recordedAtIso: recordedAt,
-        rowVersion,
-        updatedAtIso: updatedAt,
-      });
+      };
+      await db.hall_bridge_assignments.create(createAssignmentFields);
     }
     applied += 1;
   }

@@ -9,6 +9,7 @@ import {
   isValidPeerId,
   mergeChecklistItem,
   mergeChecklistStates,
+  parseChecklistStateJson,
   sanitizeChecklistState,
   signBridgeRequest,
   verifyBridgeSignature,
@@ -95,6 +96,45 @@ describe("sp/lib/hall-bridge", () => {
         updatedAt: "2026-12-28T11:20:00Z",
       },
     });
+  });
+
+  it("parses checklistStateJson safely, handling malformed JSON, non-objects, and PII stripping", () => {
+    expect(
+      parseChecklistStateJson(
+        JSON.stringify({
+          "s1-i1": {
+            status: "done",
+            updatedAt: "2026-12-28T11:20:00Z",
+            participantId: "p-secret-123",
+            displayName: "Should Be Dropped",
+          },
+          "s1-i2": {
+            status: "na",
+            updatedAt: "2026-12-28T11:25:00Z",
+          },
+          "s1-i3": {
+            status: "invalid",
+            updatedAt: "2026-12-28T11:30:00Z",
+          },
+        }),
+      ),
+    ).toEqual({
+      "s1-i1": {
+        status: "done",
+        updatedAt: "2026-12-28T11:20:00Z",
+      },
+      "s1-i2": {
+        status: "na",
+        updatedAt: "2026-12-28T11:25:00Z",
+      },
+    });
+
+    expect(parseChecklistStateJson("{not-valid-json")).toEqual({});
+    expect(parseChecklistStateJson("")).toEqual({});
+    expect(parseChecklistStateJson("[]")).toEqual({});
+    expect(parseChecklistStateJson("null")).toEqual({});
+    expect(parseChecklistStateJson('"a-string"')).toEqual({});
+    expect(parseChecklistStateJson("42")).toEqual({});
   });
 
   it("merges checklist items deterministically by updatedAt and status rank", () => {

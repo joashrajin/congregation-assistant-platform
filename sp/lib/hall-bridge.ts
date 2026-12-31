@@ -264,6 +264,16 @@ export function sanitizeChecklistState(raw: unknown): BridgeChecklistState {
   return out;
 }
 
+export function parseChecklistStateJson(raw: string): BridgeChecklistState {
+  let parsed: unknown = {};
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = {};
+  }
+  return sanitizeChecklistState(parsed);
+}
+
 /**
  * Locked per-item merge matching docs/HALL-BRIDGE-V1.md: newer ISO-8601
  * updatedAt wins; ties break deterministically by status rank (done > na > "").
@@ -440,12 +450,6 @@ export function serializeAssignmentRow(row: {
   rowVersion: number;
   updatedAtIso: string;
 }): BridgeAssignmentPayload {
-  let parsedState: unknown = {};
-  try {
-    parsedState = JSON.parse(row.checklistStateJson);
-  } catch {
-    parsedState = {};
-  }
   return {
     bridgeAssignmentId: row.bridgeAssignmentId,
     bridgeCardId: row.bridgeCardId,
@@ -455,7 +459,7 @@ export function serializeAssignmentRow(row: {
     holderPeerId: row.holderPeerId,
     previousHolderPeerId: row.previousHolderPeerId ?? null,
     status: row.status,
-    checklistState: sanitizeChecklistState(parsedState),
+    checklistState: parseChecklistStateJson(row.checklistStateJson),
     completedDate: row.completedDate ?? null,
     durationMinutes: row.durationMinutes ?? null,
     volunteerCount: row.volunteerCount ?? null,
