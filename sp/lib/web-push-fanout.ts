@@ -1,14 +1,9 @@
-import {
-  readVapidConfig,
-  sendWebPushNotification,
-  type PushSendResult,
-  type PushSubscriptionTarget,
-  type VapidConfig,
-} from "./web-push-sender";
+import type { Db } from "spacepress/server";
+import { readVapidConfig, sendWebPushNotification } from "./web-push-sender";
 
 export type WebPushCategory = "messages" | "assignments" | "inbox" | "reports";
 
-export interface PushSubscriptionRow {
+interface PushSubscriptionTargetRow {
   id: number;
   deviceUid: string;
   participantId: number;
@@ -21,26 +16,12 @@ export interface PushSubscriptionRow {
   notifyReports: boolean;
 }
 
-export interface WebPushFanoutDb {
-  system: {
-    push_subscriptions: {
-      list: (opts: { limit: number }) => Promise<PushSubscriptionRow[]>;
-      purge: (id: number) => Promise<void>;
-    };
-  };
-}
-
 export interface WebPushFanoutOptions {
   category: WebPushCategory;
   payload: Record<string, unknown>;
   participantIds?: number[];
   excludeDeviceUid?: string;
   maxSubscriptions?: number;
-  sendFn?: (
-    target: PushSubscriptionTarget,
-    payload: Record<string, unknown>,
-    vapidOverride: VapidConfig,
-  ) => Promise<PushSendResult>;
 }
 
 export interface WebPushFanoutResult {
@@ -53,11 +34,56 @@ export interface WebPushFanoutResult {
 const DEFAULT_MAX_SUBSCRIPTIONS = 500;
 const BATCH_SIZE = 4;
 
-function isCategoryEnabled(row: PushSubscriptionRow, category: WebPushCategory): boolean {
+function isCategoryEnabled(row: PushSubscriptionTargetRow, category: WebPushCategory): boolean {
   if (category === "messages") return row.notifyMessages === true;
   if (category === "assignments") return row.notifyAssignments === true;
   if (category === "inbox") return row.notifyInbox === true;
   return row.notifyReports === true;
+}
+
+function isParticipantAllowed(
+  participantId: number,
+  allowlist: number[] | undefined,
+): boolean {
+  if (!allowlist) return true;
+  for (let i = 0; i < allowlist.length; i += 1) {
+    if (allowlist[i] === participantId) return true;
+  }
+  return false;
+}
+
+async function deliverOne(
+  db: Db,
+  sub: PushSubscriptionTargetRow,
+  payload: Record<string, unknown>,
+  result: WebPushFanoutResult,
+): Promise<void> {
+  try {
+    const res = await sendWebPushNotification(
+      {
+        endpoint: sub.endpoint,
+        p256dh: sub.p256dh,
+        authSecret: sub.authSecret,
+      },
+      payload,
+    );
+    if (res.ok) {
+      result.sent += 1;
+      return;
+    }
+    if (res.gone) {
+      try {
+        await db.system.push_subscriptions.purge(sub.id);
+        result.purged += 1;
+      } catch {
+        result.failed += 1;
+      }
+      return;
+    }
+    result.failed += 1;
+  } catch {
+    result.failed += 1;
+  }
 }
 
 /**
@@ -70,7 +96,7 @@ function isCategoryEnabled(row: PushSubscriptionRow, category: WebPushCategory):
  * - Never logs endpoints, keys, or notification payloads, and never throws.
  */
 export async function fanOutWebPush(
-  db: WebPushFanoutDb,
+  db: Db,
   options: WebPushFanoutOptions,
 ): Promise<WebPushFanoutResult> {
   const result: WebPushFanoutResult = {
@@ -80,14 +106,14 @@ export async function fanOutWebPush(
     failed: 0,
   };
 
-  let vapid: VapidConfig | null = null;
+  let configured = false;
   try {
-    vapid = readVapidConfig();
+    configured = readVapidConfig() !== null;
   } catch {
     result.skipped = true;
     return result;
   }
-  if (!vapid) {
+  if (!configured) {
     result.skipped = true;
     return result;
   }
@@ -96,7 +122,7 @@ export async function fanOutWebPush(
     return result;
   }
 
-  let rows: PushSubscriptionRow[] = [];
+  let rows: PushSubscriptionTargetRow[] = [];
   try {
     const limit =
       typeof options.maxSubscriptions === "number" && options.maxSubscriptions > 0
@@ -107,66 +133,32 @@ export async function fanOutWebPush(
     return result;
   }
 
-  const allowedSet =
-    options.participantIds && options.participantIds.length > 0
-      ? new Set<number>(options.participantIds)
-      : null;
   const excludeUid =
     typeof options.excludeDeviceUid === "string" && options.excludeDeviceUid.trim() !== ""
       ? options.excludeDeviceUid.trim()
       : null;
 
-  const targets: PushSubscriptionRow[] = [];
+  const targets: PushSubscriptionTargetRow[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
     if (!row) continue;
     if (!isCategoryEnabled(row, options.category)) continue;
-    if (allowedSet && !allowedSet.has(row.participantId)) continue;
+    if (!isParticipantAllowed(row.participantId, options.participantIds)) continue;
     if (excludeUid && row.deviceUid === excludeUid) continue;
     targets.push(row);
   }
 
-  const sendFn = options.sendFn ?? sendWebPushNotification;
-  const vapidConfig = vapid;
-
   for (let offset = 0; offset < targets.length; offset += BATCH_SIZE) {
-    const batch: PushSubscriptionRow[] = [];
-    for (let k = 0; k < BATCH_SIZE && offset + k < targets.length; k += 1) {
-      const candidate = targets[offset + k];
-      if (candidate) batch.push(candidate);
-    }
-
-    const batchPromises = batch.map(async (sub): Promise<void> => {
-      try {
-        const res = await sendFn(
-          {
-            endpoint: sub.endpoint,
-            p256dh: sub.p256dh,
-            authSecret: sub.authSecret,
-          },
-          options.payload,
-          vapidConfig,
-        );
-        if (res.ok) {
-          result.sent += 1;
-          return;
-        }
-        if (res.gone) {
-          try {
-            await db.system.push_subscriptions.purge(sub.id);
-            result.purged += 1;
-          } catch {
-            result.failed += 1;
-          }
-          return;
-        }
-        result.failed += 1;
-      } catch {
-        result.failed += 1;
-      }
-    });
-
-    await Promise.all(batchPromises);
+    const s0 = targets[offset];
+    const s1 = targets[offset + 1];
+    const s2 = targets[offset + 2];
+    const s3 = targets[offset + 3];
+    const pending: Promise<void>[] = [];
+    if (s0) pending.push(deliverOne(db, s0, options.payload, result));
+    if (s1) pending.push(deliverOne(db, s1, options.payload, result));
+    if (s2) pending.push(deliverOne(db, s2, options.payload, result));
+    if (s3) pending.push(deliverOne(db, s3, options.payload, result));
+    await Promise.all(pending);
   }
 
   return result;
