@@ -8,6 +8,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     method: "POST",
     routePath: "/clm-mobile/v1/disconnect",
     skipLastSeenUpdate: true,
+    allowUnacknowledgedPrivacyNotice: true,
   });
   if (!auth.ok) {
     return auth.response!;

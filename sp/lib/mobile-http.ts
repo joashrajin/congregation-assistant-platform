@@ -215,12 +215,32 @@ export interface MobileAuthRequest {
   body: string;
 }
 
+export interface PrivacyNoticeSettingsLike {
+  privacyNoticeEnabled: boolean;
+  privacyNoticeRevision: number;
+  privacyNoticeText?: string | null;
+}
+
+export function isPrivacyNoticeAckPending(
+  settings: PrivacyNoticeSettingsLike | null | undefined,
+  participantPrivacyAckRev: number,
+): boolean {
+  return Boolean(
+    settings &&
+      settings.privacyNoticeEnabled &&
+      settings.privacyNoticeText &&
+      settings.privacyNoticeText.trim() !== "" &&
+      participantPrivacyAckRev < settings.privacyNoticeRevision,
+  );
+}
+
 export interface RequireMobileAuthOptions {
   method: string;
   routePath: string;
   requiredScopes?: readonly string[];
   isRefresh?: boolean;
   skipLastSeenUpdate?: boolean;
+  allowUnacknowledgedPrivacyNotice?: boolean;
 }
 
 export type RequireMobileAuthResult =
@@ -253,6 +273,7 @@ export async function requireMobileAuth(
     requiredScopes: options.requiredScopes ?? defaultScopes,
     isRefresh: options.isRefresh,
     skipLastSeenUpdate: options.skipLastSeenUpdate,
+    allowUnacknowledgedPrivacyNotice: options.allowUnacknowledgedPrivacyNotice,
   });
   return resolveMobileAuthResult(auth);
 }
@@ -280,6 +301,20 @@ async function recordMobileNonce(
     }
     throw err;
   }
+}
+
+async function loadDefaultPrivacyNoticeSettings(
+  db: Db,
+  checkPrivacyNotice: boolean,
+): Promise<PrivacyNoticeSettingsLike | null> {
+  if (!checkPrivacyNotice) {
+    return null;
+  }
+  const rows = await db.system.workspace_settings.list({
+    where: { singletonKey: "default" },
+    limit: 1,
+  });
+  return rows[0] ?? null;
 }
 
 export async function pruneExpiredMobileNonces(db: Db, nowIso: string): Promise<number> {
@@ -311,6 +346,7 @@ export async function authenticateMobileRequest(params: {
   requiredScopes: readonly string[];
   isRefresh?: boolean;
   skipLastSeenUpdate?: boolean;
+  allowUnacknowledgedPrivacyNotice?: boolean;
 }): Promise<MobileAuthResult> {
   const keys = readValidConfiguredKeys();
   if (!keys) {
@@ -433,9 +469,11 @@ export async function authenticateMobileRequest(params: {
   const nowIso = new Date(nowMs).toISOString();
   const nonceExpiresAt = new Date(nowMs + MOBILE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString();
 
-  const [nonceAccepted, participant] = await Promise.all([
+  const checkPrivacyNotice = params.allowUnacknowledgedPrivacyNotice !== true;
+  const [nonceAccepted, participant, privacyNoticeSettings] = await Promise.all([
     recordMobileNonce(params.db, device.deviceUid, nonceHash, nonceExpiresAt),
     params.db.system.participants.get(device.participantId),
+    loadDefaultPrivacyNoticeSettings(params.db, checkPrivacyNotice),
   ]);
 
   if (!nonceAccepted) {
@@ -451,6 +489,21 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
+    };
+  }
+
+  if (
+    checkPrivacyNotice &&
+    isPrivacyNoticeAckPending(privacyNoticeSettings, participant.privacyNoticeRevisionAck)
+  ) {
+    return {
+      ok: false,
+      device: null,
+      error: mobileError(
+        403,
+        "privacy_notice_required",
+        "You must acknowledge the congregation privacy notice before accessing this data.",
+      ),
     };
   }
 
