@@ -119,6 +119,11 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       </p>
 
       <WorkspaceSubnav active="hall" />
+      <p style={{ marginBottom: "1rem" }}>
+        <Link className="btn btn-secondary" href="/workspace/hall/cards">
+          Manage maintenance cards &amp; assignments
+        </Link>
+      </p>
 
       {(pairingState.error ||
         joinState.error ||
