@@ -15,6 +15,8 @@ import {
   parseAssignmentNoticeKind,
 } from "../../../../lib/mobile-requests";
 import { isValidIsoDate } from "../../../../lib/mobile-pioneers";
+import { fanOutWebPush } from "../../../../lib/web-push-fanout";
+import { readVapidConfig } from "../../../../lib/web-push-sender";
 
 export const access = "anyone";
 
@@ -113,6 +115,50 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     status: "open",
     sentAt,
   });
+
+  if (readVapidConfig()) {
+    try {
+      const [activeParticipants, adminDevices] = await Promise.all([
+        db.system.participants.list({
+          where: { active: true },
+          limit: 2500,
+          columns: { id: true, roleKind: true },
+        }),
+        db.system.mobile_devices.list({
+          where: { mode: "admin" },
+          limit: 500,
+          columns: { participantId: true, revokedAt: true },
+        }),
+      ]);
+      const recipientIds = new Set<number>();
+      for (let i = 0; i < activeParticipants.length; i += 1) {
+        const p = activeParticipants[i];
+        if (p && canManageAssignmentNotices("", p.roleKind ?? "")) {
+          recipientIds.add(p.id);
+        }
+      }
+      for (let i = 0; i < adminDevices.length; i += 1) {
+        const d = adminDevices[i];
+        if (d && !d.revokedAt && typeof d.participantId === "number") {
+          recipientIds.add(d.participantId);
+        }
+      }
+      await fanOutWebPush(db, {
+        category: "inbox",
+        participantIds: Array.from(recipientIds),
+        excludeDeviceUid: device.deviceUid,
+        payload: {
+          type: "inbox",
+          tag: `clm-inbox-${noticeUid}`,
+          title: "New publisher request",
+          body: "Open the app to review a new assignment notice.",
+          url: "/app",
+        },
+      });
+    } catch {
+      // Best-effort push delivery must never fail assignment notice creation.
+    }
+  }
 
   return mobileJson(201, {
     id: noticeUid,

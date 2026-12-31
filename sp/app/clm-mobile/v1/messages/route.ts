@@ -23,6 +23,8 @@ import {
   parseNoticeAudienceType,
   parseNoticeCategory,
 } from "../../../../lib/mobile-notices";
+import { fanOutWebPush } from "../../../../lib/web-push-fanout";
+import { readVapidConfig } from "../../../../lib/web-push-sender";
 
 export const access = "anyone";
 
@@ -208,6 +210,50 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     createdAt: nowIso,
     updatedAt: nowIso,
   });
+
+  if (readVapidConfig()) {
+    try {
+      let participantIds: number[] | undefined = undefined;
+      if (audienceType !== "all") {
+        const recipients = await db.system.participants.list({
+          where: { active: true },
+          limit: 2500,
+          columns: { id: true, roleKind: true, groupLabel: true },
+        });
+        participantIds = [];
+        for (let i = 0; i < recipients.length; i += 1) {
+          const p = recipients[i];
+          if (!p) continue;
+          if (
+            canSeeNoticeAudience(
+              { audienceType, audienceGroupLabel },
+              {
+                roleKind: p.roleKind ?? "",
+                groupLabel: p.groupLabel ?? null,
+                isAdmin: false,
+              },
+            )
+          ) {
+            participantIds.push(p.id);
+          }
+        }
+      }
+      await fanOutWebPush(db, {
+        category: "messages",
+        participantIds,
+        excludeDeviceUid: device.deviceUid,
+        payload: {
+          type: "messages",
+          tag: `clm-notice-${noticeUid}`,
+          title: "New notice",
+          body: "Open the app to read the latest notice.",
+          url: "/app",
+        },
+      });
+    } catch {
+      // Best-effort push delivery must never fail notice creation.
+    }
+  }
 
   const isBoard = request.query.get("board") === "1";
   return mobileJson(

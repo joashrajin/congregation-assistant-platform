@@ -8,6 +8,7 @@ import {
 } from "../../../../../lib/mobile-http";
 import { canManagePublicTalks } from "../../../../../lib/mobile-ministry";
 import { isValidPeriod } from "../../../../../lib/mobile-pioneers";
+import { fanOutWebPush } from "../../../../../lib/web-push-fanout";
 
 export const access = "anyone";
 
@@ -101,6 +102,22 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       stateToken: nextToken,
       updatedAt: nowIso,
     });
+  }
+
+  try {
+    await fanOutWebPush(db, {
+      category: "assignments",
+      excludeDeviceUid: device.deviceUid,
+      payload: {
+        type: "assignments",
+        tag: `clm-schedule-${kind}-${month}`,
+        title: "Schedule updated",
+        body: `The ${month} schedule has been published.`,
+        url: "/app",
+      },
+    });
+  } catch {
+    // Best-effort push delivery must never fail schedule publication.
   }
 
   return mobileJson(200, {
