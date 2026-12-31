@@ -61,11 +61,13 @@ import {
   MOBILE_NEVER_EXPIRES,
   MOBILE_NEVER_EXPIRES_ISO,
   buildCanonicalRequest,
+  defaultPlanForParticipant,
   hashMobileSecret,
 } from "../sp/lib/mobile-auth";
 import { POST as tokenRefreshPost } from "../sp/app/clm-mobile/v1/token/refresh/route";
 import { POST as disconnectPost } from "../sp/app/clm-mobile/v1/disconnect/route";
 import { GET as scheduleGet } from "../sp/app/clm-mobile/v1/schedule/route";
+import { GET as assignmentsGet } from "../sp/app/clm-mobile/v1/assignments/route";
 
 describe("parseMobileDateRange", () => {
   const fixedNowMs = Date.parse("2026-06-01T12:00:00.000Z");
@@ -480,6 +482,8 @@ function makeSignedRequestFixture(opts: {
   isRefresh?: boolean;
   nonce?: string;
   lastSeenAt?: string | null;
+  mode?: "participant" | "admin";
+  platform?: "android" | "web";
   scopes?: string[];
   participantActive?: boolean;
   participantRoleKind?: ParticipantRow["roleKind"];
@@ -519,8 +523,8 @@ function makeSignedRequestFixture(opts: {
     id: 10,
     deviceUid: "dev_test_001",
     participantId: 42,
-    mode: "participant",
-    platform: "android",
+    mode: opts.mode ?? "participant",
+    platform: opts.platform ?? "android",
     deviceName: "Pixel Test",
     appVersion: "1.0.0",
     publicKeySpkiB64,
@@ -678,6 +682,137 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
       "participants.list",
       "special_events.list",
     ]);
+  });
+
+  it("denies GET /clm-mobile/v1/schedule with 403 clm_mobile_scope_denied for web participant devices while keeping GET /clm-mobile/v1/assignments allowed", async () => {
+    const webPlan = defaultPlanForParticipant("publisher", "web");
+    expect(webPlan.scopes).toEqual(["session:self", "assignments:self"]);
+
+    const scheduleFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/schedule",
+      mode: webPlan.mode,
+      platform: "web",
+      scopes: webPlan.scopes,
+      participantRoleKind: "publisher",
+    });
+    const scheduleMock = makeMockDb({
+      devices: [scheduleFixture.device],
+      participants: [scheduleFixture.participant],
+    });
+
+    const scheduleRes = await scheduleGet(
+      {
+        headers: scheduleFixture.headers,
+        query: scheduleFixture.query,
+        body: scheduleFixture.body,
+      } as unknown as RouteRequest,
+      { db: scheduleMock.db } as never,
+    );
+
+    expect(scheduleRes.status).toBe(403);
+    expect(scheduleRes.headers).toEqual(MOBILE_SECURITY_HEADERS);
+    expect(parseResponseBody(scheduleRes)).toEqual({
+      code: "clm_mobile_scope_denied",
+      message: "This device does not have permission for this action.",
+      data: { status: 403 },
+    });
+
+    // Even if stored scopesJson contains schedule:read, web participant devices are clamped
+    const tamperedWebFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/schedule",
+      mode: "participant",
+      platform: "web",
+      scopes: ["schedule:read", "session:self", "assignments:self"],
+      participantRoleKind: "publisher",
+    });
+    const tamperedMock = makeMockDb({
+      devices: [tamperedWebFixture.device],
+      participants: [tamperedWebFixture.participant],
+    });
+
+    const tamperedRes = await scheduleGet(
+      {
+        headers: tamperedWebFixture.headers,
+        query: tamperedWebFixture.query,
+        body: tamperedWebFixture.body,
+      } as unknown as RouteRequest,
+      { db: tamperedMock.db } as never,
+    );
+
+    expect(tamperedRes.status).toBe(403);
+    expect(parseResponseBody(tamperedRes)).toMatchObject({
+      code: "clm_mobile_scope_denied",
+    });
+
+    // Web participant devices continue reading their own assignments via GET /clm-mobile/v1/assignments
+    const assignmentsFixture = makeSignedRequestFixture({
+      tokenKey,
+      method: "GET",
+      routePath: "/clm-mobile/v1/assignments",
+      mode: webPlan.mode,
+      platform: "web",
+      scopes: webPlan.scopes,
+      participantRoleKind: "publisher",
+    });
+    const assignmentsMock = makeMockDb({
+      devices: [assignmentsFixture.device],
+      participants: [assignmentsFixture.participant],
+    });
+
+    const assignmentsRes = await assignmentsGet(
+      {
+        headers: assignmentsFixture.headers,
+        query: assignmentsFixture.query,
+        body: assignmentsFixture.body,
+      } as unknown as RouteRequest,
+      { db: assignmentsMock.db } as never,
+    );
+
+    expect(assignmentsRes.status).toBe(200);
+  });
+
+  it("allows GET /clm-mobile/v1/schedule for android participant devices and admin devices holding schedule:read", async () => {
+    const cases: {
+      roleKind: ParticipantRow["roleKind"];
+      platform: "android" | "web";
+    }[] = [
+      { roleKind: "publisher", platform: "android" },
+      { roleKind: "coordinator", platform: "android" },
+      { roleKind: "coordinator", platform: "web" },
+      { roleKind: "secretary", platform: "web" },
+    ];
+
+    for (const c of cases) {
+      const plan = defaultPlanForParticipant(c.roleKind, c.platform);
+      const fixture = makeSignedRequestFixture({
+        tokenKey,
+        method: "GET",
+        routePath: "/clm-mobile/v1/schedule",
+        mode: plan.mode,
+        platform: c.platform,
+        scopes: plan.scopes,
+        participantRoleKind: c.roleKind,
+      });
+      const mock = makeMockDb({
+        devices: [fixture.device],
+        participants: [fixture.participant],
+      });
+
+      const response = await scheduleGet(
+        {
+          headers: fixture.headers,
+          query: fixture.query,
+          body: fixture.body,
+        } as unknown as RouteRequest,
+        { db: mock.db } as never,
+      );
+
+      expect(response.status).toBe(200);
+    }
   });
 
   it("rejects sequential and concurrent replayed nonces with 401 clm_mobile_replay without duplicate rows", async () => {

@@ -26,7 +26,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/schedule",
-    requiredScopes: ["schedule:read", "assignments:self"],
+    requiredScopes: ["schedule:read"],
   });
   if (!auth.ok) {
     return auth.response!;
