@@ -7,6 +7,7 @@ import {
 import {
   mobileError,
   mobileJson,
+  readQueryParam,
   requireMobileAuth,
 } from "../../../../../../lib/mobile-http";
 
@@ -27,6 +28,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.response!;
   }
   const device = auth.device!;
+  const query = auth.query!;
 
   if (device.mode !== "admin") {
     return mobileError(
@@ -40,12 +42,12 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "Invalid meeting part ID.");
   }
 
-  const roleParam = (request.query.get("role") ?? "assignee").trim();
+  const roleParam = (readQueryParam(query, "role") ?? "assignee").trim();
   if (roleParam !== "chairman" && roleParam !== "assignee" && roleParam !== "assistant") {
     return mobileError(400, "invalid_role", "Unsupported assignment role.");
   }
   const includeSameWeekConflicts =
-    (request.query.get("includeSameWeekConflicts") ?? "").trim() === "1";
+    (readQueryParam(query, "includeSameWeekConflicts") ?? "").trim() === "1";
 
   const partRows = await db.system.meeting_parts.list({ where: { partUid }, limit: 1 });
   const part = partRows[0];

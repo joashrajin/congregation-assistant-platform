@@ -1,3 +1,4 @@
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
   applyMigrationBundle,
@@ -25,23 +26,7 @@ export default function WorkspaceImportPage(_props: PageProps) {
         scratch.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="import" />
 
       <div className="notice notice-warn">
         <p>

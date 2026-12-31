@@ -41,24 +41,6 @@ export function indexById(items: readonly IdRecord[]): IdIndex<IdRecord> {
   return out;
 }
 
-export function groupByKey(
-  items: readonly unknown[],
-  getKey: (item: unknown) => number | string,
-): GroupedRecords<unknown> {
-  const out: GroupedRecords<unknown> = {};
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (item === undefined || item === null) continue;
-    const key = String(getKey(item));
-    if (!out[key]) {
-      const bucket: unknown[] = [];
-      out[key] = bucket;
-    }
-    out[key].push(item);
-  }
-  return out;
-}
-
 export function groupByWeekId(
   items: readonly WeekKeyedRecord[],
 ): GroupedRecords<WeekKeyedRecord> {
@@ -72,17 +54,6 @@ export function groupByWeekId(
       out[key] = bucket;
     }
     out[key].push(item);
-  }
-  return out;
-}
-
-export function toIdMap(ids: readonly (number | string)[]): IdMembershipMap {
-  const out: IdMembershipMap = {};
-  for (let i = 0; i < ids.length; i += 1) {
-    const id = ids[i];
-    if (id !== undefined) {
-      out[String(id)] = true;
-    }
   }
   return out;
 }

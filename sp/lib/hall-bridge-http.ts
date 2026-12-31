@@ -1,13 +1,16 @@
+import { randomBytes } from "node:crypto";
 import type { Db, RouteResponse } from "spacepress/server";
 import { decryptEnvelope, readConfiguredKeys } from "./crypto";
 import {
   BRIDGE_SECRET_PURPOSE,
   BRIDGE_TIMESTAMP_SKEW_SEC,
   BRIDGE_VERSION,
+  type BridgeAssignmentStatus,
   buildBridgePathAndQuery,
   hashBridgeNonce,
   isBridgeTimestampFresh,
   isValidPeerId,
+  serializeAssignmentRow,
   verifyBridgeSignature,
 } from "./hall-bridge";
 export {
@@ -21,6 +24,9 @@ import {
   type QueryLike,
 } from "./mobile-http";
 export { MOBILE_SECURITY_HEADERS as BRIDGE_SECURITY_HEADERS } from "./mobile-http";
+
+export const BRIDGE_NONCE_PRUNE_BATCH_SIZE = 20;
+export const BRIDGE_NONCE_PRUNE_THRESHOLD = 26;
 
 export function bridgeJson(status: number, payload: unknown): RouteResponse {
   return mobileJson(status, payload);
@@ -70,6 +76,50 @@ function unauthorizedBridge(): BridgeAuthResult {
     peer: null,
     error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
   };
+}
+
+async function recordBridgeNonce(
+  db: Db,
+  peerId: string,
+  nonceHash: string,
+  expiresAt: string,
+): Promise<boolean> {
+  try {
+    await db.system.hall_bridge_nonces.create({
+      peerId,
+      nonceHash,
+      expiresAt,
+    });
+    return true;
+  } catch (err) {
+    const raw: unknown = err;
+    if (typeof raw === "object" && raw !== null) {
+      const candidate = raw as { status?: unknown; code?: unknown };
+      if (candidate.status === 409 && candidate.code === "unique_violation") {
+        return false;
+      }
+    }
+    throw err;
+  }
+}
+
+export async function pruneExpiredBridgeNonces(db: Db, nowIso: string): Promise<number> {
+  const expired = await db.system.hall_bridge_nonces.list({
+    where: { expiresAt: { lt: nowIso } },
+    limit: BRIDGE_NONCE_PRUNE_BATCH_SIZE,
+  });
+  let purged = 0;
+  for (let i = 0; i < expired.length; i += 1) {
+    const row = expired[i];
+    if (!row) continue;
+    try {
+      await db.system.hall_bridge_nonces.purge(row.id);
+      purged += 1;
+    } catch {
+      // Ignore individual purge failures (e.g. concurrent cleanup of the same row).
+    }
+  }
+  return purged;
 }
 
 export async function authenticateBridgeRequest(params: {
@@ -143,22 +193,27 @@ export async function authenticateBridgeRequest(params: {
   }
 
   const nonceHash = hashBridgeNonce(peerRow.peerId, nonce, tokenKey);
-  const existingNonces = await params.db.system.hall_bridge_nonces.list({
-    where: { peerId: peerRow.peerId, nonceHash },
-    limit: 1,
-  });
-  if (existingNonces.length > 0) {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const nonceExpiresAt = new Date(nowMs + BRIDGE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString();
+
+  const nonceAccepted = await recordBridgeNonce(
+    params.db,
+    peerRow.peerId,
+    nonceHash,
+    nonceExpiresAt,
+  );
+  if (!nonceAccepted) {
     return unauthorizedBridge();
   }
 
-  try {
-    await params.db.system.hall_bridge_nonces.create({
-      peerId: peerRow.peerId,
-      nonceHash,
-      expiresAt: new Date(Date.now() + BRIDGE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString(),
-    });
-  } catch {
-    return unauthorizedBridge();
+  const pruneRoll = randomBytes(1)[0] ?? 255;
+  if (pruneRoll < BRIDGE_NONCE_PRUNE_THRESHOLD) {
+    try {
+      await pruneExpiredBridgeNonces(params.db, nowIso);
+    } catch {
+      // Lazy pruning is best-effort and must never fail an authenticated response.
+    }
   }
 
   return {
@@ -174,6 +229,51 @@ export async function authenticateBridgeRequest(params: {
     },
     error: null,
   };
+}
+
+export interface BridgeAssignmentRowLike {
+  bridgeAssignmentId: string;
+  bridgeCardId: string;
+  code: string;
+  scheduledMonth: string;
+  dueDate: string | null;
+  holderPeerId: string;
+  previousHolderPeerId: string | null;
+  status: BridgeAssignmentStatus;
+  checklistStateJson: string;
+  completedDate: string | null;
+  durationMinutes: number | null;
+  volunteerCount: number | null;
+  repairNotes: string;
+  completedAtIso: string | null;
+  recordedAtIso: string | null;
+  rowVersion: number;
+  updatedAtIso: string;
+}
+
+export function guardBridgeAssignmentMutation(
+  peer: AuthenticatedBridgePeer,
+  row: BridgeAssignmentRowLike,
+): RouteResponse | null {
+  if (peer.role !== "host" && row.holderPeerId !== peer.peerId) {
+    return bridgeError(
+      403,
+      "clm_bridge_forbidden",
+      "Only the assigned holder congregation or hall host can modify this assignment.",
+    );
+  }
+  if (row.status === "recorded" || row.status === "cancelled") {
+    return bridgeError(
+      409,
+      "bridge_assignment_closed",
+      `Bridge assignment is ${row.status} and cannot be modified.`,
+      {
+        status: row.status,
+        current: serializeAssignmentRow(row),
+      },
+    );
+  }
+  return null;
 }
 
 export function maxIsoWatermark(values: string[]): string {

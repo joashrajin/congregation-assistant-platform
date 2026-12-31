@@ -12,6 +12,11 @@ import {
   parseMobileDateRange,
   requireMobileAuth,
 } from "../../../../lib/mobile-http";
+import { addDaysIso } from "../../../../lib/mobile-hall-duties";
+import {
+  SPECIAL_EVENT_OVERVIEW_DAYS,
+  filterOverviewEvents,
+} from "../../../../lib/mobile-special-events";
 
 export const access = "anyone";
 
@@ -25,8 +30,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.response!;
   }
   const device = auth.device!;
+  const query = auth.query!;
 
-  const dateRange = parseMobileDateRange(request.query);
+  const dateRange = parseMobileDateRange(query);
   const range = dateRange.range;
   if (!dateRange.ok || !range) {
     return (
@@ -38,13 +44,19 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       )
     );
   }
-  const { fromDate, toDate } = range;
+  const { today, fromDate, toDate } = range;
+  const overviewEnd = addDaysIso(today, SPECIAL_EVENT_OVERVIEW_DAYS);
 
-  const [settingsRows, allWeeks] = await Promise.all([
+  const [settingsRows, allWeeks, specialEventRows] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.meeting_weeks.list({
       where: { meetingDate: { gte: fromDate, lte: toDate } },
       orderBy: { meetingDate: "asc" },
+      limit: 100,
+    }),
+    db.system.special_events.list({
+      where: { startDate: { lte: overviewEnd }, endDate: { gte: today } },
+      orderBy: { startDate: "asc" },
       limit: 100,
     }),
   ]);
@@ -142,6 +154,6 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     shepherdingVisits: [],
     groupVisits: [],
     awayTalkAssignments: [],
-    specialEvents: [],
+    specialEvents: filterOverviewEvents(specialEventRows, today),
   });
 }

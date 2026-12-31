@@ -1,7 +1,12 @@
 import { createSign, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { transformWithOxc } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptEnvelope } from "../sp/lib/crypto";
 import { verifyBridgeSignature } from "../sp/lib/hall-bridge";
+import { setOutboundDnsResolver } from "../sp/lib/outbound-http";
+import { resolveNodeDnsRecords } from "./setup-outbound-dns";
 import {
   applyBridgeBatchToDb,
   pushBridgeChangesToPeers,
@@ -30,6 +35,7 @@ import {
 import { GET as getMaintenance } from "../sp/app/clm-mobile/v1/maintenance/route";
 import { POST as postChecklist } from "../sp/app/clm-mobile/v1/maintenance/assignments/[id]/checklist/route";
 import { POST as postComplete } from "../sp/app/clm-mobile/v1/maintenance/assignments/[id]/complete/route";
+import { hallBridgePushJob, type HallBridgePushInput } from "../sp/hall-bridge-push";
 import { syncHallRotaLink } from "../sp/workspace-actions";
 
 type Row = Record<string, unknown> & { id: number };
@@ -49,6 +55,8 @@ function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
       const ops = cond as Record<string, unknown>;
       if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(val)) return false;
       if ("lt" in ops && !(String(val ?? "") < String(ops.lt ?? ""))) return false;
+      if ("gte" in ops && !(String(val ?? "") >= String(ops.gte ?? ""))) return false;
+      if ("lte" in ops && !(String(val ?? "") <= String(ops.lte ?? ""))) return false;
       if (ops.isNull === true && val !== null && val !== undefined) return false;
     } else if (val !== cond) {
       return false;
@@ -69,11 +77,24 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     hall_bridge_assignments: [...(seed?.hall_bridge_assignments ?? [])],
     audit_events: [...(seed?.audit_events ?? [])],
   };
+  const listCalls: Record<string, (ListOpts | undefined)[]> = {
+    workspace_settings: [],
+    participants: [],
+    mobile_devices: [],
+    mobile_request_nonces: [],
+    hall_bridge_peers: [],
+    hall_bridge_duties: [],
+    hall_bridge_cards: [],
+    hall_bridge_assignments: [],
+    audit_events: [],
+  };
   let nextId = 500;
 
   function makeTable(name: string) {
     return {
       list: async (opts?: ListOpts) => {
+        if (!listCalls[name]) listCalls[name] = [];
+        listCalls[name].push(opts);
         let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
         if (opts?.orderBy) {
           const [field, dir] = Object.entries(opts.orderBy)[0] ?? [];
@@ -89,6 +110,18 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         }
         if (opts?.limit !== undefined) {
           rows = rows.slice(0, opts.limit);
+        }
+        if (opts?.columns) {
+          const projectedKeys = Object.entries(opts.columns)
+            .filter(([, include]) => include === true)
+            .map(([key]) => key);
+          return rows.map((r) => {
+            const projected: Record<string, unknown> = {};
+            for (const key of projectedKeys) {
+              projected[key] = r[key];
+            }
+            return projected;
+          });
         }
         return rows.map((r) => ({ ...r }));
       },
@@ -140,6 +173,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     db: { system } as never,
     system: system as never,
     tables,
+    listCalls,
   };
 }
 
@@ -235,6 +269,7 @@ describe("mobile hall duties & maintenance parity", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    setOutboundDnsResolver(resolveNodeDnsRecords);
     if (originalDataKey === undefined) delete process.env.CLM_DATA_KEY;
     else process.env.CLM_DATA_KEY = originalDataKey;
     if (originalTokenKey === undefined) delete process.env.CLM_TOKEN_KEY;
@@ -547,6 +582,13 @@ describe("mobile hall duties & maintenance parity", () => {
       { db: noCards.db } as never,
     );
     expect(jsonBody(pubResNoCards).maintenance).toBe(false);
+    expect(noCards.listCalls.hall_bridge_cards).toEqual([
+      {
+        where: { active: true },
+        limit: 1,
+        columns: { id: true },
+      },
+    ]);
 
     const adminResNoCards = await getMe(
       makeSignedRequest({
@@ -559,6 +601,8 @@ describe("mobile hall duties & maintenance parity", () => {
       { db: noCards.db } as never,
     );
     expect(jsonBody(adminResNoCards).maintenance).toBe(true);
+    // Admin devices short-circuit and do not query hall_bridge_cards at all.
+    expect(noCards.listCalls.hall_bridge_cards).toHaveLength(1);
 
     const withCards = seedBase({
       hall_bridge_cards: [
@@ -573,8 +617,8 @@ describe("mobile hall duties & maintenance parity", () => {
           scheduledMonthsJson: "[12]",
           isHighRisk: true,
           defaultHolderPeerId: "ptn-south",
-          remindersJson: "[]",
-          checklistJson: "[]",
+          remindersJson: JSON.stringify(["Large reminder payload"]),
+          checklistJson: JSON.stringify([{ heading: "TEST", items: [{ id: "1", text: "X".repeat(2000) }] }]),
           active: true,
           sortOrder: 1,
           rowVersion: 1,
@@ -593,6 +637,302 @@ describe("mobile hall duties & maintenance parity", () => {
       { db: withCards.db } as never,
     );
     expect(jsonBody(pubResWithCards).maintenance).toBe(true);
+    expect(withCards.listCalls.hall_bridge_cards).toEqual([
+      {
+        where: { active: true },
+        limit: 1,
+        columns: { id: true },
+      },
+    ]);
+  });
+
+  it("projects only rendered scalar columns in WorkspaceHallPage without fetching blobs or secrets", async () => {
+    interface VNode {
+      type: string | symbol | ((props: Record<string, unknown>) => unknown);
+      props: Record<string, unknown>;
+    }
+    const FRAGMENT = Symbol("Fragment");
+    const h = (
+      type: VNode["type"],
+      props: Record<string, unknown> | null,
+      ...children: unknown[]
+    ): VNode => ({
+      type,
+      props: {
+        ...(props ?? {}),
+        children: children.length === 1 ? children[0] : children,
+      },
+    });
+    const VOID_TAGS = new Set(["input", "br", "hr", "img", "meta", "link"]);
+    const escapeHtml = (value: string) =>
+      value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    const renderToHtml = (node: unknown): string => {
+      if (node === null || node === undefined || typeof node === "boolean") return "";
+      if (typeof node === "string" || typeof node === "number") return escapeHtml(String(node));
+      if (Array.isArray(node)) return node.map((child) => renderToHtml(child)).join("");
+      const vnode = node as VNode;
+      if (vnode.type === FRAGMENT) return renderToHtml(vnode.props.children);
+      if (typeof vnode.type === "function") return renderToHtml(vnode.type(vnode.props));
+      const tag = String(vnode.type);
+      let attrs = "";
+      for (const [rawKey, rawVal] of Object.entries(vnode.props)) {
+        if (
+          rawKey === "children" ||
+          rawKey === "key" ||
+          rawVal === undefined ||
+          rawVal === null ||
+          rawVal === false
+        ) {
+          continue;
+        }
+        const key =
+          rawKey === "className"
+            ? "class"
+            : rawKey === "defaultValue"
+              ? "value"
+              : rawKey;
+        if (rawVal === true) {
+          attrs += ` ${key}`;
+        } else if (typeof rawVal === "object") {
+          attrs += ` ${key}="${escapeHtml(String((rawVal as { __action?: string }).__action ?? ""))}"`;
+        } else {
+          attrs += ` ${key}="${escapeHtml(String(rawVal))}"`;
+        }
+      }
+      if (VOID_TAGS.has(tag)) return `<${tag}${attrs} />`;
+      return `<${tag}${attrs}>${renderToHtml(vnode.props.children)}</${tag}>`;
+    };
+
+    const filePath = resolve(process.cwd(), "sp/app/workspace/hall/page.tsx");
+    const source = readFileSync(filePath, "utf8");
+    const transformed = await transformWithOxc(source, filePath, {
+      lang: "tsx",
+      jsx: {
+        runtime: "classic",
+        pragma: "__h",
+        pragmaFrag: "__Fragment",
+      },
+    });
+    const body = transformed.code
+      .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
+      .replace(/export\s+const\s+/g, "const ")
+      .replace(
+        /export\s+default\s+async\s+function\s+WorkspaceHallPage/,
+        "async function WorkspaceHallPage",
+      );
+
+    const factory = new Function(
+      "__h",
+      "__Fragment",
+      "Link",
+      "useFormState",
+      "assignHallDutyLocalGroup",
+      "createHallBridgePairingCode",
+      "joinHallBridge",
+      "reassignHallBridgeHolder",
+      "revokeHallBridgePeer",
+      "syncHallBridgeNow",
+      "syncHallRotaLink",
+      "WorkspaceSubnav",
+      `${body}\nreturn WorkspaceHallPage;`,
+    );
+    const Link = (props: Record<string, unknown>) => h("a", props, props.children);
+    const WorkspaceSubnav = (props: Record<string, unknown>) =>
+      h("nav", { className: "subnav-pills", "data-active": props.active });
+    const useFormState = () => ({ pending: false, error: null, result: null, values: {} });
+    const WorkspaceHallPage = factory(
+      h,
+      FRAGMENT,
+      Link,
+      useFormState,
+      { __action: "assignHallDutyLocalGroup" },
+      { __action: "createHallBridgePairingCode" },
+      { __action: "joinHallBridge" },
+      { __action: "reassignHallBridgeHolder" },
+      { __action: "revokeHallBridgePeer" },
+      { __action: "syncHallBridgeNow" },
+      { __action: "syncHallRotaLink" },
+      WorkspaceSubnav,
+    ) as (props: { db: unknown }) => Promise<unknown>;
+
+    const mock = createMockDb({
+      hall_bridge_peers: [
+        {
+          id: 30,
+          peerId: "mhill",
+          hallUid: "hall_mhill",
+          hallName: "Shared Hall",
+          displayName: "Mhill Congregation",
+          role: "host",
+          platform: "wordpress",
+          baseUrl: "https://mhill.example/wp-json/clm-hall-bridge/v1",
+          secretEncrypted: "SECRET_BLOB_SHOULD_NOT_BE_PROJECTED",
+          lastSyncAt: "2026-12-28T10:00:00.000Z",
+          revokedAt: null,
+          createdAt: "2026-12-01T00:00:00.000Z",
+        },
+        {
+          id: 31,
+          peerId: "old-peer",
+          hallUid: "hall_mhill",
+          hallName: "Shared Hall",
+          displayName: "Revoked Peer",
+          role: "partner",
+          platform: "spacefast",
+          baseUrl: "https://old.example/clm-hall-bridge/v1",
+          secretEncrypted: "REVOKED_SECRET_BLOB",
+          lastSyncAt: null,
+          revokedAt: "2026-12-15T00:00:00.000Z",
+          createdAt: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_duties: [
+        {
+          id: 40,
+          dutyKey: "2026-12-28:cleaning",
+          hallUid: "hall_mhill",
+          weekStart: "2026-12-28",
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 3,
+          updatedAtIso: "2026-12-20T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_cards: [
+        {
+          id: 50,
+          bridgeCardId: "card_lighting",
+          hallUid: "hall_mhill",
+          code: "TIC-EL-1",
+          title: "Lighting Inspection",
+          category: "electrical",
+          frequencyMonths: 12,
+          scheduledMonthsJson: "[12]",
+          isHighRisk: true,
+          defaultHolderPeerId: "ptn-south",
+          remindersJson: "[\"REMINDER_BLOB_UNPROJECTED\"]",
+          checklistJson: "[{\"heading\":\"CHECKLIST_BLOB_UNPROJECTED\",\"items\":[]}]",
+          active: true,
+          sortOrder: 1,
+          rowVersion: 4,
+          updatedAtIso: "2026-12-20T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_assignments: [
+        {
+          id: 60,
+          bridgeAssignmentId: "assign_2026_12",
+          hallUid: "hall_mhill",
+          bridgeCardId: "card_lighting",
+          code: "TIC-EL-1",
+          scheduledMonth: "2026-12",
+          holderPeerId: "mhill",
+          previousHolderPeerId: "ptn-south",
+          status: "in_progress",
+          checklistStateJson: "{\"CHECKLIST_STATE_BLOB_UNPROJECTED\":true}",
+          repairNotes: "REPAIR_NOTES_BLOB_UNPROJECTED",
+          rowVersion: 2,
+          updatedAtIso: "2026-12-21T00:00:00.000Z",
+        },
+      ],
+    });
+
+    const vnode = await WorkspaceHallPage({ db: mock.db });
+    const html = renderToHtml(vnode);
+
+    expect(mock.listCalls.hall_bridge_peers).toEqual([
+      {
+        orderBy: { createdAt: "desc" },
+        limit: 20,
+        columns: {
+          id: true,
+          peerId: true,
+          displayName: true,
+          role: true,
+          platform: true,
+          hallName: true,
+          lastSyncAt: true,
+          revokedAt: true,
+        },
+      },
+    ]);
+    expect(mock.listCalls.hall_bridge_duties).toEqual([
+      {
+        orderBy: { weekStart: "asc" },
+        limit: 100,
+        columns: {
+          id: true,
+          hallUid: true,
+          dutyKey: true,
+          weekStart: true,
+          duty: true,
+          holderPeerId: true,
+          localGroupLabel: true,
+          rowVersion: true,
+        },
+      },
+    ]);
+    expect(mock.listCalls.hall_bridge_cards).toEqual([
+      {
+        orderBy: { sortOrder: "asc" },
+        limit: 100,
+        columns: {
+          id: true,
+          bridgeCardId: true,
+          code: true,
+          title: true,
+          defaultHolderPeerId: true,
+          rowVersion: true,
+          isHighRisk: true,
+        },
+      },
+    ]);
+    expect(mock.listCalls.hall_bridge_assignments).toEqual([
+      {
+        orderBy: { scheduledMonth: "desc" },
+        limit: 100,
+        columns: {
+          id: true,
+          bridgeAssignmentId: true,
+          code: true,
+          scheduledMonth: true,
+          holderPeerId: true,
+          previousHolderPeerId: true,
+          rowVersion: true,
+          status: true,
+        },
+      },
+    ]);
+
+    // Ensure no blob or secret fields are requested in any projection.
+    expect(mock.listCalls.hall_bridge_peers[0]?.columns).not.toHaveProperty("secretEncrypted");
+    expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("checklistJson");
+    expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("remindersJson");
+    expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("scheduledMonthsJson");
+    expect(mock.listCalls.hall_bridge_assignments[0]?.columns).not.toHaveProperty("checklistStateJson");
+    expect(mock.listCalls.hall_bridge_assignments[0]?.columns).not.toHaveProperty("repairNotes");
+
+    // Verify rendered HTML preserves all displayed fields and omits revoked peer & blobs.
+    expect(html).toContain("Linked congregations (1)");
+    expect(html).toContain("Mhill Congregation");
+    expect(html).toContain("synced 2026-12-28T10:00:00.000Z");
+    expect(html).not.toContain("Revoked Peer");
+    expect(html).toContain("2026-12-28 · cleaning");
+    expect(html).toContain("Local: Group 1");
+    expect(html).toContain('value="2026-12-28:cleaning"');
+    expect(html).toContain("TIC-EL-1 — Lighting Inspection");
+    expect(html).toContain("High risk");
+    expect(html).toContain('value="card_lighting"');
+    expect(html).toContain("TIC-EL-1 · 2026-12");
+    expect(html).toContain("(was ptn-south)");
+    expect(html).toContain("in_progress");
+    expect(html).toContain('value="assign_2026_12"');
+    expect(html).not.toContain("undefined");
   });
 
   it("formats maintenance overview, dueCards, checklist progress, and handles checklist + complete routes", async () => {
@@ -754,6 +1094,240 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(afterComplete.repairNotes).toBe("Replaced two tubes.");
   });
 
+  it("scopes non-manager assignment queries via composite index, skips cancelled rows before formatting, and parses each card JSON at most once", async () => {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentMonthNum = Number(currentMonth.slice(5, 7));
+
+    // 1. Unit parity: formatMaintenanceAssignment with parsedCard matches cardRow without re-parsing
+    const sampleCard = {
+      id: 200,
+      bridgeCardId: "card-parity",
+      hallUid: "hall_mhill",
+      code: "TIC-EL-9",
+      title: "Panel Check",
+      category: "Electrical",
+      frequencyMonths: 6,
+      scheduledMonthsJson: JSON.stringify([currentMonthNum]),
+      isHighRisk: true,
+      defaultHolderPeerId: "ptn-south",
+      remindersJson: JSON.stringify(["Lock out breaker"]),
+      checklistJson: JSON.stringify([
+        {
+          heading: "MAIN",
+          items: [{ id: "m1", text: "Inspect breaker" }],
+          notes: ["Log voltage"],
+        },
+      ]),
+      active: true,
+      sortOrder: 1,
+      rowVersion: 2,
+      updatedAtIso: "2026-12-01T09:00:00.000Z",
+    };
+    const sampleAsg = {
+      id: 201,
+      bridgeAssignmentId: "asg-parity",
+      hallUid: "hall_mhill",
+      bridgeCardId: "card-parity",
+      code: "TIC-EL-9",
+      scheduledMonth: currentMonth,
+      dueDate: `${currentMonth}-28`,
+      holderPeerId: "ptn-south",
+      previousHolderPeerId: null,
+      status: "in_progress" as const,
+      checklistStateJson: JSON.stringify({
+        m1: { status: "done", updatedAt: "2026-12-02T10:00:00.000Z" },
+      }),
+      completedDate: null,
+      durationMinutes: null,
+      volunteerCount: null,
+      repairNotes: "",
+      completedAtIso: null,
+      recordedAtIso: null,
+      rowVersion: 1,
+      updatedAtIso: "2026-12-02T10:00:00.000Z",
+    };
+    const congIndex = buildHallCongregations([], "ptn-south");
+    const formattedCard = formatMaintenanceCard(sampleCard, congIndex, "ptn-south");
+    const fromCardRow = formatMaintenanceAssignment(sampleAsg, sampleCard, {
+      ownPeerId: "ptn-south",
+      ownCongName: "Ptn South",
+      isManager: true,
+      congIndex,
+    });
+    const unitParseSpy = vi.spyOn(JSON, "parse");
+    const fromParsedCard = formatMaintenanceAssignment(sampleAsg, null, {
+      ownPeerId: "ptn-south",
+      ownCongName: "Ptn South",
+      isManager: true,
+      congIndex,
+      parsedCard: formattedCard,
+    });
+    // Only checklistStateJson should be parsed when parsedCard is provided.
+    expect(unitParseSpy).toHaveBeenCalledTimes(1);
+    expect(fromParsedCard).toEqual(fromCardRow);
+    unitParseSpy.mockClear();
+
+    const dueFromRaw = computeDueCards([sampleCard], [], currentMonth);
+    unitParseSpy.mockClear();
+    const dueFromCache = computeDueCards([sampleCard], [], currentMonth, {
+      "c:card-parity": formattedCard.scheduledMonths,
+    });
+    expect(unitParseSpy).toHaveBeenCalledTimes(0);
+    expect(dueFromCache).toEqual(dueFromRaw);
+    unitParseSpy.mockRestore();
+
+    // 2. Integration: 100 cards + 200 assignments (4 open own, 50 cancelled, 146 other/completed)
+    const cards: Row[] = Array.from({ length: 100 }, (_, i) => ({
+      id: 300 + i,
+      bridgeCardId: `card-${String(i + 1).padStart(3, "0")}`,
+      hallUid: "hall_mhill",
+      code: `TIC-M-${i + 1}`,
+      title: `Card ${i + 1}`,
+      category: i % 2 === 0 ? "electrical" : "building",
+      frequencyMonths: 12,
+      scheduledMonthsJson: JSON.stringify([currentMonthNum]),
+      isHighRisk: i % 4 === 0,
+      defaultHolderPeerId: i % 2 === 0 ? "ptn-south" : "mhill",
+      remindersJson: JSON.stringify([`Reminder ${i + 1}`]),
+      checklistJson: JSON.stringify([
+        {
+          heading: "CHECK",
+          items: [{ id: `c${i + 1}-i1`, text: `Inspect item ${i + 1}` }],
+          notes: [],
+        },
+      ]),
+      active: true,
+      sortOrder: i + 1,
+      rowVersion: 1,
+      updatedAtIso: "2026-12-01T09:00:00.000Z",
+    }));
+
+    const cancelledStateSentinel = JSON.stringify({
+      cancelledSentinel: { status: "done", updatedAt: "2026-12-01T00:00:00.000Z" },
+    });
+    const otherPeerStateSentinel = JSON.stringify({
+      otherPeerSentinel: { status: "done", updatedAt: "2026-12-01T00:00:00.000Z" },
+    });
+
+    const assignments: Row[] = Array.from({ length: 200 }, (_, i) => {
+      const isOwnOpen = i < 4;
+      const isCancelled = !isOwnOpen && i < 54;
+      const holderPeerId = isOwnOpen ? "ptn-south" : i < 120 ? "mhill" : "ptn-south";
+      const status = isOwnOpen
+        ? i % 2 === 0
+          ? "assigned"
+          : "in_progress"
+        : isCancelled
+          ? "cancelled"
+          : holderPeerId === "ptn-south"
+            ? "completed"
+            : "assigned";
+      return {
+        id: 1000 + i,
+        bridgeAssignmentId: `asg-${String(i + 1).padStart(3, "0")}`,
+        hallUid: "hall_mhill",
+        bridgeCardId: `card-${String((i % 100) + 1).padStart(3, "0")}`,
+        code: `TIC-M-${(i % 100) + 1}`,
+        scheduledMonth: i < 40 ? currentMonth : "2026-11",
+        dueDate: `${currentMonth}-28`,
+        holderPeerId,
+        previousHolderPeerId: null,
+        status,
+        checklistStateJson: isCancelled
+          ? cancelledStateSentinel
+          : isOwnOpen
+            ? "{}"
+            : otherPeerStateSentinel,
+        completedDate: status === "completed" ? "2026-11-20" : null,
+        durationMinutes: status === "completed" ? 30 : null,
+        volunteerCount: status === "completed" ? 2 : null,
+        repairNotes: "",
+        completedAtIso: null,
+        recordedAtIso: null,
+        rowVersion: 1,
+        updatedAtIso: "2026-12-01T09:05:00.000Z",
+      };
+    });
+
+    const mock = seedBase({
+      hall_bridge_cards: cards,
+      hall_bridge_assignments: assignments,
+    });
+    const listAssignmentsSpy = vi.spyOn(
+      (mock.system as { hall_bridge_assignments: { list: (opts?: ListOpts) => Promise<Row[]> } })
+        .hall_bridge_assignments,
+      "list",
+    );
+
+    // Non-manager request: uses composite index filter & parses 100*3 card JSONs + 4 open own states (+ 1 auth scopesJson)
+    const nonMgrParseSpy = vi.spyOn(JSON, "parse");
+    const pubRes = await getMaintenance(
+      makeSignedRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/maintenance",
+        deviceUid: "dev_pub_01",
+        accessToken: pubToken,
+        privateKey: pubKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    const nonMgrParsedInputs = nonMgrParseSpy.mock.calls.map((c) => c[0]);
+    nonMgrParseSpy.mockRestore();
+
+    expect(pubRes.status).toBe(200);
+    expect(listAssignmentsSpy).toHaveBeenCalledTimes(1);
+    expect(listAssignmentsSpy).toHaveBeenLastCalledWith({
+      where: {
+        holderPeerId: "ptn-south",
+        status: { in: ["assigned", "in_progress"] },
+      },
+      orderBy: { scheduledMonth: "desc" },
+      limit: 200,
+    });
+    const pubBody = jsonBody(pubRes);
+    expect(pubBody.isManager).toBe(false);
+    expect(pubBody.cards).toHaveLength(100);
+    expect(pubBody.myAssignments).toHaveLength(4);
+    expect(pubBody.managedAssignments).toEqual([]);
+    expect(pubBody.dueCards).toEqual([]);
+    // 1 auth scopesJson + 100*(scheduledMonthsJson + remindersJson + checklistJson) + 4 checklistStateJson = 305
+    expect(nonMgrParsedInputs).toHaveLength(305);
+    expect(nonMgrParsedInputs).not.toContain(cancelledStateSentinel);
+    expect(nonMgrParsedInputs).not.toContain(otherPeerStateSentinel);
+
+    // Manager request: unfiltered list, skips 50 cancelled rows before formatting, zero redundant card JSON parses
+    listAssignmentsSpy.mockClear();
+    const mgrParseSpy = vi.spyOn(JSON, "parse");
+    const adminRes = await getMaintenance(
+      makeSignedRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/maintenance",
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    const mgrParsedInputs = mgrParseSpy.mock.calls.map((c) => c[0]);
+    mgrParseSpy.mockRestore();
+
+    expect(adminRes.status).toBe(200);
+    expect(listAssignmentsSpy).toHaveBeenCalledTimes(1);
+    expect(listAssignmentsSpy).toHaveBeenLastCalledWith({
+      orderBy: { scheduledMonth: "desc" },
+      limit: 200,
+    });
+    const adminBody = jsonBody(adminRes);
+    expect(adminBody.isManager).toBe(true);
+    expect(adminBody.cards).toHaveLength(100);
+    expect(adminBody.myAssignments).toHaveLength(4);
+    expect(adminBody.managedAssignments).toHaveLength(150);
+    expect(adminBody.dueCards.length).toBeGreaterThan(0);
+    // 1 auth scopesJson + 100*3 card JSONs + 150 non-cancelled checklistStateJson = 451
+    expect(mgrParsedInputs).toHaveLength(451);
+    expect(mgrParsedInputs).not.toContain(cancelledStateSentinel);
+  });
+
   it("supports unified applyBridgeBatchToDb conflict tracking, signed outbound push, and rota-link purge", async () => {
     const mock = seedBase({
       hall_bridge_duties: [
@@ -819,6 +1393,7 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(pullApply.conflicts).toHaveLength(0);
 
     // pushBridgeChangesToPeers signs requests properly and treats 409 as delivered, 500 as throw
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const fetchCalls: { url: string; headers: Record<string, string>; body: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { headers?: Record<string, string>; body?: string }) => {
       fetchCalls.push({ url, headers: init?.headers ?? {}, body: init?.body ?? "" });
@@ -892,5 +1467,572 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(syncRes.ok).toBe(true);
     expect(syncRes.removed).toBe(1);
     expect(mock.tables.hall_bridge_duties.map((r) => r.dutyKey)).toEqual(["2026-10-12:cleaning"]);
+  });
+
+  it("scopes GET /clm-mobile/v1/hall-duties to the requested window even with 160+ historical weeks", async () => {
+    const baseMonday = "2023-01-02";
+    const historicalDuties: Row[] = [];
+    let rowId = 1000;
+    // Seed 160 historical weeks (320 rows, exceeding the old 300-row limit)
+    for (let w = 0; w < 160; w += 1) {
+      const ws = addDaysIso(baseMonday, w * 7);
+      historicalDuties.push(
+        {
+          id: rowId++,
+          dutyKey: `${ws}:cleaning`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          id: rowId++,
+          dutyKey: `${ws}:gardening`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-01-01T00:00:00.000Z",
+        },
+      );
+    }
+
+    // Target 4-week window after the 160 historical weeks
+    const targetFrom = addDaysIso(baseMonday, 160 * 7);
+    const targetWeek3 = addDaysIso(targetFrom, 3 * 7);
+    const afterWindow = addDaysIso(targetFrom, 4 * 7);
+    historicalDuties.push(
+      {
+        id: rowId++,
+        dutyKey: `${targetFrom}:cleaning`,
+        hallUid: "hall_mhill",
+        weekStart: targetFrom,
+        duty: "cleaning",
+        holderPeerId: "ptn-south",
+        localGroupLabel: "Group 2",
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+      {
+        id: rowId++,
+        dutyKey: `${targetWeek3}:gardening`,
+        hallUid: "hall_mhill",
+        weekStart: targetWeek3,
+        duty: "gardening",
+        holderPeerId: "westside",
+        localGroupLabel: null,
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+      {
+        id: rowId++,
+        dutyKey: `${afterWindow}:cleaning`,
+        hallUid: "hall_mhill",
+        weekStart: afterWindow,
+        duty: "cleaning",
+        holderPeerId: "mhill",
+        localGroupLabel: null,
+        rowVersion: 1,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+    );
+
+    const mock = seedBase({ hall_bridge_duties: historicalDuties });
+    const listSpy = vi.spyOn((mock.db as { system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } } }).system.hall_bridge_duties, "list");
+
+    const res = await getHallDuties(
+      makeSignedRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/hall-duties",
+        query: [
+          ["from", targetFrom],
+          ["weeks", "4"],
+        ],
+        deviceUid: "dev_pub_01",
+        accessToken: pubToken,
+        privateKey: pubKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+
+    expect(res.status).toBe(200);
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenCalledWith({
+      where: {
+        weekStart: {
+          gte: targetFrom,
+          lte: addDaysIso(targetFrom, 4 * 7 - 1),
+        },
+      },
+      orderBy: { weekStart: "asc" },
+      limit: 8,
+    });
+
+    const returnedRows = await listSpy.mock.results[0]?.value;
+    expect(returnedRows.length).toBeLessThanOrEqual(8);
+    expect(returnedRows).toHaveLength(2);
+
+    const payload = jsonBody(res);
+    expect(payload.weeks).toHaveLength(4);
+    expect(payload.weeks[0]?.weekStart).toBe(targetFrom);
+    expect(payload.weeks[0]?.cleaning?.label).toBe("Group 2");
+    expect(payload.weeks[3]?.weekStart).toBe(targetWeek3);
+    expect(payload.weeks[3]?.gardening?.label).toBe("Westside Congregation");
+  });
+
+  it("validates PUT weekStart before DB reads, skips no-op updates, deduplicates duplicate weeks, and preserves defaultHallUid fallback", async () => {
+    const thisWeek = mondayOfDate(new Date().toISOString().slice(0, 10));
+    const nextWeek = addDaysIso(thisWeek, 7);
+
+    // 1. Invalid weekStart returns 400 before querying hall_bridge_duties
+    const mockInvalid = seedBase();
+    const invalidDutiesSpy = vi.spyOn(
+      (mockInvalid.db as { system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } } }).system.hall_bridge_duties,
+      "list",
+    );
+    const badStartRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: "2026-10-14", cleaning: 1, gardening: null }], // Wednesday, not Monday
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mockInvalid.db } as never,
+    );
+    expect(badStartRes.status).toBe(400);
+    expect(invalidDutiesSpy).not.toHaveBeenCalled();
+
+    // 2. No-op update skipping, localGroupLabel-only update, duplicate weekStart deduplication, and scoped 26-week refresh with 160+ historical weeks
+    const historicalRows: Row[] = [];
+    let rowId = 2000;
+    const oldStart = addDaysIso(thisWeek, -165 * 7);
+    for (let w = 0; w < 160; w += 1) {
+      const ws = addDaysIso(oldStart, w * 7);
+      historicalRows.push(
+        {
+          id: rowId++,
+          dutyKey: `${ws}:cleaning`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2025-01-01T00:00:00.000Z",
+        },
+        {
+          id: rowId++,
+          dutyKey: `${ws}:gardening`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2025-01-01T00:00:00.000Z",
+        },
+      );
+    }
+    historicalRows.push(
+      {
+        id: 3001,
+        dutyKey: `${thisWeek}:cleaning`,
+        hallUid: "hall_mhill",
+        weekStart: thisWeek,
+        duty: "cleaning",
+        holderPeerId: "ptn-south",
+        localGroupLabel: "Group 1",
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+      {
+        id: 3002,
+        dutyKey: `${thisWeek}:gardening`,
+        hallUid: "hall_mhill",
+        weekStart: thisWeek,
+        duty: "gardening",
+        holderPeerId: "mhill",
+        localGroupLabel: null,
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+    );
+
+    const mock = seedBase({ hall_bridge_duties: historicalRows });
+    const dutiesApi = (mock.db as {
+      system: {
+        hall_bridge_duties: {
+          list: (o?: ListOpts) => Promise<Row[]>;
+          update: (id: number, patch: Record<string, unknown>) => Promise<Row>;
+          create: (data: Record<string, unknown>) => Promise<Row>;
+        };
+      };
+    }).system.hall_bridge_duties;
+    const listSpy = vi.spyOn(dutiesApi, "list");
+    const updateSpy = vi.spyOn(dutiesApi, "update");
+    const createSpy = vi.spyOn(dutiesApi, "create");
+    const enqueueSpy = vi.spyOn(hallBridgePushJob, "enqueue");
+
+    // Re-submit unchanged duties -> 0 updates, 0 creates, 0 enqueues
+    const noopRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: thisWeek, cleaning: 1, gardening: { congregationId: 1 } }],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(noopRes.status).toBe(200);
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(enqueueSpy).not.toHaveBeenCalled();
+    // Initial query used dutyKey: { in } and refresh query used 26-week range
+    expect(listSpy).toHaveBeenNthCalledWith(1, {
+      where: { dutyKey: { in: [`${thisWeek}:cleaning`, `${thisWeek}:gardening`] } },
+      limit: 2,
+    });
+    expect(listSpy).toHaveBeenNthCalledWith(2, {
+      where: {
+        weekStart: {
+          gte: thisWeek,
+          lte: addDaysIso(thisWeek, 26 * 7 - 1),
+        },
+      },
+      orderBy: { weekStart: "asc" },
+      limit: 52,
+    });
+    // Post-write response accurately includes thisWeek despite 160+ historical weeks
+    const noopBody = jsonBody(noopRes);
+    expect(noopBody.weeks[0]?.weekStart).toBe(thisWeek);
+    expect(noopBody.weeks[0]?.cleaning?.label).toBe("Group 1");
+    expect(noopBody.weeks[0]?.gardening?.label).toBe("Mhill Congregation");
+
+    // Duplicate weekStart entries: first sets Group 2 + creates nextWeek, second reverts thisWeek cleaning to Group 2 and sets nextWeek cleaning to Group 1
+    updateSpy.mockClear();
+    createSpy.mockClear();
+    enqueueSpy.mockClear();
+    const dupRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [
+            { weekStart: thisWeek, cleaning: 1, gardening: { congregationId: 1 } },
+            { weekStart: thisWeek, cleaning: 2, gardening: { congregationId: 1 } }, // localGroupLabel changed -> 1 update, 0 push
+            { weekStart: nextWeek, cleaning: 2, gardening: null },
+            { weekStart: nextWeek, cleaning: 1, gardening: null }, // final choice -> 1 create, 1 push
+          ],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(dupRes.status).toBe(200);
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueSpy).toHaveBeenCalledWith({
+      hallUid: "hall_mhill",
+      dutyKeys: [`${nextWeek}:cleaning`],
+    });
+    const dupBody = jsonBody(dupRes);
+    expect(dupBody.weeks[0]?.cleaning?.label).toBe("Group 2");
+    expect(dupBody.weeks[1]?.cleaning?.label).toBe("Group 1");
+
+    // 3. defaultHallUid fallback via limit: 1 when no active peers and no matched duties exist
+    const mockFallback = seedBase({
+      hall_bridge_peers: [],
+      hall_bridge_duties: [
+        {
+          id: 4001,
+          dutyKey: `${oldStart}:cleaning`,
+          hallUid: "hall_preserved_existing",
+          weekStart: oldStart,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2025-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    enqueueSpy.mockClear();
+    const fallbackRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: thisWeek, cleaning: 1, gardening: null }],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mockFallback.db } as never,
+    );
+    expect(fallbackRes.status).toBe(200);
+    const createdRow = mockFallback.tables.hall_bridge_duties.find(
+      (r) => r.dutyKey === `${thisWeek}:cleaning`,
+    );
+    expect(createdRow?.hallUid).toBe("hall_preserved_existing");
+    expect(enqueueSpy).toHaveBeenCalledWith({
+      hallUid: "hall_preserved_existing",
+      dutyKeys: [`${thisWeek}:cleaning`],
+    });
+  });
+
+  it("batches 60-week PUT (120 duties) into <= 7 DB waves of 25 and enqueues one hallBridgePushJob per hallUid", async () => {
+    const startWeek = mondayOfDate(new Date().toISOString().slice(0, 10));
+    const mock = seedBase();
+
+    // Instrument hall_bridge_duties and other tables to measure concurrent DB waves
+    const waves: { table: string; op: string }[][] = [];
+    let currentWave: { table: string; op: string }[] = [];
+    let pending: (() => void)[] = [];
+    let scheduled = false;
+
+    function wrapWave<T>(table: string, op: string, fn: () => Promise<T>): Promise<T> {
+      if (!scheduled) {
+        scheduled = true;
+        currentWave = [];
+        waves.push(currentWave);
+        setImmediate(() => {
+          const run = pending;
+          pending = [];
+          scheduled = false;
+          for (const cb of run) cb();
+        });
+      }
+      currentWave.push({ table, op });
+      return new Promise<T>((resolve, reject) => {
+        pending.push(() => {
+          fn().then(resolve, reject);
+        });
+      });
+    }
+
+    const rawSystem = (mock.db as { system: Record<string, Record<string, (...args: any[]) => Promise<any>>> }).system;
+    const waveSystem: Record<string, Record<string, (...args: any[]) => Promise<any>>> = {};
+    for (const [tableName, api] of Object.entries(rawSystem)) {
+      waveSystem[tableName] = {
+        list: (o?: ListOpts) => wrapWave(tableName, "list", () => api.list!(o)),
+        get: (id: number) => wrapWave(tableName, "get", () => api.get!(id)),
+        create: (d: Record<string, unknown>) => wrapWave(tableName, "create", () => api.create!(d)),
+        update: (id: number, p: Record<string, unknown>) => wrapWave(tableName, "update", () => api.update!(id, p)),
+        purge: (id: number) => wrapWave(tableName, "purge", () => api.purge!(id)),
+      };
+    }
+
+    const enqueueSpy = vi.spyOn(hallBridgePushJob, "enqueue");
+    const weeksPayload = [];
+    for (let w = 0; w < 60; w += 1) {
+      weeksPayload.push({
+        weekStart: addDaysIso(startWeek, w * 7),
+        cleaning: 1,
+        gardening: { congregationId: 1 },
+      });
+    }
+
+    const res = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({ weeks: weeksPayload }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: { system: waveSystem } } as never,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mock.tables.hall_bridge_duties).toHaveLength(120);
+
+    // Filter out auth waves (before workspace_settings initial read wave)
+    const initialReadIdx = waves.findIndex((w) =>
+      w.some((op) => op.table === "workspace_settings" && op.op === "list"),
+    );
+    expect(initialReadIdx).toBeGreaterThanOrEqual(0);
+    const routeWaves = waves.slice(initialReadIdx);
+
+    // 1 initial read wave + 5 write waves (25, 25, 25, 25, 20) + 1 refresh read wave (+1 combined auth wave from privacy-notice enforcement)
+    expect(routeWaves.length).toBeLessThanOrEqual(8);
+    const writeWaves = routeWaves.filter((w) =>
+      w.every((op) => op.table === "hall_bridge_duties" && op.op === "create"),
+    );
+    expect(writeWaves.map((w) => w.length)).toEqual([25, 25, 25, 25, 20]);
+
+    // Exactly 1 batched enqueue for the single hallUid carrying all 120 dutyKeys
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueSpy).toHaveBeenCalledWith({
+      hallUid: "hall_mhill",
+      dutyKeys: expect.arrayContaining([
+        `${startWeek}:cleaning`,
+        `${startWeek}:gardening`,
+        `${addDaysIso(startWeek, 59 * 7)}:gardening`,
+      ]),
+    });
+    const enqueuedInput = enqueueSpy.mock.calls[0]?.[0] as HallBridgePushInput;
+    expect(enqueuedInput.dutyKeys).toHaveLength(120);
+
+    // Multi-hallUid grouping: updating existing duties across two hallUids enqueues 1 job per hallUid
+    const multiHallMock = seedBase({
+      hall_bridge_duties: [
+        {
+          id: 5001,
+          dutyKey: `${startWeek}:cleaning`,
+          hallUid: "hall_alpha",
+          weekStart: startWeek,
+          duty: "cleaning",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-10-01T00:00:00.000Z",
+        },
+        {
+          id: 5002,
+          dutyKey: `${startWeek}:gardening`,
+          hallUid: "hall_beta",
+          weekStart: startWeek,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+    });
+    enqueueSpy.mockClear();
+    const multiRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: startWeek, cleaning: 1, gardening: { congregationId: 2 } }],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: multiHallMock.db } as never,
+    );
+    expect(multiRes.status).toBe(200);
+    expect(enqueueSpy).toHaveBeenCalledTimes(2);
+    expect(enqueueSpy).toHaveBeenNthCalledWith(1, {
+      hallUid: "hall_alpha",
+      dutyKeys: [`${startWeek}:cleaning`],
+    });
+    expect(enqueueSpy).toHaveBeenNthCalledWith(2, {
+      hallUid: "hall_beta",
+      dutyKeys: [`${startWeek}:gardening`],
+    });
+  });
+
+  it("hallBridgePushJob supports single dutyKey, deduplicated batched dutyKeys (3 DB reads, P HTTP POSTs), and >250 key chunking", async () => {
+    const startWeek = "2026-10-12";
+    const dutyRows: Row[] = [];
+    const allDutyKeys: string[] = [];
+    for (let w = 0; w < 130; w += 1) {
+      const ws = addDaysIso(startWeek, w * 7);
+      const cleaningKey = `${ws}:cleaning`;
+      const gardeningKey = `${ws}:gardening`;
+      allDutyKeys.push(cleaningKey, gardeningKey);
+      dutyRows.push(
+        {
+          id: 6000 + w * 2,
+          dutyKey: cleaningKey,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2026-10-12T00:00:00.000Z",
+        },
+        {
+          id: 6001 + w * 2,
+          dutyKey: gardeningKey,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-10-12T00:00:00.000Z",
+        },
+      );
+    }
+
+    const mock = seedBase({ hall_bridge_duties: dutyRows });
+    const sys = mock.system as {
+      workspace_settings: { list: (o?: ListOpts) => Promise<Row[]> };
+      hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> };
+      hall_bridge_peers: { list: (o?: ListOpts) => Promise<Row[]> };
+    };
+    const settingsSpy = vi.spyOn(sys.workspace_settings, "list");
+    const dutiesSpy = vi.spyOn(sys.hall_bridge_duties, "list");
+    const peersSpy = vi.spyOn(sys.hall_bridge_peers, "list");
+
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
+    const fetchCalls: { url: string; body: Record<string, any> }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
+      fetchCalls.push({ url, body: JSON.parse(init?.body ?? "{}") });
+      return { ok: true, status: 200 };
+    });
+
+    const runPushJob = (hallBridgePushJob as unknown as {
+      handler: (ctx: { db: unknown }, input: HallBridgePushInput) => Promise<void>;
+    }).handler;
+
+    // 1. Backward-compatible single dutyKey
+    await runPushJob({ db: mock.system }, { hallUid: "hall_mhill", dutyKey: allDutyKeys[0] });
+    expect(fetchCalls).toHaveLength(2); // 2 active peers
+    expect(fetchCalls[0]?.body.hallDuties).toHaveLength(1);
+    expect(settingsSpy.mock.calls.length + dutiesSpy.mock.calls.length + peersSpy.mock.calls.length).toBe(3);
+
+    // 2. Batched 120 dutyKeys + duplicate dutyKey -> 3 worker DB reads total (down from 360) and P=2 HTTP POSTs (down from 240)
+    settingsSpy.mockClear();
+    dutiesSpy.mockClear();
+    peersSpy.mockClear();
+    fetchCalls.length = 0;
+
+    const batch120 = allDutyKeys.slice(0, 120);
+    await runPushJob(
+      { db: mock.system },
+      { hallUid: "hall_mhill", dutyKey: batch120[0], dutyKeys: [...batch120, batch120[1]!] },
+    );
+    expect(settingsSpy).toHaveBeenCalledTimes(1);
+    expect(dutiesSpy).toHaveBeenCalledTimes(1);
+    expect(peersSpy).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[0]?.body.hallDuties).toHaveLength(120);
+    expect(fetchCalls[1]?.body.hallDuties).toHaveLength(120);
+
+    // 3. >250 dutyKeys (260 keys) -> chunked into 2 hall_bridge_duties.list queries (250 + 10) and still 1 POST per peer
+    dutiesSpy.mockClear();
+    fetchCalls.length = 0;
+
+    await runPushJob({ db: mock.system }, { hallUid: "hall_mhill", dutyKeys: allDutyKeys });
+    expect(dutiesSpy).toHaveBeenCalledTimes(2);
+    expect((dutiesSpy.mock.calls[0]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(250);
+    expect((dutiesSpy.mock.calls[1]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(10);
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[0]?.body.hallDuties).toHaveLength(260);
   });
 });

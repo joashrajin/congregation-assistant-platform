@@ -142,6 +142,7 @@ export const mobile_devices = table(
   {
     deviceUid: f.text().min(8).max(64).unique(),
     participantId: f.ref(participants),
+    pairingGrantId: f.ref(mobile_pairing_grants).optional(),
     mode: f.select(["participant", "admin"]),
     platform: f.select(["android", "web"]),
     deviceName: f.text().min(1).max(120),
@@ -162,7 +163,8 @@ export const mobile_devices = table(
   },
 )
   .index(["participantId"])
-  .index(["inboxVersionTokenHash"]);
+  .index(["inboxVersionTokenHash"])
+  .index(["pairingGrantId"], { unique: true });
 
 export const mobile_request_nonces = table(
   {
@@ -284,11 +286,13 @@ export const hall_bridge_nonces = table(
   {
     access: { read: "admin", create: false, update: false, delete: false },
   },
-).index(["peerId", "nonceHash"], { unique: true });
+)
+  .index(["peerId", "nonceHash"], { unique: true })
+  .index(["expiresAt"]);
 
 export const hall_bridge_duties = table(
   {
-    dutyKey: f.text().min(10).max(32).unique(),
+    dutyKey: f.text().min(10).max(32),
     hallUid: f.text().min(4).max(64),
     weekStart: f.text().min(10).max(10),
     duty: f.select(["cleaning", "gardening"]),
@@ -301,11 +305,14 @@ export const hall_bridge_duties = table(
   {
     access: { read: "admin", create: false, update: false, delete: false },
   },
-).index(["hallUid", "weekStart"]);
+)
+  .index(["hallUid", "dutyKey"], { unique: true })
+  .index(["hallUid", "weekStart"])
+  .index(["hallUid", "updatedAtIso"]);
 
 export const hall_bridge_cards = table(
   {
-    bridgeCardId: f.text().min(3).max(64).unique(),
+    bridgeCardId: f.text().min(3).max(64),
     hallUid: f.text().min(4).max(64),
     code: f.text().min(1).max(32),
     title: f.text().min(1).max(240),
@@ -325,12 +332,14 @@ export const hall_bridge_cards = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 )
+  .index(["hallUid", "bridgeCardId"], { unique: true })
   .index(["hallUid", "active"])
-  .index(["code"]);
+  .index(["code"])
+  .index(["hallUid", "updatedAtIso"]);
 
 export const hall_bridge_assignments = table(
   {
-    bridgeAssignmentId: f.text().min(3).max(64).unique(),
+    bridgeAssignmentId: f.text().min(3).max(64),
     hallUid: f.text().min(4).max(64),
     bridgeCardId: f.text().min(3).max(64),
     code: f.text().min(1).max(32),
@@ -356,6 +365,146 @@ export const hall_bridge_assignments = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 )
+  .index(["hallUid", "bridgeAssignmentId"], { unique: true })
   .index(["hallUid", "scheduledMonth"])
-  .index(["holderPeerId", "status"]);
+  .index(["holderPeerId", "status"])
+  .index(["hallUid", "updatedAtIso"]);
 
+// Forward-only Notice Board, Special Events, and Attendance tables
+
+export const notices = table(
+  {
+    noticeUid: f.text().min(4).max(64).unique(),
+    title: f.text().max(120).default(""),
+    body: f.text({ multiline: true }).max(4000).default(""),
+    category: f
+      .select(["general", "letters", "accounts", "schedules", "field_service"])
+      .default("general"),
+    isPinned: f.boolean().default(false),
+    isStanding: f.boolean().default(false),
+    audienceType: f
+      .select(["all", "elders", "ministerial_servants", "pioneers", "group"])
+      .default("all"),
+    audienceGroupLabel: f.text().max(60).optional(),
+    authorParticipantId: f.ref(participants).optional(),
+    authorName: f.text().min(1).max(120).default("Congregation"),
+    expiresAt: f.text().min(10).max(32).default("9999-12-31 23:59:59"),
+    turnedOffAt: f.timestamp().optional(),
+    revision: f.text().min(8).max(64),
+    createdAt: f.timestamp().defaultNow(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["turnedOffAt", "createdAt"])
+  .index(["audienceType"]);
+
+export const special_events = table(
+  {
+    eventUid: f.text().min(4).max(64).unique(),
+    eventType: f
+      .select(["assembly", "convention", "circuit-visit", "memorial", "branch-visit", "other"])
+      .default("other"),
+    label: f.text().min(1).max(190),
+    startDate: f.text().min(10).max(10),
+    endDate: f.text().min(10).max(10),
+    notes: f.text({ multiline: true }).max(2000).optional(),
+    circuitOverseerName: f.text().max(190).optional(),
+    serviceTalkTitle: f.text().max(500).optional(),
+    closingSongNumber: f.integer().optional(),
+    publicTalkTitle: f.text().max(500).optional(),
+    concludingTalkTitle: f.text().max(500).optional(),
+    weekendClosingSongNumber: f.integer().optional(),
+    cancelsMidweek: f.boolean().default(false),
+    cancelsWeekend: f.boolean().default(false),
+    createdAt: f.timestamp().defaultNow(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["startDate", "endDate"])
+  .index(["eventType"]);
+
+export const attendance_records = table(
+  {
+    recordKey: f.text().min(10).max(32).unique(),
+    weekStart: f.text().min(10).max(10),
+    kind: f.select(["midweek", "weekend"]),
+    meetingDate: f.text().min(10).max(10),
+    attendance: f.integer().optional(),
+    inPersonAttendance: f.integer().optional(),
+    onlineAttendance: f.integer().optional(),
+    skipped: f.boolean().default(false),
+    skipReason: f.text().max(240).optional(),
+    circuitVisit: f.boolean().default(false),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["weekStart"])
+  .index(["meetingDate"]);
+
+export const memorial_attendance = table(
+  {
+    year: f.integer().unique(),
+    eventDate: f.text().min(10).max(10),
+    inPersonAttendance: f.integer().optional(),
+    onlineAttendance: f.integer().optional(),
+    attendance: f.integer().optional(),
+    partakers: f.integer().optional(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+);
+
+// Forward-only Field Service Reports & S-1 Branch Report tables
+
+export const service_reports = table(
+  {
+    reportKey: f.text().min(10).max(80).unique(),
+    participantId: f.ref(participants),
+    participantUid: f.text().min(2).max(64),
+    month: f.integer(),
+    year: f.integer(),
+    sharedInMinistry: f.boolean().default(false),
+    bibleStudies: f.integer().default(0),
+    auxiliaryPioneer: f.boolean().default(false),
+    hoursTenths: f.integer().optional(),
+    creditHoursTenths: f.integer().optional(),
+    remarks: f.text({ multiline: true }).max(1000).optional(),
+    submittedBy: f.select(["self", "leader", "congregation"]).default("self"),
+    submittedByParticipantId: f.integer().optional(),
+    locked: f.boolean().default(false),
+    createdAt: f.timestamp().defaultNow(),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["year", "month"])
+  .index(["participantId", "year", "month"]);
+
+export const branch_report_submissions = table(
+  {
+    periodKey: f.text().min(7).max(7).unique(),
+    month: f.integer(),
+    year: f.integer(),
+    state: f.select(["running", "sent"]).default("running"),
+    sentAt: f.text().max(40).optional(),
+    sentReportCount: f.integer().optional(),
+    lateReportCount: f.integer().default(0),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+);

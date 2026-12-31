@@ -71,7 +71,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const cardRows = await db.system.hall_bridge_cards.list({
-    where: { bridgeCardId: row.bridgeCardId },
+    where: { hallUid: row.hallUid, bridgeCardId: row.bridgeCardId },
     limit: 1,
   });
   const cardRow = cardRows[0] ?? null;

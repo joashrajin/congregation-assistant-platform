@@ -193,6 +193,7 @@ class InstrumentedMockDb {
       "mobile_request_nonces",
       "meeting_weeks",
       "meeting_parts",
+      "special_events",
     ];
     for (const name of tableNames) {
       api[name] = this.makeTableApi(name);
@@ -664,10 +665,10 @@ describe("indexed schedule where predicates", () => {
 
     const totalRows = scheduleRows + assignmentsRows + candidatesRows;
 
-    expect(scheduleRows).toBe(346);
-    expect(assignmentsRows).toBe(29);
-    expect(candidatesRows).toBe(225);
-    expect(totalRows).toBe(600);
+    expect(scheduleRows).toBe(347);
+    expect(assignmentsRows).toBe(30);
+    expect(candidatesRows).toBe(226);
+    expect(totalRows).toBe(603);
     expect(totalRows).toBeLessThanOrEqual(650);
   });
 });
