@@ -1599,6 +1599,7 @@ export const revokeHallBridgePeer = mutation(
 
 export interface AssignHallDutyLocalGroupInput {
   dutyKey: string;
+  hallUid?: string;
   localGroupLabel: string;
 }
 
@@ -1607,6 +1608,7 @@ export const assignHallDutyLocalGroup = mutation(
   async ({ db, user }, input: AssignHallDutyLocalGroupInput) => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const dutyKey = input.dutyKey.trim();
+    const hallUid = typeof input.hallUid === "string" ? input.hallUid.trim() : "";
     const label = input.localGroupLabel.trim();
     if (dutyKey.length < 10 || dutyKey.length > 32) {
       throw new HttpError(422, "invalid_input", "Invalid duty key.");
@@ -1615,10 +1617,16 @@ export const assignHallDutyLocalGroup = mutation(
       throw new HttpError(422, "invalid_input", "Keep the group label under 60 characters.");
     }
 
-    const rows = await db.system.hall_bridge_duties.list({
-      where: { dutyKey },
-      limit: 1,
-    });
+    const rows =
+      hallUid !== ""
+        ? await db.system.hall_bridge_duties.list({
+            where: { hallUid, dutyKey },
+            limit: 1,
+          })
+        : await db.system.hall_bridge_duties.list({
+            where: { dutyKey },
+            limit: 1,
+          });
     const row = rows[0];
     if (!row) {
       throw new HttpError(404, "not_found", "Hall duty row not found.");

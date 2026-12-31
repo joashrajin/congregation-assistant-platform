@@ -87,12 +87,12 @@ export const hallBridgePushJob = job(
       }
       if (chunk.length === 0) continue;
       const rows = await db.hall_bridge_duties.list({
-        where: { dutyKey: { in: chunk } },
+        where: { hallUid, dutyKey: { in: chunk } },
         limit: chunk.length,
       });
       for (let i = 0; i < rows.length; i += 1) {
         const row = rows[i];
-        if (row) {
+        if (row && row.hallUid === hallUid) {
           hallDuties.push(serializeDutyRow(row));
         }
       }
@@ -101,11 +101,11 @@ export const hallBridgePushJob = job(
     const bridgeCardId = (input.bridgeCardId ?? "").trim();
     if (bridgeCardId !== "") {
       const rows = await db.hall_bridge_cards.list({
-        where: { bridgeCardId },
+        where: { hallUid, bridgeCardId },
         limit: 1,
       });
       const row = rows[0];
-      if (row) {
+      if (row && row.hallUid === hallUid) {
         maintenanceCards.push(serializeCardRow(row));
       }
     }
@@ -113,11 +113,11 @@ export const hallBridgePushJob = job(
     const bridgeAssignmentId = (input.bridgeAssignmentId ?? "").trim();
     if (bridgeAssignmentId !== "") {
       const rows = await db.hall_bridge_assignments.list({
-        where: { bridgeAssignmentId },
+        where: { hallUid, bridgeAssignmentId },
         limit: 1,
       });
       const row = rows[0];
-      if (row) {
+      if (row && row.hallUid === hallUid) {
         maintenanceAssignments.push(serializeAssignmentRow(row));
       }
     }

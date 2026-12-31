@@ -463,7 +463,7 @@ export async function applyBridgeBatchToDb(
     const duty: BridgeDutyKind = dutyRaw === "gardening" ? "gardening" : "cleaning";
     const dutyKey = buildDutyKey(weekStart, duty);
     const existingRows = await db.hall_bridge_duties.list({
-      where: { dutyKey },
+      where: { hallUid, dutyKey },
       limit: 1,
     });
     const existing = existingRows[0];
@@ -567,7 +567,7 @@ export async function applyBridgeBatchToDb(
     }
 
     const existingRows = await db.hall_bridge_cards.list({
-      where: { bridgeCardId },
+      where: { hallUid, bridgeCardId },
       limit: 1,
     });
     const existing = existingRows[0];
@@ -704,7 +704,7 @@ export async function applyBridgeBatchToDb(
               : "assigned";
 
     const existingRows = await db.hall_bridge_assignments.list({
-      where: { bridgeAssignmentId },
+      where: { hallUid, bridgeAssignmentId },
       limit: 1,
     });
     const existing = existingRows[0];

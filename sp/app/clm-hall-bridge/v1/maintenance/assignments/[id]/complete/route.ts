@@ -56,7 +56,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const rows = await db.system.hall_bridge_assignments.list({
-    where: { bridgeAssignmentId },
+    where: { hallUid: peer.hallUid, bridgeAssignmentId },
     limit: 1,
   });
   const row = rows[0];

@@ -329,6 +329,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
                 </div>
                 <form action={assignHallDutyLocalGroup} className="form-stack">
                   <input type="hidden" name="dutyKey" value={duty.dutyKey} />
+                  <input type="hidden" name="hallUid" value={duty.hallUid} />
                   <label className="field">
                     <span>Local group</span>
                     <input

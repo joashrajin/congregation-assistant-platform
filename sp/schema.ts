@@ -292,7 +292,7 @@ export const hall_bridge_nonces = table(
 
 export const hall_bridge_duties = table(
   {
-    dutyKey: f.text().min(10).max(32).unique(),
+    dutyKey: f.text().min(10).max(32),
     hallUid: f.text().min(4).max(64),
     weekStart: f.text().min(10).max(10),
     duty: f.select(["cleaning", "gardening"]),
@@ -306,12 +306,13 @@ export const hall_bridge_duties = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 )
+  .index(["hallUid", "dutyKey"], { unique: true })
   .index(["hallUid", "weekStart"])
   .index(["hallUid", "updatedAtIso"]);
 
 export const hall_bridge_cards = table(
   {
-    bridgeCardId: f.text().min(3).max(64).unique(),
+    bridgeCardId: f.text().min(3).max(64),
     hallUid: f.text().min(4).max(64),
     code: f.text().min(1).max(32),
     title: f.text().min(1).max(240),
@@ -331,13 +332,14 @@ export const hall_bridge_cards = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 )
+  .index(["hallUid", "bridgeCardId"], { unique: true })
   .index(["hallUid", "active"])
   .index(["code"])
   .index(["hallUid", "updatedAtIso"]);
 
 export const hall_bridge_assignments = table(
   {
-    bridgeAssignmentId: f.text().min(3).max(64).unique(),
+    bridgeAssignmentId: f.text().min(3).max(64),
     hallUid: f.text().min(4).max(64),
     bridgeCardId: f.text().min(3).max(64),
     code: f.text().min(1).max(32),
@@ -363,6 +365,7 @@ export const hall_bridge_assignments = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 )
+  .index(["hallUid", "bridgeAssignmentId"], { unique: true })
   .index(["hallUid", "scheduledMonth"])
   .index(["holderPeerId", "status"])
   .index(["hallUid", "updatedAtIso"]);
