@@ -98,7 +98,9 @@ export default async function WorkspacePage({ db }: PageProps) {
           Existing Android and iPhone/iPad Congregation Assistant apps connect directly to this
           address using one-time pairing codes.
         </p>
-        <div className="mono-box">{mobileServerUrl}</div>
+        <div className="mono-box" tabIndex={0} role="region" aria-label="Mobile API endpoint">
+          {mobileServerUrl}
+        </div>
       </section>
 
       <section className="section">
