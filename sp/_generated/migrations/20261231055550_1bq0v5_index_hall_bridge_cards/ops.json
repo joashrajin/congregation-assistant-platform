@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "20261231055550_1bq0v5_index_hall_bridge_cards",
+  "ops": [
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "active_queried",
+        "unique": false,
+        "columns": [
+          "active"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_cards",
+      "meta": {
+        "addQueried": [
+          "active"
+        ]
+      }
+    }
+  ]
+}

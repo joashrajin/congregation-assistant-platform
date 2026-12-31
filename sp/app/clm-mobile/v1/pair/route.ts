@@ -105,33 +105,47 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const inboxVersionToken = deriveInboxVersionToken(deviceUid, keys.tokenKey);
   const scopes = parseScopesJson(grant.scopesJson);
 
-  await db.system.mobile_pairing_grants.update(grant.id, { consumedAt: nowIso });
-
   const modeValue: "participant" | "admin" = modeRaw === "admin" ? "admin" : "participant";
   const platformValue: "android" | "web" = platformRaw === "web" ? "web" : "android";
 
-  const device = await db.system.mobile_devices.create({
-    deviceUid,
-    participantId: participant.id,
-    mode: modeValue,
-    platform: platformValue,
-    deviceName,
-    appVersion,
-    publicKeySpkiB64: canonicalPubKey,
-    scopesJson: JSON.stringify(scopes),
-    accessTokenHash: hashMobileSecret("mobile.access", accessToken, keys.tokenKey),
-    accessExpiresAt: accessEndIso,
-    refreshTokenHash: hashMobileSecret("mobile.refresh", refreshToken, keys.tokenKey),
-    refreshExpiresAt: MOBILE_NEVER_EXPIRES_ISO,
-    inboxVersionTokenHash: hashInboxVersionToken(inboxVersionToken, keys.tokenKey),
-    lastSeenAt: nowIso,
-    createdAt: nowIso,
-  });
+  let deviceId = 0;
+  try {
+    const device = await db.system.mobile_devices.create({
+      deviceUid,
+      participantId: participant.id,
+      pairingGrantId: grant.id,
+      mode: modeValue,
+      platform: platformValue,
+      deviceName,
+      appVersion,
+      publicKeySpkiB64: canonicalPubKey,
+      scopesJson: JSON.stringify(scopes),
+      accessTokenHash: hashMobileSecret("mobile.access", accessToken, keys.tokenKey),
+      accessExpiresAt: accessEndIso,
+      refreshTokenHash: hashMobileSecret("mobile.refresh", refreshToken, keys.tokenKey),
+      refreshExpiresAt: MOBILE_NEVER_EXPIRES_ISO,
+      inboxVersionTokenHash: hashInboxVersionToken(inboxVersionToken, keys.tokenKey),
+      lastSeenAt: nowIso,
+      createdAt: nowIso,
+    });
+    deviceId = device.id;
+  } catch (err) {
+    const raw: unknown = err;
+    if (typeof raw === "object" && raw !== null) {
+      const candidate = raw as { status?: unknown; code?: unknown };
+      if (candidate.status === 409 && candidate.code === "unique_violation") {
+        return mobileError(401, "invalid_pairing", "The pairing code is invalid or expired.");
+      }
+    }
+    throw err;
+  }
+
+  await db.system.mobile_pairing_grants.update(grant.id, { consumedAt: nowIso });
 
   await db.system.audit_events.create({
     action: "mobile.device_paired",
     targetType: "mobile_device",
-    targetId: device.id,
+    targetId: deviceId,
     outcome: "ok",
     summary: `Connected ${platformValue} ${modeValue} device paired via one-time code.`,
     createdAt: nowIso,

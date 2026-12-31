@@ -17,6 +17,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     routePath: "/clm-mobile/v1/token/refresh",
     isRefresh: true,
     skipLastSeenUpdate: true,
+    allowUnacknowledgedPrivacyNotice: true,
   });
   if (!auth.ok) {
     return auth.response!;

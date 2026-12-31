@@ -4,6 +4,7 @@ import {
   authenticateBridgeRequest,
   bridgeError,
   bridgeJson,
+  guardBridgeAssignmentMutation,
   serializeAssignmentRow,
 } from "../../../../../../../lib/hall-bridge-http";
 import { parseJsonObject } from "../../../../../../../lib/mobile-http";
@@ -55,12 +56,17 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const rows = await db.system.hall_bridge_assignments.list({
-    where: { bridgeAssignmentId },
+    where: { hallUid: peer.hallUid, bridgeAssignmentId },
     limit: 1,
   });
   const row = rows[0];
   if (!row || row.hallUid !== peer.hallUid) {
     return bridgeError(404, "not_found", "Bridge assignment not found.");
+  }
+
+  const guardError = guardBridgeAssignmentMutation(peer, row);
+  if (guardError) {
+    return guardError;
   }
 
   if (expectedVersion > 0 && row.rowVersion > expectedVersion) {

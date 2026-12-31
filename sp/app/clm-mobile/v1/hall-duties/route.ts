@@ -23,6 +23,7 @@ import {
   mobileError,
   mobileJson,
   parseJsonObject,
+  readQueryParam,
   requireMobileAuth,
 } from "../../../../lib/mobile-http";
 
@@ -185,11 +186,12 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.response!;
   }
   const device = auth.device!;
+  const query = auth.query!;
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const thisWeek = mondayOfDate(todayIso);
 
-  const fromRaw = (request.query.get("from") ?? "").trim();
+  const fromRaw = (readQueryParam(query, "from") ?? "").trim();
   let from = thisWeek;
   if (fromRaw !== "") {
     if (!isValidBridgeDate(fromRaw)) {
@@ -198,7 +200,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     from = mondayOfDate(fromRaw);
   }
 
-  const weeksRaw = (request.query.get("weeks") ?? "").trim();
+  const weeksRaw = (readQueryParam(query, "weeks") ?? "").trim();
   let weekCount = DEFAULT_HALL_DUTY_WEEKS;
   if (weeksRaw !== "") {
     if (!/^\d+$/.test(weeksRaw)) {
