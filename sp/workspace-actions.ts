@@ -40,10 +40,12 @@ import {
 import {
   chunkUids,
   decryptAndValidateMigrationBundle,
+  encryptMigrationBundle,
   hasMigrationUid,
   migrationUidKey,
   type MigrationBundleV1,
 } from "./lib/migration-bundle";
+import { buildMigrationBundleFromDb } from "./lib/migration-export";
 import { renderQrDataUri } from "./lib/qr-svg";
 import { OutboundHttpError, safeOutboundFetch } from "./lib/outbound-http";
 import { normalizeAndValidateTimezone } from "./lib/validation";
@@ -2060,5 +2062,65 @@ export const syncHallRotaLink = mutation(
     };
   },
 );
+
+export interface ExportMigrationBundleInput {
+  transferKey?: string;
+}
+
+export interface ExportMigrationBundleResult {
+  ok: true;
+  exportedAt: string;
+  envelopeJson: string;
+  transferKey: string;
+  generatedKey: boolean;
+  counts: {
+    participants: number;
+    meetingWeeks: number;
+    meetingParts: number;
+    mobileDevices: number;
+    skippedRevokedDevices: number;
+  };
+  deferredModules: { module: string; count: number }[];
+}
+
+export const exportMigrationBundle = mutation(
+  { access: "admin", rateLimit: "10/min" },
+  async ({ db, user }, input: ExportMigrationBundleInput): Promise<ExportMigrationBundleResult> => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const rawKeyInput = typeof input.transferKey === "string" ? input.transferKey.trim() : "";
+    const generatedHex = randomBytes(32).toString("hex") as string;
+    const transferKey = rawKeyInput !== "" ? rawKeyInput : generatedHex;
+    const generatedKey = rawKeyInput === "";
+
+    const { bundle, counts } = await buildMigrationBundleFromDb(db.system);
+    let envelopeJson = "";
+    try {
+      envelopeJson = encryptMigrationBundle(bundle, transferKey);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not encrypt migration bundle.";
+      throw new HttpError(400, "invalid_request", message);
+    }
+
+    await db.system.audit_events.create({
+      action: "migration.bundle_exported",
+      targetType: "congregation",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Exported clm-migration-v1 backup (${counts.participants} participants, ${counts.meetingWeeks} weeks, ${counts.meetingParts} parts, ${counts.mobileDevices} active devices; skipped ${counts.skippedRevokedDevices} revoked).`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return {
+      ok: true,
+      exportedAt: bundle.exportedAt,
+      envelopeJson,
+      transferKey,
+      generatedKey,
+      counts,
+      deferredModules: bundle.deferredModules,
+    };
+  },
+);
+
 
 

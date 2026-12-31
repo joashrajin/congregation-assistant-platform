@@ -37,7 +37,7 @@ export interface ValidatedOutboundUrl {
 export interface SafeOutboundFetchInit {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   timeoutMs?: number;
   resolveHost?: OutboundDnsResolver;
 }
@@ -413,15 +413,35 @@ export async function safeOutboundFetch(
       ? Math.min(Math.floor(requestedTimeout), MAX_TIMEOUT_MS)
       : DEFAULT_TIMEOUT_MS;
 
+  const rawBody = init?.body;
   let response: Response | null = null;
   try {
-    response = await fetch(validated.href, {
-      method: init?.method ?? "GET",
-      headers: init?.headers,
-      body: init?.body,
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    if (typeof rawBody === "string") {
+      response = await fetch(validated.href, {
+        method: init?.method ?? "GET",
+        headers: init?.headers,
+        body: rawBody,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } else if (rawBody) {
+      const copy = new Uint8Array(rawBody.byteLength);
+      copy.set(rawBody);
+      response = await fetch(validated.href, {
+        method: init?.method ?? "GET",
+        headers: init?.headers,
+        body: copy,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } else {
+      response = await fetch(validated.href, {
+        method: init?.method ?? "GET",
+        headers: init?.headers,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
   } catch (err) {
     if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
       throw new OutboundHttpError("timeout", "Outbound request timed out.");

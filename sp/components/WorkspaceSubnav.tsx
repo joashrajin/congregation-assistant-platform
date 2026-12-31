@@ -8,7 +8,8 @@ export type WorkspaceSection =
   | "reports"
   | "devices"
   | "hall"
-  | "import";
+  | "import"
+  | "export";
 
 function pillClass(section: WorkspaceSection, active: WorkspaceSection): string {
   return section === active ? "pill-link pill-link-active" : "pill-link";
@@ -40,6 +41,9 @@ export function WorkspaceSubnav({ active }: { active: WorkspaceSection }) {
       </Link>
       <Link className={pillClass("import", active)} href="/workspace/import">
         Import
+      </Link>
+      <Link className={pillClass("export", active)} href="/workspace/export">
+        Export
       </Link>
     </nav>
   );

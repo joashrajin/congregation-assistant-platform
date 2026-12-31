@@ -126,3 +126,13 @@ A future command in `clm-overseer-suite` should emit this exact envelope:
 - Include counts of modules not yet active on the destination Space (such as `web_push_subscriptions`, `field_service_reports`, `public_talks`, `territories`, `meeting_attendance`, `emergency_records`) in `deferredModules`.
 - Encrypt with a freshly generated 32-byte transfer key printed once to stdout/stderr (never persisted in WordPress options or database tables).
 - Leave the original WordPress database untouched (read-only export).
+
+## Bi-Directional Export (Spacefast -> WordPress / Spacefast)
+
+Administrators can export a congregation back out from **`/workspace/export`** (`exportMigrationBundle` in `sp/workspace-actions.ts` / `buildMigrationBundleFromDb` in `sp/lib/migration-export.ts`).
+
+- Uses the identical `clm-migration-v1` envelope (`HKDF-SHA256` with `info = "clm-migration-v1:bundle"` + `AES-256-GCM` with `aad = "clm-migration-v1|A256GCM"`).
+- Exports `sourceSite`, `participants`, `meetingWeeks`, `meetingParts`, and active `mobileDevices` only.
+- Never exports revoked devices, nonces, pairing grants, passwords, or raw access/refresh tokens.
+- Records counts of extended modules (`field_service_reports`, `meeting_attendance`, `notices`, `special_events`, `public_talks`, `territories`, `field_service_arrangements`, `group_visits`, `web_push_subscriptions`) and key-bound encrypted modules (`shepherding_calls_encrypted`, `emergency_records_encrypted`) in `deferredModules`.
+- Transfer keys are never stored on the server.

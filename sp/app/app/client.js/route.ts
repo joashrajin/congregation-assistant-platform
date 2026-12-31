@@ -1,0 +1,345 @@
+import type { RouteResponse } from "spacepress/server";
+
+export const access = "anyone";
+
+const CLIENT_JS = `"use strict";
+(function () {
+  var STORE_KEY = "clm_pwa_device_v1";
+  var statusEl = document.getElementById("status");
+  var pairView = document.getElementById("pair-view");
+  var appView = document.getElementById("app-view");
+  var tabBar = document.getElementById("tab-bar");
+  var contentEl = document.getElementById("content");
+  var pairError = document.getElementById("pair-error");
+  var appError = document.getElementById("app-error");
+  var currentTab = "home";
+
+  function b64url(bytes) {
+    var bin = "";
+    var arr = new Uint8Array(bytes);
+    for (var i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
+    return btoa(bin).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+  }
+
+  function b64std(bytes) {
+    var bin = "";
+    var arr = new Uint8Array(bytes);
+    for (var i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
+    return btoa(bin);
+  }
+
+  function fromB64url(str) {
+    var pad = str.replace(/-/g, "+").replace(/_/g, "/");
+    while (pad.length % 4) pad += "=";
+    var bin = atob(pad);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function sha256Hex(text) {
+    var data = new TextEncoder().encode(text);
+    var digest = await crypto.subtle.digest("SHA-256", data);
+    var arr = new Uint8Array(digest);
+    var hex = "";
+    for (var i = 0; i < arr.length; i += 1) hex += arr[i].toString(16).padStart(2, "0");
+    return hex;
+  }
+
+  function loadDevice() {
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saveDevice(d) {
+    localStorage.setItem(STORE_KEY, JSON.stringify(d));
+  }
+
+  function clearDevice() {
+    localStorage.removeItem(STORE_KEY);
+  }
+
+  function showErr(el, msg) {
+    el.textContent = msg || "";
+    el.classList.toggle("hidden", !msg);
+  }
+
+  function clearChildren(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function addHeading(text) {
+    var h = document.createElement("h2");
+    h.textContent = text;
+    contentEl.appendChild(h);
+  }
+
+  function addItem(title, meta) {
+    var div = document.createElement("div");
+    div.className = "item";
+    var strong = document.createElement("div");
+    strong.style.fontWeight = "600";
+    strong.textContent = title;
+    div.appendChild(strong);
+    if (meta) {
+      var p = document.createElement("div");
+      p.className = "muted";
+      p.style.margin = "2px 0 0";
+      p.textContent = meta;
+      div.appendChild(p);
+    }
+    contentEl.appendChild(div);
+  }
+
+  function derInt(raw) {
+    var i = 0;
+    while (i < raw.length - 1 && raw[i] === 0) i += 1;
+    var trimmed = raw.slice(i);
+    if (trimmed[0] & 0x80) {
+      var padded = new Uint8Array(trimmed.length + 1);
+      padded[0] = 0;
+      padded.set(trimmed, 1);
+      return padded;
+    }
+    return trimmed;
+  }
+
+  function p1363ToDer(p1363) {
+    var arr = new Uint8Array(p1363);
+    if (arr.length !== 64) return arr;
+    var r = derInt(arr.slice(0, 32));
+    var s = derInt(arr.slice(32, 64));
+    var totalLen = 2 + r.length + 2 + s.length;
+    var out = new Uint8Array(2 + totalLen);
+    var pos = 0;
+    out[pos++] = 0x30;
+    out[pos++] = totalLen;
+    out[pos++] = 0x02;
+    out[pos++] = r.length;
+    out.set(r, pos);
+    pos += r.length;
+    out[pos++] = 0x02;
+    out[pos++] = s.length;
+    out.set(s, pos);
+    return out;
+  }
+
+  async function signedFetch(method, routePath, bodyText) {
+    var dev = loadDevice();
+    if (!dev) throw new Error("Device not paired.");
+    var privKey = await crypto.subtle.importKey(
+      "pkcs8",
+      fromB64url(dev.privateKeyPkcs8),
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["sign"]
+    );
+    var ts = String(Math.floor(Date.now() / 1000));
+    var nonceBytes = new Uint8Array(12);
+    crypto.getRandomValues(nonceBytes);
+    var nonce = b64url(nonceBytes);
+    var body = bodyText || "";
+    var bodyHash = await sha256Hex(body);
+    var tokenHash = await sha256Hex(dev.accessToken);
+    var canonical = [
+      "CLM-MOBILE-V1",
+      method.toUpperCase(),
+      routePath,
+      "{}",
+      bodyHash,
+      ts,
+      nonce,
+      tokenHash,
+    ].join("\\n");
+    var sigRaw = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      privKey,
+      new TextEncoder().encode(canonical)
+    );
+    var sigDer = p1363ToDer(sigRaw);
+    var headers = {
+      authorization: "Bearer " + dev.accessToken,
+      "x-clm-device-id": dev.deviceId,
+      "x-clm-timestamp": ts,
+      "x-clm-nonce": nonce,
+      "x-clm-signature": b64url(sigDer),
+    };
+    if (body) headers["content-type"] = "application/json";
+    var res = await fetch(routePath, { method: method, headers: headers, body: body || undefined });
+    var json = await res.json().catch(function () { return {}; });
+    if (!res.ok) {
+      throw new Error(json.message || ("HTTP " + res.status));
+    }
+    return json;
+  }
+
+  async function renderTab(tab) {
+    currentTab = tab;
+    var btns = tabBar.querySelectorAll("button");
+    for (var i = 0; i < btns.length; i += 1) {
+      btns[i].classList.toggle("active", btns[i].getAttribute("data-tab") === tab);
+    }
+    showErr(appError, "");
+    clearChildren(contentEl);
+    addHeading("Loading...");
+    try {
+      if (tab === "home") {
+        var me = await signedFetch("GET", "/clm-mobile/v1/me");
+        clearChildren(contentEl);
+        var displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
+        addHeading(displayName);
+        addItem("Mode", me.mode || "participant");
+        var firstGroup = me.groupLeader && me.groupLeader.groups && me.groupLeader.groups[0] ? me.groupLeader.groups[0].label : "";
+        if (firstGroup) {
+          addItem("Group", firstGroup);
+        }
+        statusEl.textContent = "Paired as " + displayName;
+      } else if (tab === "schedule") {
+        var data = await signedFetch("GET", "/clm-mobile/v1/assignments");
+        clearChildren(contentEl);
+        addHeading("My Assignments");
+        var list = data.assignments || [];
+        if (list.length === 0) addItem("No upcoming parts", "Check back after the next schedule update.");
+        for (var j = 0; j < list.length; j += 1) {
+          var item = list[j];
+          var meta = [item.meetingDate || item.date || "", item.roleLabel || ""].filter(Boolean).join(" • ");
+          addItem(item.title || "Assignment", meta);
+        }
+      } else if (tab === "notices") {
+        var msgs = await signedFetch("GET", "/clm-mobile/v1/messages");
+        clearChildren(contentEl);
+        addHeading("Notice Board");
+        var notices = msgs.messages || [];
+        if (notices.length === 0) addItem("No active notices", "");
+        for (var k = 0; k < notices.length; k += 1) {
+          addItem(notices[k].title || "Notice", notices[k].body || "");
+        }
+      } else if (tab === "reports") {
+        var rep = await signedFetch("GET", "/clm-mobile/v1/reports");
+        clearChildren(contentEl);
+        addHeading("Field Service Reports");
+        var selfPerson = rep.people && rep.people[0] ? rep.people[0] : null;
+        var months = selfPerson && selfPerson.reports ? selfPerson.reports : (rep.months || []);
+        if (months.length === 0) addItem("No open report months", "");
+        for (var m = 0; m < months.length; m += 1) {
+          var row = months[m];
+          var mLabel = row.label || (row.year + "-" + String(row.month).padStart(2, "0"));
+          var mStatus = row.report ? "Submitted" : (row.due ? "Due now" : "Not submitted yet");
+          addItem(mLabel, mStatus);
+        }
+      } else if (tab === "hall") {
+        var hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties");
+        clearChildren(contentEl);
+        addHeading("Shared Hall Duties");
+        var weeks = hall.weeks || [];
+        if (weeks.length === 0) addItem("No duties scheduled", "");
+        for (var w = 0; w < weeks.length; w += 1) {
+          var c = weeks[w].cleaning;
+          var g = weeks[w].gardening;
+          var cLabel = c && typeof c === "object" ? (c.label || "-") : (c || "-");
+          var gLabel = g && typeof g === "object" ? (g.label || "-") : (g || "-");
+          addItem(weeks[w].weekStart || "Week", "Cleaning: " + cLabel + " | Gardening: " + gLabel);
+        }
+      }
+    } catch (err) {
+      clearChildren(contentEl);
+      addHeading("Could not load");
+      showErr(appError, err && err.message ? err.message : "Request failed.");
+    }
+  }
+
+  function updateView() {
+    var paired = Boolean(loadDevice());
+    pairView.classList.toggle("hidden", paired);
+    appView.classList.toggle("hidden", !paired);
+    tabBar.classList.toggle("hidden", !paired);
+    if (paired) renderTab(currentTab);
+  }
+
+  document.getElementById("pair-btn").addEventListener("click", async function () {
+    showErr(pairError, "");
+    var code = document.getElementById("pair-code").value.trim();
+    var modeEl = document.getElementById("pair-mode");
+    var mode = modeEl && modeEl.value === "admin" ? "admin" : "participant";
+    var deviceName = document.getElementById("device-name").value.trim() || "Web Companion";
+    if (!code) {
+      showErr(pairError, "Enter a pairing code first.");
+      return;
+    }
+    try {
+      var kp = await crypto.subtle.generateKey(
+        { name: "ECDSA", namedCurve: "P-256" },
+        true,
+        ["sign", "verify"]
+      );
+      var spki = await crypto.subtle.exportKey("spki", kp.publicKey);
+      var pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
+      var res = await fetch("/clm-mobile/v1/pair", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          pairingCode: code,
+          pairingVersion: 2,
+          mode: mode,
+          publicKey: b64std(spki),
+          deviceName: deviceName,
+          platform: "web",
+          appVersion: "pwa-1.0",
+        }),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.message || ("Pairing failed (HTTP " + res.status + ")"));
+      saveDevice({
+        deviceId: data.deviceId,
+        accessToken: data.accessToken,
+        privateKeyPkcs8: b64url(pkcs8),
+      });
+      updateView();
+    } catch (err) {
+      showErr(pairError, err && err.message ? err.message : "Pairing failed.");
+    }
+  });
+
+  document.getElementById("refresh-btn").addEventListener("click", function () {
+    renderTab(currentTab);
+  });
+
+  document.getElementById("disconnect-btn").addEventListener("click", async function () {
+    try {
+      await signedFetch("POST", "/clm-mobile/v1/disconnect", "{}");
+    } catch (e) {
+      // Clear local key material even if offline.
+    }
+    clearDevice();
+    statusEl.textContent = "Disconnected.";
+    updateView();
+  });
+
+  tabBar.addEventListener("click", function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest("button[data-tab]") : null;
+    if (btn) renderTab(btn.getAttribute("data-tab"));
+  });
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/app/sw.js", { scope: "/app" }).catch(function () {});
+  }
+
+  updateView();
+})();
+`;
+
+export async function GET(): Promise<RouteResponse> {
+  return {
+    status: 200,
+    headers: {
+      "content-type": "application/javascript; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+    body: CLIENT_JS,
+  };
+}
