@@ -99,6 +99,8 @@ describe("WorkspaceSubnav", () => {
   const sections: Array<{ active: WorkspaceSection; href: string; label: string }> = [
     { active: "people", href: "/workspace", label: "People &amp; settings" },
     { active: "schedule", href: "/workspace/schedule", label: "Schedule" },
+    { active: "notices", href: "/workspace/notices", label: "Notices &amp; events" },
+    { active: "attendance", href: "/workspace/attendance", label: "Attendance" },
     { active: "devices", href: "/workspace/devices", label: "Mobile devices" },
     { active: "hall", href: "/workspace/hall", label: "Shared hall" },
     { active: "import", href: "/workspace/import", label: "Import" },
@@ -121,10 +123,12 @@ describe("WorkspaceSubnav", () => {
     },
   );
 
-  it("is used by all five workspace pages without duplicated inline nav blocks", () => {
+  it("is used by all seven workspace pages without duplicated inline nav blocks", () => {
     const pages: Array<{ file: string; active: WorkspaceSection }> = [
       { file: "sp/app/workspace/page.tsx", active: "people" },
       { file: "sp/app/workspace/schedule/page.tsx", active: "schedule" },
+      { file: "sp/app/workspace/notices/page.tsx", active: "notices" },
+      { file: "sp/app/workspace/attendance/page.tsx", active: "attendance" },
       { file: "sp/app/workspace/devices/page.tsx", active: "devices" },
       { file: "sp/app/workspace/hall/page.tsx", active: "hall" },
       { file: "sp/app/workspace/import/page.tsx", active: "import" },

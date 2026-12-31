@@ -1,10 +1,19 @@
 import { Link } from "spacepress/app";
 
-export type WorkspaceSection = "people" | "schedule" | "devices" | "hall" | "import";
+export type WorkspaceSection =
+  | "people"
+  | "schedule"
+  | "notices"
+  | "attendance"
+  | "devices"
+  | "hall"
+  | "import";
 
 export type WorkspaceHref =
   | "/workspace"
   | "/workspace/schedule"
+  | "/workspace/notices"
+  | "/workspace/attendance"
   | "/workspace/devices"
   | "/workspace/hall"
   | "/workspace/import";
@@ -21,6 +30,12 @@ export function WorkspaceSubnav({ active }: { active: WorkspaceSection }) {
       </Link>
       <Link className={pillClass("schedule", active)} href="/workspace/schedule">
         Schedule
+      </Link>
+      <Link className={pillClass("notices", active)} href="/workspace/notices">
+        Notices &amp; events
+      </Link>
+      <Link className={pillClass("attendance", active)} href="/workspace/attendance">
+        Attendance
       </Link>
       <Link className={pillClass("devices", active)} href="/workspace/devices">
         Mobile devices
