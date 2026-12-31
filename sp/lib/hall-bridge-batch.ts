@@ -1,0 +1,423 @@
+import type { SystemDb } from "spacepress/server";
+import {
+  buildDutyKey,
+  isValidAssignmentStatus,
+  isValidBridgeDate,
+  isValidBridgeId,
+  isValidBridgeMonth,
+  isValidPeerId,
+  mergeChecklistStates,
+  sanitizeChecklistState,
+  serializeAssignmentRow,
+  serializeCardRow,
+  serializeDutyRow,
+  type BridgeDutyKind,
+} from "./hall-bridge";
+
+export type BridgeBatchMode = "pull" | "push";
+
+export interface BridgeBatchPayload {
+  hallDuties?: unknown;
+  maintenanceCards?: unknown;
+  maintenanceAssignments?: unknown;
+}
+
+export interface BridgeBatchOptions {
+  mode: BridgeBatchMode;
+}
+
+export interface BridgeSyncConflict {
+  resource: "hallDuties" | "maintenanceCards" | "maintenanceAssignments";
+  key: string;
+  current: unknown;
+}
+
+export interface BridgeBatchResult {
+  applied: number;
+  skipped: number;
+  conflicts: BridgeSyncConflict[];
+}
+
+export async function applyBridgeBatch(
+  db: SystemDb,
+  hallUid: string,
+  payload: BridgeBatchPayload,
+  options: BridgeBatchOptions,
+): Promise<BridgeBatchResult> {
+  const isPush = options.mode === "push";
+  const defaultRowVersion = isPush ? 0 : 1;
+  const dutiesInput: unknown[] = Array.isArray(payload.hallDuties)
+    ? (payload.hallDuties as unknown[])
+    : [];
+  const cardsInput: unknown[] = Array.isArray(payload.maintenanceCards)
+    ? (payload.maintenanceCards as unknown[])
+    : [];
+  const assignmentsInput: unknown[] = Array.isArray(payload.maintenanceAssignments)
+    ? (payload.maintenanceAssignments as unknown[])
+    : [];
+
+  let applied = 0;
+  let skipped = 0;
+  const conflicts: BridgeSyncConflict[] = [];
+
+  for (let i = 0; i < dutiesInput.length; i += 1) {
+    const raw = dutiesInput[i];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      skipped += 1;
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const weekStart = typeof item.weekStart === "string" ? item.weekStart.trim() : "";
+    const dutyRaw = typeof item.duty === "string" ? item.duty.trim() : "";
+    const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+    const rowVersion =
+      typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : defaultRowVersion;
+    const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+    let updatedAt = updatedAtRaw;
+    if (updatedAt === "" && !isPush) {
+      updatedAt = new Date().toISOString();
+    }
+
+    if (
+      !isValidBridgeDate(weekStart) ||
+      (dutyRaw !== "cleaning" && dutyRaw !== "gardening") ||
+      !isValidPeerId(holderPeerId) ||
+      rowVersion < 1 ||
+      updatedAt === ""
+    ) {
+      skipped += 1;
+      continue;
+    }
+    const duty: BridgeDutyKind = dutyRaw === "gardening" ? "gardening" : "cleaning";
+    const dutyKey = buildDutyKey(weekStart, duty);
+    const existingRows = await db.hall_bridge_duties.list({
+      where: { dutyKey },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    if (existing) {
+      if (isPush) {
+        if (rowVersion === existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (rowVersion < existing.rowVersion) {
+          conflicts.push({
+            resource: "hallDuties",
+            key: dutyKey,
+            current: serializeDutyRow(existing),
+          });
+          continue;
+        }
+      } else {
+        if (rowVersion < existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (
+          rowVersion === existing.rowVersion &&
+          existing.holderPeerId === holderPeerId &&
+          existing.updatedAtIso >= updatedAt
+        ) {
+          skipped += 1;
+          continue;
+        }
+      }
+      await db.hall_bridge_duties.update(existing.id, {
+        holderPeerId,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    } else {
+      await db.hall_bridge_duties.create({
+        dutyKey,
+        hallUid,
+        weekStart,
+        duty,
+        holderPeerId,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    }
+    applied += 1;
+  }
+
+  for (let i = 0; i < cardsInput.length; i += 1) {
+    const raw = cardsInput[i];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      skipped += 1;
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const bridgeCardId = typeof item.bridgeCardId === "string" ? item.bridgeCardId.trim() : "";
+    const code = typeof item.code === "string" ? item.code.trim() : "";
+    const title = typeof item.title === "string" ? item.title.trim() : "";
+    const category =
+      typeof item.category === "string" && item.category.trim() !== ""
+        ? item.category.trim()
+        : "general";
+    const frequencyMonths =
+      typeof item.frequencyMonths === "number" && item.frequencyMonths >= 1
+        ? Math.floor(item.frequencyMonths)
+        : 12;
+    const scheduledMonths: unknown[] = Array.isArray(item.scheduledMonths)
+      ? (item.scheduledMonths as unknown[])
+      : [];
+    const isHighRisk = item.isHighRisk === true;
+    const defaultHolderPeerId =
+      typeof item.defaultHolderPeerId === "string" ? item.defaultHolderPeerId.trim() : "";
+    const reminders: unknown[] = Array.isArray(item.reminders)
+      ? (item.reminders as unknown[])
+      : [];
+    const checklist: unknown[] = Array.isArray(item.checklist)
+      ? (item.checklist as unknown[])
+      : [];
+    const active = item.active !== false;
+    const sortOrder = typeof item.sortOrder === "number" ? Math.floor(item.sortOrder) : 0;
+    const rowVersion =
+      typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : defaultRowVersion;
+    const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+    let updatedAt = updatedAtRaw;
+    if (updatedAt === "" && !isPush) {
+      updatedAt = new Date().toISOString();
+    }
+
+    if (
+      !isValidBridgeId(bridgeCardId) ||
+      code === "" ||
+      title === "" ||
+      !isValidPeerId(defaultHolderPeerId) ||
+      rowVersion < 1 ||
+      updatedAt === ""
+    ) {
+      skipped += 1;
+      continue;
+    }
+
+    const existingRows = await db.hall_bridge_cards.list({
+      where: { bridgeCardId },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    if (existing) {
+      if (isPush) {
+        if (rowVersion === existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (rowVersion < existing.rowVersion) {
+          conflicts.push({
+            resource: "maintenanceCards",
+            key: bridgeCardId,
+            current: serializeCardRow(existing),
+          });
+          continue;
+        }
+      } else if (rowVersion <= existing.rowVersion) {
+        skipped += 1;
+        continue;
+      }
+      await db.hall_bridge_cards.update(existing.id, {
+        code,
+        title,
+        category,
+        frequencyMonths,
+        scheduledMonthsJson: JSON.stringify(scheduledMonths),
+        isHighRisk,
+        defaultHolderPeerId,
+        remindersJson: JSON.stringify(reminders),
+        checklistJson: JSON.stringify(checklist),
+        active,
+        sortOrder,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    } else {
+      await db.hall_bridge_cards.create({
+        bridgeCardId,
+        hallUid,
+        code,
+        title,
+        category,
+        frequencyMonths,
+        scheduledMonthsJson: JSON.stringify(scheduledMonths),
+        isHighRisk,
+        defaultHolderPeerId,
+        remindersJson: JSON.stringify(reminders),
+        checklistJson: JSON.stringify(checklist),
+        active,
+        sortOrder,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    }
+    applied += 1;
+  }
+
+  for (let i = 0; i < assignmentsInput.length; i += 1) {
+    const raw = assignmentsInput[i];
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      skipped += 1;
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const bridgeAssignmentId =
+      typeof item.bridgeAssignmentId === "string" ? item.bridgeAssignmentId.trim() : "";
+    const bridgeCardId = typeof item.bridgeCardId === "string" ? item.bridgeCardId.trim() : "";
+    const code = typeof item.code === "string" ? item.code.trim() : "";
+    const scheduledMonth =
+      typeof item.scheduledMonth === "string" ? item.scheduledMonth.trim() : "";
+    const dueDate =
+      typeof item.dueDate === "string" && isValidBridgeDate(item.dueDate.trim())
+        ? item.dueDate.trim()
+        : null;
+    const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+    const previousHolderPeerId =
+      typeof item.previousHolderPeerId === "string" &&
+      isValidPeerId(item.previousHolderPeerId.trim())
+        ? item.previousHolderPeerId.trim()
+        : null;
+    const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
+    const incomingState = sanitizeChecklistState(item.checklistState);
+    const completedDate =
+      typeof item.completedDate === "string" && isValidBridgeDate(item.completedDate.trim())
+        ? item.completedDate.trim()
+        : null;
+    const durationMinutes =
+      typeof item.durationMinutes === "number" && item.durationMinutes >= 0
+        ? Math.floor(item.durationMinutes)
+        : null;
+    const volunteerCount =
+      typeof item.volunteerCount === "number" && item.volunteerCount >= 0
+        ? Math.floor(item.volunteerCount)
+        : null;
+    const repairNotes =
+      typeof item.repairNotes === "string" ? item.repairNotes.slice(0, 4000) : "";
+    const completedAt =
+      typeof item.completedAt === "string" && item.completedAt.trim() !== ""
+        ? item.completedAt.trim()
+        : null;
+    const recordedAt =
+      typeof item.recordedAt === "string" && item.recordedAt.trim() !== ""
+        ? item.recordedAt.trim()
+        : null;
+    const rowVersion =
+      typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : defaultRowVersion;
+    const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+    let updatedAt = updatedAtRaw;
+    if (updatedAt === "" && !isPush) {
+      updatedAt = new Date().toISOString();
+    }
+
+    if (
+      !isValidBridgeId(bridgeAssignmentId) ||
+      !isValidBridgeId(bridgeCardId) ||
+      code === "" ||
+      !isValidBridgeMonth(scheduledMonth) ||
+      !isValidPeerId(holderPeerId) ||
+      !isValidAssignmentStatus(statusRaw) ||
+      rowVersion < 1 ||
+      updatedAt === ""
+    ) {
+      skipped += 1;
+      continue;
+    }
+
+    const assignmentStatus:
+      | "assigned"
+      | "in_progress"
+      | "completed"
+      | "recorded"
+      | "cancelled" =
+      statusRaw === "in_progress"
+        ? "in_progress"
+        : statusRaw === "completed"
+          ? "completed"
+          : statusRaw === "recorded"
+            ? "recorded"
+            : statusRaw === "cancelled"
+              ? "cancelled"
+              : "assigned";
+
+    const existingRows = await db.hall_bridge_assignments.list({
+      where: { bridgeAssignmentId },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    if (existing) {
+      if (isPush) {
+        if (rowVersion === existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (rowVersion < existing.rowVersion) {
+          conflicts.push({
+            resource: "maintenanceAssignments",
+            key: bridgeAssignmentId,
+            current: serializeAssignmentRow(existing),
+          });
+          continue;
+        }
+      } else if (rowVersion <= existing.rowVersion) {
+        skipped += 1;
+        continue;
+      }
+      let existingStateRaw: unknown = {};
+      try {
+        existingStateRaw = JSON.parse(existing.checklistStateJson);
+      } catch {
+        existingStateRaw = {};
+      }
+      const mergedState = mergeChecklistStates(
+        sanitizeChecklistState(existingStateRaw),
+        incomingState,
+      );
+      await db.hall_bridge_assignments.update(existing.id, {
+        bridgeCardId,
+        code,
+        scheduledMonth,
+        dueDate,
+        holderPeerId,
+        previousHolderPeerId:
+          previousHolderPeerId ??
+          (existing.holderPeerId !== holderPeerId
+            ? existing.holderPeerId
+            : existing.previousHolderPeerId),
+        status: assignmentStatus,
+        checklistStateJson: JSON.stringify(mergedState),
+        completedDate,
+        durationMinutes,
+        volunteerCount,
+        repairNotes,
+        completedAtIso: completedAt,
+        recordedAtIso: recordedAt,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    } else {
+      await db.hall_bridge_assignments.create({
+        bridgeAssignmentId,
+        hallUid,
+        bridgeCardId,
+        code,
+        scheduledMonth,
+        dueDate,
+        holderPeerId,
+        previousHolderPeerId,
+        status: assignmentStatus,
+        checklistStateJson: JSON.stringify(incomingState),
+        completedDate,
+        durationMinutes,
+        volunteerCount,
+        repairNotes,
+        completedAtIso: completedAt,
+        recordedAtIso: recordedAt,
+        rowVersion,
+        updatedAtIso: updatedAt,
+      });
+    }
+    applied += 1;
+  }
+
+  return { applied, skipped, conflicts };
+}

@@ -1,5 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { applyBridgeBatchToDb } from "../../../../../lib/hall-bridge-client";
+import { applyBridgeBatch } from "../../../../../lib/hall-bridge-batch";
 import {
   authenticateBridgeRequest,
   bridgeError,
@@ -33,19 +33,15 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return bridgeError(403, "clm_bridge_hall_mismatch", "hallUid does not match this peer link.");
   }
 
-  const result = await applyBridgeBatchToDb(
+  const result = await applyBridgeBatch(
     db.system,
     peer.hallUid,
     {
-      hallDuties: Array.isArray(body.hallDuties) ? (body.hallDuties as unknown[]) : [],
-      maintenanceCards: Array.isArray(body.maintenanceCards)
-        ? (body.maintenanceCards as unknown[])
-        : [],
-      maintenanceAssignments: Array.isArray(body.maintenanceAssignments)
-        ? (body.maintenanceAssignments as unknown[])
-        : [],
+      hallDuties: body.hallDuties,
+      maintenanceCards: body.maintenanceCards,
+      maintenanceAssignments: body.maintenanceAssignments,
     },
-    { trackConflicts: true },
+    { mode: "push" },
   );
 
   const watermark =
