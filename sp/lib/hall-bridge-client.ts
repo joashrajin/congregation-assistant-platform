@@ -347,22 +347,18 @@ export async function applyBridgeBatchToDb(
     const code = typeof item.code === "string" ? item.code.trim() : "";
     const scheduledMonth =
       typeof item.scheduledMonth === "string" ? item.scheduledMonth.trim() : "";
-    const dueDate =
-      typeof item.dueDate === "string" && isValidBridgeDate(item.dueDate.trim())
-        ? item.dueDate.trim()
-        : null;
+    const rawDueDate = typeof item.dueDate === "string" ? item.dueDate.trim() : "";
+    const dueDate = rawDueDate !== "" && isValidBridgeDate(rawDueDate) ? rawDueDate : null;
     const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+    const rawPrevHolder =
+      typeof item.previousHolderPeerId === "string" ? item.previousHolderPeerId.trim() : "";
     const previousHolderPeerId =
-      typeof item.previousHolderPeerId === "string" &&
-      isValidPeerId(item.previousHolderPeerId.trim())
-        ? item.previousHolderPeerId.trim()
-        : null;
+      rawPrevHolder !== "" && isValidPeerId(rawPrevHolder) ? rawPrevHolder : null;
     const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
     const incomingState = sanitizeChecklistState(item.checklistState);
+    const rawCompletedDate = typeof item.completedDate === "string" ? item.completedDate.trim() : "";
     const completedDate =
-      typeof item.completedDate === "string" && isValidBridgeDate(item.completedDate.trim())
-        ? item.completedDate.trim()
-        : null;
+      rawCompletedDate !== "" && isValidBridgeDate(rawCompletedDate) ? rawCompletedDate : null;
     const durationMinutes =
       typeof item.durationMinutes === "number" && item.durationMinutes >= 0
         ? Math.floor(item.durationMinutes)
@@ -373,14 +369,10 @@ export async function applyBridgeBatchToDb(
         : null;
     const repairNotes =
       typeof item.repairNotes === "string" ? item.repairNotes.slice(0, 4000) : "";
-    const completedAt =
-      typeof item.completedAt === "string" && item.completedAt.trim() !== ""
-        ? item.completedAt.trim()
-        : null;
-    const recordedAt =
-      typeof item.recordedAt === "string" && item.recordedAt.trim() !== ""
-        ? item.recordedAt.trim()
-        : null;
+    const rawCompletedAt = typeof item.completedAt === "string" ? item.completedAt.trim() : "";
+    const completedAt = rawCompletedAt !== "" ? rawCompletedAt : null;
+    const rawRecordedAt = typeof item.recordedAt === "string" ? item.recordedAt.trim() : "";
+    const recordedAt = rawRecordedAt !== "" ? rawRecordedAt : null;
     const rowVersion = typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : (trackConflicts ? 0 : 1);
     const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
     const updatedAt = updatedAtRaw !== "" ? updatedAtRaw : (trackConflicts ? "" : new Date().toISOString());
