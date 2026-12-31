@@ -1,0 +1,24 @@
+import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import { mobileError, mobileJson, requireMobileAuth } from "../../../../../../lib/mobile-http";
+import { canManagePublicTalks } from "../../../../../../lib/mobile-ministry";
+
+export const access = "anyone";
+
+export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
+  const id = (request.params.id ?? "").trim();
+  const auth = await requireMobileAuth(request, db, {
+    method: "POST",
+    routePath: `/clm-mobile/v1/public-talks/${id}/delete`,
+    requiredScopes: ["schedule:read"],
+  });
+  if (!auth.ok) return auth.response!;
+  const device = auth.device!;
+  if (!canManagePublicTalks(device.mode, device.participantRoleKind)) {
+    return mobileError(403, "forbidden", "Deleting public talks requires authorization.");
+  }
+  const rows = await db.system.public_talks.list({ where: { talkUid: id }, limit: 1 });
+  if (rows[0]) {
+    await db.system.public_talks.purge(rows[0].id);
+  }
+  return mobileJson(200, { deleted: true, id });
+}
