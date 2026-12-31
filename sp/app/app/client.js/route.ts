@@ -16,6 +16,8 @@ const CLIENT_JS = `"use strict";
   var currentScheduleView = "mine";
   var currentLookupView = "talks";
   var currentMe = null;
+  var renderSeq = 0;
+  var activeAbortController = null;
 
   function b64url(bytes) {
     var bin = "";
@@ -123,7 +125,8 @@ const CLIENT_JS = `"use strict";
         btn.type = "button";
         var isActive = entry.key === activeKey;
         btn.className = isActive ? "active" : "";
-        btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", isActive ? "true" : "false");
         btn.textContent = entry.label;
         btn.addEventListener("click", function () {
           onSelect(entry.key);
@@ -145,6 +148,55 @@ const CLIENT_JS = `"use strict";
       return "Network error. Check your connection and try again.";
     }
     return err && err.message ? err.message : "Request failed.";
+  }
+
+  function resetLocalSession(statusText) {
+    renderSeq += 1;
+    if (activeAbortController) {
+      try { activeAbortController.abort(); } catch (e) {}
+      activeAbortController = null;
+    }
+    currentMe = null;
+    currentTab = "home";
+    currentScheduleView = "mine";
+    currentLookupView = "talks";
+    clearDevice();
+    if (statusText) {
+      statusEl.textContent = statusText;
+    }
+  }
+
+  function handleUnauthorized(err) {
+    var msg = friendlyErrorMessage(err);
+    resetLocalSession(msg);
+    clearChildren(contentEl);
+    showErr(appError, "");
+    updateView();
+    showErr(pairError, msg);
+  }
+
+  function canonicalQueryFromRoute(routePath) {
+    var qIdx = routePath.indexOf("?");
+    if (qIdx < 0) {
+      return { pathname: routePath, canonicalQuery: "{}" };
+    }
+    var pathname = routePath.slice(0, qIdx);
+    var rawQuery = routePath.slice(qIdx + 1);
+    if (!rawQuery) {
+      return { pathname: pathname, canonicalQuery: "{}" };
+    }
+    var params = new URLSearchParams(rawQuery);
+    var keys = [];
+    params.forEach(function (_val, key) {
+      if (keys.indexOf(key) === -1) keys.push(key);
+    });
+    keys.sort();
+    var parts = [];
+    for (var i = 0; i < keys.length; i += 1) {
+      var k = keys[i];
+      parts.push(JSON.stringify(k) + ":" + JSON.stringify(params.get(k) || ""));
+    }
+    return { pathname: pathname, canonicalQuery: "{" + parts.join(",") + "}" };
   }
 
   function derInt(raw) {
@@ -180,7 +232,7 @@ const CLIENT_JS = `"use strict";
     return out;
   }
 
-  async function signedFetch(method, routePath, bodyText) {
+  async function signedFetch(method, routePath, bodyText, signal) {
     var dev = loadDevice();
     if (!dev) throw new Error("Device not paired.");
     var privKey = await crypto.subtle.importKey(
@@ -197,11 +249,12 @@ const CLIENT_JS = `"use strict";
     var body = bodyText || "";
     var bodyHash = await sha256Hex(body);
     var tokenHash = await sha256Hex(dev.accessToken);
+    var parsedRoute = canonicalQueryFromRoute(routePath);
     var canonical = [
       "CLM-MOBILE-V1",
       method.toUpperCase(),
-      routePath,
-      "{}",
+      parsedRoute.pathname,
+      parsedRoute.canonicalQuery,
       bodyHash,
       ts,
       nonce,
@@ -221,7 +274,9 @@ const CLIENT_JS = `"use strict";
       "x-clm-signature": b64url(sigDer),
     };
     if (body) headers["content-type"] = "application/json";
-    var res = await fetch(routePath, { method: method, headers: headers, body: body || undefined });
+    var fetchOpts = { method: method, headers: headers, body: body || undefined };
+    if (signal) fetchOpts.signal = signal;
+    var res = await fetch(routePath, fetchOpts);
     var json = await res.json().catch(function () { return {}; });
     if (!res.ok) {
       var httpErr = new Error(json.message || ("HTTP " + res.status));
@@ -321,6 +376,10 @@ const CLIENT_JS = `"use strict";
             setStatusMsg(feedback, "Push notifications enabled.", false);
             renderPushState(saved);
           } catch (err) {
+            if (err && err.status === 401) {
+              handleUnauthorized(err);
+              return;
+            }
             enableBtn.disabled = false;
             setStatusMsg(feedback, err && err.message ? err.message : "Could not enable notifications.", true);
           }
@@ -335,6 +394,10 @@ const CLIENT_JS = `"use strict";
             await signedFetch("POST", "/clm-mobile/v1/web-push/test", "{}");
             setStatusMsg(feedback, "Test push notification sent.", false);
           } catch (err) {
+            if (err && err.status === 401) {
+              handleUnauthorized(err);
+              return;
+            }
             setStatusMsg(feedback, err && err.message ? err.message : "Could not send test push.", true);
           } finally {
             testBtn.disabled = false;
@@ -363,6 +426,10 @@ const CLIENT_JS = `"use strict";
               subscribed: false,
             });
           } catch (err) {
+            if (err && err.status === 401) {
+              handleUnauthorized(err);
+              return;
+            }
             disableBtn.disabled = false;
             setStatusMsg(feedback, err && err.message ? err.message : "Could not disable notifications.", true);
           }
@@ -374,6 +441,10 @@ const CLIENT_JS = `"use strict";
     signedFetch("GET", "/clm-mobile/v1/web-push/subscription")
       .then(renderPushState)
       .catch(function (err) {
+        if (err && err.status === 401) {
+          handleUnauthorized(err);
+          return;
+        }
         msgEl.textContent = "Could not load push settings.";
         setStatusMsg(feedback, err && err.message ? err.message : "Request failed.", true);
       });
@@ -425,6 +496,10 @@ const CLIENT_JS = `"use strict";
         bodyInput.value = "";
         await renderTab("notices");
       } catch (err) {
+        if (err && err.status === 401) {
+          handleUnauthorized(err);
+          return;
+        }
         submitBtn.disabled = false;
         setStatusMsg(feedback, err && err.message ? err.message : "Could not post notice.", true);
       }
@@ -554,6 +629,10 @@ const CLIENT_JS = `"use strict";
           setStatusMsg(feedback, "Report saved.", false);
           metaEl.textContent = "Submitted";
         } catch (err) {
+          if (err && err.status === 401) {
+            handleUnauthorized(err);
+            return;
+          }
           setStatusMsg(feedback, err && err.message ? err.message : "Could not save report.", true);
         } finally {
           saveBtn.disabled = false;
@@ -567,6 +646,16 @@ const CLIENT_JS = `"use strict";
   }
 
   async function renderTab(tab) {
+    renderSeq += 1;
+    var seq = renderSeq;
+    if (activeAbortController) {
+      try { activeAbortController.abort(); } catch (e) {}
+      activeAbortController = null;
+    }
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    activeAbortController = controller;
+    var signal = controller ? controller.signal : undefined;
+
     currentTab = tab;
     var btns = tabBar.querySelectorAll("button");
     for (var i = 0; i < btns.length; i += 1) {
@@ -583,7 +672,8 @@ const CLIENT_JS = `"use strict";
     addHeading("Loading...");
     try {
       if (tab === "home") {
-        var me = await signedFetch("GET", "/clm-mobile/v1/me");
+        var me = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
+        if (seq !== renderSeq) return;
         currentMe = me;
         clearChildren(contentEl);
         var displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
@@ -616,7 +706,9 @@ const CLIENT_JS = `"use strict";
         appendPushSection(contentEl);
       } else if (tab === "schedule") {
         if (!currentMe) {
-          currentMe = await signedFetch("GET", "/clm-mobile/v1/me");
+          var schedMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
+          if (seq !== renderSeq) return;
+          currentMe = schedMe;
         }
         var isAdmin = Boolean(currentMe && currentMe.isAdministrator === true);
         if (currentScheduleView === "requests" && !isAdmin) {
@@ -630,7 +722,8 @@ const CLIENT_JS = `"use strict";
           schedSubtabs.push({ key: "requests", label: "Requests" });
         }
         if (currentScheduleView === "mine") {
-          var data = await signedFetch("GET", "/clm-mobile/v1/assignments");
+          var data = await signedFetch("GET", "/clm-mobile/v1/assignments", undefined, signal);
+          if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Schedule");
           appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
@@ -651,11 +744,12 @@ const CLIENT_JS = `"use strict";
             for (var e = 0; e < myEvents.length; e += 1) {
               var ev = myEvents[e];
               var evDates = [ev.startDate || "", ev.endDate && ev.endDate !== ev.startDate ? ev.endDate : ""].filter(Boolean).join(" to ");
-              addItem(ev.label || "Special event", evDates, ev.eventType || "");
+              addItem(ev.label || "Special event", evDates, ev.type || "");
             }
           }
         } else if (currentScheduleView === "congregation") {
-          var sched = await signedFetch("GET", "/clm-mobile/v1/schedule");
+          var sched = await signedFetch("GET", "/clm-mobile/v1/schedule", undefined, signal);
+          if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Congregation Schedule");
           appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
@@ -690,7 +784,8 @@ const CLIENT_JS = `"use strict";
             }
           }
         } else if (currentScheduleView === "requests") {
-          var reqs = await signedFetch("GET", "/clm-mobile/v1/assignment-notices");
+          var reqs = await signedFetch("GET", "/clm-mobile/v1/assignment-notices", undefined, signal);
+          if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Pending Requests");
           appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
@@ -714,9 +809,12 @@ const CLIENT_JS = `"use strict";
         }
       } else if (tab === "notices") {
         if (!currentMe) {
-          currentMe = await signedFetch("GET", "/clm-mobile/v1/me");
+          var noticeMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
+          if (seq !== renderSeq) return;
+          currentMe = noticeMe;
         }
-        var msgs = await signedFetch("GET", "/clm-mobile/v1/messages");
+        var msgs = await signedFetch("GET", "/clm-mobile/v1/messages?board=1", undefined, signal);
+        if (seq !== renderSeq) return;
         clearChildren(contentEl);
         addHeading("Notice Board");
         if (currentMe && currentMe.isAdministrator === true) {
@@ -730,7 +828,8 @@ const CLIENT_JS = `"use strict";
           addItem(n.title || "Notice", nMeta, n.isPinned ? "Pinned" : "");
         }
       } else if (tab === "reports") {
-        var rep = await signedFetch("GET", "/clm-mobile/v1/reports");
+        var rep = await signedFetch("GET", "/clm-mobile/v1/reports", undefined, signal);
+        if (seq !== renderSeq) return;
         clearChildren(contentEl);
         addHeading("Field Service Reports");
         var selfPerson = rep.people && rep.people[0] ? rep.people[0] : null;
@@ -740,7 +839,8 @@ const CLIENT_JS = `"use strict";
           appendReportItem(contentEl, months[m]);
         }
       } else if (tab === "hall") {
-        var hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties");
+        var hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties", undefined, signal);
+        if (seq !== renderSeq) return;
         clearChildren(contentEl);
         addHeading("Shared Hall Duties");
         var weeks = hall.weeks || [];
@@ -759,7 +859,8 @@ const CLIENT_JS = `"use strict";
           { key: "territories", label: "Territories" },
         ];
         if (currentLookupView === "talks") {
-          var ptData = await signedFetch("GET", "/clm-mobile/v1/public-talks");
+          var ptData = await signedFetch("GET", "/clm-mobile/v1/public-talks", undefined, signal);
+          if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Public Talks");
           appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
@@ -792,7 +893,8 @@ const CLIENT_JS = `"use strict";
             }
           }
         } else {
-          var trData = await signedFetch("GET", "/clm-mobile/v1/my-territories");
+          var trData = await signedFetch("GET", "/clm-mobile/v1/my-territories", undefined, signal);
+          if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("My Territories");
           appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
@@ -824,7 +926,14 @@ const CLIENT_JS = `"use strict";
           }
         }
       }
+      if (seq === renderSeq) activeAbortController = null;
     } catch (err) {
+      if (seq !== renderSeq || (err && err.name === "AbortError")) return;
+      activeAbortController = null;
+      if (err && err.status === 401) {
+        handleUnauthorized(err);
+        return;
+      }
       clearChildren(contentEl);
       addHeading("Could not load");
       showErr(appError, friendlyErrorMessage(err));
@@ -878,6 +987,9 @@ const CLIENT_JS = `"use strict";
         privateKeyPkcs8: b64url(pkcs8),
       });
       currentMe = null;
+      currentTab = "home";
+      currentScheduleView = "mine";
+      currentLookupView = "talks";
       updateView();
     } catch (err) {
       showErr(pairError, err && err.message ? err.message : "Pairing failed.");
@@ -889,17 +1001,19 @@ const CLIENT_JS = `"use strict";
   });
 
   document.getElementById("disconnect-btn").addEventListener("click", async function () {
+    renderSeq += 1;
+    if (activeAbortController) {
+      try { activeAbortController.abort(); } catch (e) {}
+      activeAbortController = null;
+    }
     try {
       await signedFetch("POST", "/clm-mobile/v1/disconnect", "{}");
     } catch (e) {
       // Clear local key material even if offline.
     }
-    currentMe = null;
-    currentTab = "home";
-    currentScheduleView = "mine";
-    currentLookupView = "talks";
-    clearDevice();
-    statusEl.textContent = "Disconnected.";
+    resetLocalSession("Disconnected.");
+    clearChildren(contentEl);
+    showErr(appError, "");
     updateView();
   });
 

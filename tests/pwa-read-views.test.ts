@@ -12,6 +12,367 @@ function asPlain(res: unknown): PlainRouteResponse {
   return res as PlainRouteResponse;
 }
 
+class FakeClassList {
+  private readonly getClasses: () => string[];
+  private readonly setClasses: (next: string[]) => void;
+
+  constructor(getClasses: () => string[], setClasses: (next: string[]) => void) {
+    this.getClasses = getClasses;
+    this.setClasses = setClasses;
+  }
+
+  toggle(name: string, force?: boolean): boolean {
+    const set = new Set(this.getClasses());
+    const shouldAdd = force === undefined ? !set.has(name) : force;
+    if (shouldAdd) {
+      set.add(name);
+    } else {
+      set.delete(name);
+    }
+    this.setClasses(Array.from(set));
+    return shouldAdd;
+  }
+
+  contains(name: string): boolean {
+    return this.getClasses().includes(name);
+  }
+}
+
+class FakeTextNode {
+  textContent: string;
+  parentNode: FakeElement | null = null;
+  constructor(text: string) {
+    this.textContent = text;
+  }
+}
+
+type FakeNode = FakeElement | FakeTextNode;
+
+class FakeElement {
+  readonly tagName: string;
+  id = "";
+  type = "";
+  className = "";
+  value = "";
+  placeholder = "";
+  maxLength = 0;
+  min = "";
+  max = "";
+  step = "";
+  checked = false;
+  disabled = false;
+  style: Record<string, string> = {};
+  children: FakeNode[] = [];
+  parentNode: FakeElement | null = null;
+  private readonly attrs = new Map<string, string>();
+  private readonly listeners = new Map<string, Array<(ev: unknown) => unknown>>();
+  private _text = "";
+
+  readonly classList = new FakeClassList(
+    () => this.className.split(/\s+/).filter(Boolean),
+    (next) => {
+      this.className = next.join(" ");
+    },
+  );
+
+  constructor(tagName: string) {
+    this.tagName = tagName.toUpperCase();
+  }
+
+  get firstChild(): FakeNode | null {
+    return this.children[0] ?? null;
+  }
+
+  get textContent(): string {
+    if (this.children.length === 0) return this._text;
+    return this.children.map((c) => c.textContent).join("");
+  }
+
+  set textContent(val: string) {
+    this.children = [];
+    this._text = String(val);
+  }
+
+  setAttribute(name: string, value: string): void {
+    const key = name.toLowerCase();
+    this.attrs.set(key, String(value));
+    if (key === "id") this.id = String(value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name.toLowerCase()) ?? null;
+  }
+
+  removeAttribute(name: string): void {
+    this.attrs.delete(name.toLowerCase());
+  }
+
+  appendChild(child: FakeNode): FakeNode {
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+
+  removeChild(child: FakeNode): FakeNode {
+    const idx = this.children.indexOf(child);
+    if (idx >= 0) {
+      this.children.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+
+  addEventListener(type: string, fn: (ev: unknown) => unknown): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  closest(selector: string): FakeElement | null {
+    let cur: FakeElement | null = this;
+    while (cur) {
+      if (selector === "button[data-tab]" && cur.tagName === "BUTTON" && cur.getAttribute("data-tab")) {
+        return cur;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    const out: FakeElement[] = [];
+    const targetTag = selector.toUpperCase();
+    const visit = (node: FakeElement): void => {
+      for (const child of node.children) {
+        if (child instanceof FakeElement) {
+          if (child.tagName === targetTag) out.push(child);
+          visit(child);
+        }
+      }
+    };
+    visit(this);
+    return out;
+  }
+
+  dispatchClick(): void {
+    const ev = { target: this };
+    let cur: FakeElement | null = this;
+    while (cur) {
+      const fns = cur.listeners.get("click") ?? [];
+      for (const fn of fns) fn(ev);
+      cur = cur.parentNode;
+    }
+  }
+}
+
+interface DeferredResponse {
+  resolve: (res: { ok: boolean; status: number; json: () => Promise<unknown> }) => void;
+  reject: (err: Error) => void;
+}
+
+function makeResponse(status: number, payload: unknown): {
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+} {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  };
+}
+
+function collectElements(root: FakeElement): FakeElement[] {
+  const out: FakeElement[] = [];
+  const visit = (node: FakeElement): void => {
+    for (const child of node.children) {
+      if (child instanceof FakeElement) {
+        out.push(child);
+        visit(child);
+      }
+    }
+  };
+  visit(root);
+  return out;
+}
+
+function collectTexts(root: FakeElement): string[] {
+  const out: string[] = [];
+  const visit = (node: FakeElement): void => {
+    if (node.children.length === 0) {
+      if (node.textContent) out.push(node.textContent);
+      return;
+    }
+    for (const child of node.children) {
+      if (child instanceof FakeElement) {
+        visit(child);
+      } else if (child.textContent) {
+        out.push(child.textContent);
+      }
+    }
+  };
+  visit(root);
+  return out;
+}
+
+async function flushAsync(turns = 12): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+interface SandboxOptions {
+  paired?: boolean;
+  fetchImpl: (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+    ok: boolean;
+    status: number;
+    json: () => Promise<unknown>;
+  }>;
+}
+
+function createSandbox(js: string, options: SandboxOptions) {
+  const elements = new Map<string, FakeElement>();
+  const register = (id: string, tag = "div", className = ""): FakeElement => {
+    const el = new FakeElement(tag);
+    el.id = id;
+    el.className = className;
+    elements.set(id, el);
+    return el;
+  };
+
+  register("status", "p", "muted");
+  register("pair-view", "section", "card");
+  register("app-view", "section", "hidden");
+  const tabBar = register("tab-bar", "nav", "hidden");
+  register("content", "div", "card");
+  register("pair-error", "p", "err hidden");
+  register("app-error", "p", "err hidden");
+  register("pair-mode", "select");
+  register("pair-code", "input");
+  register("device-name", "input");
+  register("pair-btn", "button");
+  register("refresh-btn", "button");
+  register("disconnect-btn", "button");
+
+  for (const tab of ["home", "schedule", "notices", "reports", "hall", "lookup"]) {
+    const btn = new FakeElement("button");
+    btn.type = "button";
+    btn.setAttribute("data-tab", tab);
+    btn.textContent = tab;
+    tabBar.appendChild(btn);
+  }
+
+  const storage = new Map<string, string>();
+  if (options.paired !== false) {
+    storage.set(
+      "clm_pwa_device_v1",
+      JSON.stringify({
+        deviceId: "dev_test_01",
+        accessToken: "test_token_placeholder_00000000000000000000",
+        privateKeyPkcs8: "AAAA",
+      }),
+    );
+  }
+
+  const signedCanonicals: Array<{ url: string; canonical: string }> = [];
+  let lastFetchUrl = "";
+  const fetchCalls: Array<{ url: string; method: string; signal?: AbortSignal }> = [];
+
+  const fakeDocument = {
+    getElementById: (id: string) => elements.get(id) ?? null,
+    createElement: (tag: string) => new FakeElement(tag),
+    createTextNode: (text: string) => new FakeTextNode(text),
+    write: () => {
+      throw new Error("document.write is forbidden");
+    },
+  };
+
+  const fakeLocalStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storage.set(k, v);
+    },
+    removeItem: (k: string) => {
+      storage.delete(k);
+    },
+  };
+
+  const fakeCrypto = {
+    getRandomValues: (arr: Uint8Array) => {
+      arr.fill(7);
+      return arr;
+    },
+    subtle: {
+      digest: async () => new Uint8Array(32).buffer,
+      importKey: async () => ({}),
+      sign: async (_alg: unknown, _key: unknown, data: Uint8Array) => {
+        signedCanonicals.push({
+          url: lastFetchUrl,
+          canonical: new TextDecoder().decode(data),
+        });
+        return new Uint8Array(64).buffer;
+      },
+      generateKey: async () => ({ publicKey: {}, privateKey: {} }),
+      exportKey: async () => new Uint8Array(32).buffer,
+    },
+  };
+
+  const fakeFetch = async (
+    url: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+  ) => {
+    lastFetchUrl = url;
+    fetchCalls.push({ url, method: init?.method ?? "GET", signal: init?.signal });
+    return options.fetchImpl(url, init);
+  };
+
+  const fakeWindow = {};
+  const fakeNavigator = {};
+
+  const runner = new Function(
+    "document",
+    "localStorage",
+    "crypto",
+    "fetch",
+    "window",
+    "navigator",
+    "URLSearchParams",
+    "AbortController",
+    "TextEncoder",
+    "btoa",
+    "atob",
+    js,
+  );
+
+  runner(
+    fakeDocument,
+    fakeLocalStorage,
+    fakeCrypto,
+    fakeFetch,
+    fakeWindow,
+    fakeNavigator,
+    URLSearchParams,
+    AbortController,
+    TextEncoder,
+    (s: string) => Buffer.from(s, "binary").toString("base64"),
+    (s: string) => Buffer.from(s, "base64").toString("binary"),
+  );
+
+  const clickTab = (name: string): void => {
+    const btn = tabBar.querySelectorAll("button").find((b) => b.getAttribute("data-tab") === name);
+    if (!btn) throw new Error(`Tab button not found: ${name}`);
+    btn.dispatchClick();
+  };
+
+  return {
+    el: (id: string) => elements.get(id)!,
+    storage,
+    signedCanonicals,
+    fetchCalls,
+    clickTab,
+  };
+}
+
 describe("Companion PWA read-only parity views", () => {
   it("renders accessible HTML shell with Lookup tab and strict CSP", async () => {
     const res = asPlain(await getClientHtml());
@@ -62,36 +423,281 @@ describe("Companion PWA read-only parity views", () => {
     expect(js).not.toMatch(/\bconsole\.(log|info|warn|error|debug)\s*\(/);
   });
 
-  it("wires existing authenticated /clm-mobile/v1 GET endpoints with admin gating and error handling", async () => {
-    const res = asPlain(await getClientJs());
-    const js = String(res.body ?? "");
+  it("fetches /clm-mobile/v1/messages?board=1 with canonical sorted query signing and renders title/isPinned safely", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const xssTitle = '<img src=x onerror=alert(1)>';
+    const xssBody = '<script>alert("xss")</script> Elders note';
 
-    // Existing read views
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/me"\)/);
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/assignments"\)/);
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/messages"\)/);
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/hall-duties"\)/);
+    const app = createSandbox(js, {
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: "Test Member" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeResponse(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/messages?board=1") {
+          return makeResponse(200, {
+            messages: [
+              {
+                id: "n1",
+                title: xssTitle,
+                body: xssBody,
+                authorName: "Coordinator",
+                createdAt: "2026-12-01 10:00:00",
+                isPinned: true,
+              },
+            ],
+          });
+        }
+        return makeResponse(404, { message: "Unexpected " + url });
+      },
+    });
 
-    // Newly wired read-only parity views
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/schedule"\)/);
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/assignment-notices"\)/);
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/public-talks"\)/);
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/my-territories"\)/);
+    await flushAsync();
+    app.clickTab("notices");
+    await flushAsync();
 
-    // Pending requests view is gated to administrators
-    expect(js).toContain('if (currentScheduleView === "requests" && !isAdmin)');
-    expect(js).toContain('schedSubtabs.push({ key: "requests", label: "Requests" })');
+    // Exact URL includes ?board=1
+    expect(app.fetchCalls.some((c) => c.url === "/clm-mobile/v1/messages?board=1")).toBe(true);
 
-    // Friendly 401/403/network error handling without leaking tokens
-    expect(js).toContain("httpErr.status = res.status;");
-    expect(js).toContain("function friendlyErrorMessage(err)");
-    expect(js).toContain("err.status === 401");
-    expect(js).toContain("err.status === 403");
-    expect(js).toContain('err.name === "TypeError"');
+    // Canonical request signs pathname without query string + sorted query JSON
+    const boardCanonical = app.signedCanonicals.find((entry) =>
+      entry.canonical.includes('{"board":"1"}'),
+    );
+    expect(boardCanonical).toBeDefined();
+    expect(boardCanonical!.canonical.split("\n")[2]).toBe("/clm-mobile/v1/messages");
+    expect(boardCanonical!.canonical.split("\n")[3]).toBe('{"board":"1"}');
 
-    // Accessible sub-tabs and active tab state
-    expect(js).toContain('bar.setAttribute("role", "tablist")');
-    expect(js).toContain('btn.setAttribute("aria-pressed"');
-    expect(js).toContain('setAttribute("aria-current", "page")');
+    // Renders title, Pinned badge, and raw XSS text strictly via textContent (no <img> or <script> elements)
+    const content = app.el("content");
+    const texts = collectTexts(content);
+    expect(texts).toContain(xssTitle);
+    expect(texts).toContain("Pinned");
+    expect(texts.some((t) => t.includes(xssBody))).toBe(true);
+    const createdTags = collectElements(content).map((e) => e.tagName);
+    expect(createdTags).not.toContain("IMG");
+    expect(createdTags).not.toContain("SCRIPT");
+
+    // Non-admin does NOT see Post a Notice form
+    expect(texts).not.toContain("Post a Notice");
+  });
+
+  it("renders specialEvents[].type badge and valid ARIA tablist/tab/aria-selected semantics", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createSandbox(js, {
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: "Test Member" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeResponse(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/assignments") {
+          return makeResponse(200, {
+            assignments: [
+              { title: "Bible Reading", meetingDate: "2026-12-10", roleLabel: "Student" },
+            ],
+            specialEvents: [
+              {
+                id: "ev1",
+                type: "circuit-visit",
+                label: "CO Visit Week",
+                startDate: "2026-12-14",
+                endDate: "2026-12-20",
+              },
+            ],
+          });
+        }
+        return makeResponse(404, { message: "Unexpected " + url });
+      },
+    });
+
+    await flushAsync();
+    app.clickTab("schedule");
+    await flushAsync();
+
+    const content = app.el("content");
+    const texts = collectTexts(content);
+    expect(texts).toContain("CO Visit Week");
+    expect(texts).toContain("circuit-visit");
+
+    // Non-admin must NOT see Requests subtab
+    const tablist = collectElements(content).find((el) => el.getAttribute("role") === "tablist");
+    expect(tablist).toBeDefined();
+    const tabs = tablist!.querySelectorAll("button");
+    expect(tabs.map((t) => t.textContent)).toEqual(["My Parts", "Congregation"]);
+    expect(tabs[0].getAttribute("role")).toBe("tab");
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[0].getAttribute("aria-pressed")).toBeNull();
+    expect(tabs[1].getAttribute("role")).toBe("tab");
+    expect(tabs[1].getAttribute("aria-selected")).toBe("false");
+    expect(tabs[1].getAttribute("aria-pressed")).toBeNull();
+  });
+
+  it("shows Requests subtab and Post a Notice form for administrators", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createSandbox(js, {
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "admin",
+            isAdministrator: true,
+            participant: { displayName: "Admin User" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeResponse(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/assignments") {
+          return makeResponse(200, { assignments: [], specialEvents: [] });
+        }
+        if (url === "/clm-mobile/v1/assignment-notices") {
+          return makeResponse(200, {
+            publisherNotices: [
+              { part: "Talk #1", participantName: "Member A", date: "2026-12-12", kind: "swap" },
+            ],
+            handledNotices: [],
+          });
+        }
+        if (url === "/clm-mobile/v1/messages?board=1") {
+          return makeResponse(200, { messages: [] });
+        }
+        return makeResponse(404, { message: "Unexpected " + url });
+      },
+    });
+
+    await flushAsync();
+    app.clickTab("schedule");
+    await flushAsync();
+
+    const schedTabs = collectElements(app.el("content")).filter(
+      (el) => el.getAttribute("role") === "tab",
+    );
+    expect(schedTabs.map((t) => t.textContent)).toEqual(["My Parts", "Congregation", "Requests"]);
+
+    // Click Requests subtab
+    schedTabs[2].dispatchClick();
+    await flushAsync();
+    expect(collectTexts(app.el("content"))).toContain("Talk #1");
+
+    // Admin sees Post a Notice form on Notices tab
+    app.clickTab("notices");
+    await flushAsync();
+    expect(collectTexts(app.el("content"))).toContain("Post a Notice");
+  });
+
+  it("clears stale credentials and returns to pair-view on 401", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createSandbox(js, {
+      fetchImpl: async () => makeResponse(401, { message: "Token expired" }),
+    });
+
+    await flushAsync();
+
+    expect(app.storage.get("clm_pwa_device_v1")).toBeUndefined();
+    expect(app.el("pair-view").classList.contains("hidden")).toBe(false);
+    expect(app.el("app-view").classList.contains("hidden")).toBe(true);
+    expect(app.el("tab-bar").classList.contains("hidden")).toBe(true);
+    expect(app.el("pair-error").textContent).toBe(
+      "Session expired or unauthorized. Please reconnect this device.",
+    );
+    expect(app.el("status").textContent).toBe(
+      "Session expired or unauthorized. Please reconnect this device.",
+    );
+  });
+
+  it("prevents stale responses from overwriting active tab or repopulating after disconnect", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let hallDeferred: DeferredResponse | null = null;
+    let meDeferred: DeferredResponse | null = null;
+    let meCalls = 0;
+
+    const app = createSandbox(js, {
+      fetchImpl: (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          meCalls += 1;
+          if (meCalls === 1) {
+            return Promise.resolve(
+              makeResponse(200, {
+                mode: "participant",
+                isAdministrator: false,
+                participant: { displayName: "Initial User" },
+              }),
+            );
+          }
+          return new Promise((resolve, reject) => {
+            meDeferred = { resolve, reject };
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return Promise.resolve(makeResponse(200, { vapidPublicKey: null, subscribed: false }));
+        }
+        if (url === "/clm-mobile/v1/hall-duties") {
+          return new Promise((resolve, reject) => {
+            hallDeferred = { resolve, reject };
+          });
+        }
+        if (url === "/clm-mobile/v1/reports") {
+          return Promise.resolve(makeResponse(200, { months: [] }));
+        }
+        if (url === "/clm-mobile/v1/disconnect") {
+          return Promise.resolve(makeResponse(200, { ok: true }));
+        }
+        return Promise.resolve(makeResponse(404, {}));
+      },
+    });
+
+    await flushAsync();
+
+    // Start slow Hall request, then quickly switch to Reports
+    app.clickTab("hall");
+    await flushAsync(2);
+    expect(hallDeferred).not.toBeNull();
+
+    app.clickTab("reports");
+    await flushAsync();
+    expect(collectTexts(app.el("content"))).toContain("Field Service Reports");
+
+    // Late Hall resolution must NOT overwrite Reports
+    hallDeferred!.resolve(
+      makeResponse(200, {
+        thisWeek: "2026-12-07",
+        weeks: [{ weekStart: "2026-12-07", cleaning: { label: "Group A" }, gardening: { label: "Group B" } }],
+      }),
+    );
+    await flushAsync();
+    expect(collectTexts(app.el("content"))).toContain("Field Service Reports");
+    expect(collectTexts(app.el("content"))).not.toContain("Shared Hall Duties");
+
+    // Now test disconnect during in-flight /clm-mobile/v1/me
+    app.clickTab("home");
+    await flushAsync(2);
+    expect(meDeferred).not.toBeNull();
+
+    app.el("disconnect-btn").dispatchClick();
+    await flushAsync();
+    expect(app.el("status").textContent).toBe("Disconnected.");
+
+    // Late /me response must NOT restore "Paired as ..." or content
+    meDeferred!.resolve(
+      makeResponse(200, {
+        mode: "participant",
+        isAdministrator: false,
+        participant: { displayName: "Stale Ghost" },
+      }),
+    );
+    await flushAsync();
+    expect(app.el("status").textContent).toBe("Disconnected.");
+    expect(collectTexts(app.el("content"))).not.toContain("Stale Ghost");
+    expect(app.storage.get("clm_pwa_device_v1")).toBeUndefined();
   });
 });
