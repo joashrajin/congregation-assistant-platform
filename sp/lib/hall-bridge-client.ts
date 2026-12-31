@@ -830,6 +830,7 @@ export async function pullChangesFromHost(
   const response = await safeOutboundFetch(targetUrl, {
     method: "GET",
     headers,
+    timeoutMs: 10_000,
   });
   if (!response.ok) {
     throw new Error(`Bridge sync failed with HTTP ${response.status}.`);
