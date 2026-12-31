@@ -22,8 +22,8 @@ import { GET as snapshotGET } from "../sp/app/clm-hall-bridge/v1/snapshot/route"
 
 describe("sp/lib/hall-bridge", () => {
   it("validates peer IDs strictly", () => {
-    expect(isValidPeerId("mhill")).toBe(true);
-    expect(isValidPeerId("ptn-south")).toBe(true);
+    expect(isValidPeerId("riverside")).toBe(true);
+    expect(isValidPeerId("lakeside-south")).toBe(true);
     expect(isValidPeerId("hall_01")).toBe(true);
     expect(isValidPeerId("A")).toBe(false);
     expect(isValidPeerId("UpperCase")).toBe(false);
@@ -48,7 +48,7 @@ describe("sp/lib/hall-bridge", () => {
     const path = "/clm-hall-bridge/v1/sync/push";
     const ts = "1766935800";
     const nonce = "nonce-1234567890abcdef";
-    const body = JSON.stringify({ hallUid: "hall_mhill_001", hallDuties: [] });
+    const body = JSON.stringify({ hallUid: "hall_riverside_001", hallDuties: [] });
 
     const sig = signBridgeRequest(secret, "POST", path, ts, nonce, body);
     expect(verifyBridgeSignature(secret, "post", path, ts, nonce, body, sig)).toBe(true);
@@ -70,9 +70,9 @@ describe("sp/lib/hall-bridge", () => {
 
   it("hashes nonces and pairing tokens deterministically with purpose separation", () => {
     const tokenKey = randomBytes(32);
-    const n1 = hashBridgeNonce("mhill", "nonce-abc", tokenKey);
-    const n2 = hashBridgeNonce("mhill", "nonce-abc", tokenKey);
-    const n3 = hashBridgeNonce("ptn-south", "nonce-abc", tokenKey);
+    const n1 = hashBridgeNonce("riverside", "nonce-abc", tokenKey);
+    const n2 = hashBridgeNonce("riverside", "nonce-abc", tokenKey);
+    const n3 = hashBridgeNonce("lakeside-south", "nonce-abc", tokenKey);
     expect(n1).toBe(n2);
     expect(n1).not.toBe(n3);
 

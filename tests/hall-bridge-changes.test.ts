@@ -154,7 +154,7 @@ function makeDutyRow(id: number, hallUid: string, updatedAtIso: string): Row {
     hallUid,
     weekStart,
     duty: id % 2 === 0 ? "cleaning" : "gardening",
-    holderPeerId: "mhill",
+    holderPeerId: "riverside",
     localGroupLabel: null,
     rowVersion: 1,
     updatedAtIso,
@@ -172,7 +172,7 @@ function makeCardRow(id: number, hallUid: string, updatedAtIso: string): Row {
     frequencyMonths: 12,
     scheduledMonthsJson: "[1]",
     isHighRisk: false,
-    defaultHolderPeerId: "mhill",
+    defaultHolderPeerId: "riverside",
     remindersJson: "[]",
     checklistJson: "[]",
     active: true,
@@ -191,7 +191,7 @@ function makeAssignmentRow(id: number, hallUid: string, updatedAtIso: string): R
     code: `TIC-${String((id % 200) + 1).padStart(3, "0")}`,
     scheduledMonth: "2026-12",
     dueDate: "2026-12-15",
-    holderPeerId: "mhill",
+    holderPeerId: "riverside",
     previousHolderPeerId: null,
     status: "assigned",
     checklistStateJson: "{}",
@@ -229,8 +229,8 @@ describe("GET /clm-hall-bridge/v1/changes indexed delta queries & watermark clam
   const prevTokenKey = process.env.CLM_TOKEN_KEY;
   let dataKey: Buffer;
   const sharedSecret = "bridge-shared-secret-test-value-0123456789";
-  const hallUid = "hall_mhill_001";
-  const peerId = "ptn-south";
+  const hallUid = "hall_riverside_001";
+  const peerId = "lakeside-south";
   let nonceCounter = 0;
 
   beforeEach(() => {
@@ -253,8 +253,8 @@ describe("GET /clm-hall-bridge/v1/changes indexed delta queries & watermark clam
       id: 1,
       peerId,
       hallUid,
-      hallName: "Mhill Kingdom Hall",
-      displayName: "Ptn South",
+      hallName: "Riverside Kingdom Hall",
+      displayName: "Lakeside South",
       role: "partner",
       platform: "spacefast",
       baseUrl: "https://ptn.example.org/clm-hall-bridge/v1",

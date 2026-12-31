@@ -339,6 +339,35 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
       </section>
 
       <section className="section">
+        <h2>Approved Space provisioning checklist</h2>
+        <div className="card">
+          <ol className="steps-list">
+            <li>Create a dedicated Space for the congregation and connect GitHub push-to-deploy.</li>
+            <li>
+              Generate two distinct 32-byte keys (<code>openssl rand -hex 32</code>) and set{" "}
+              <code>CLM_DATA_KEY</code> and <code>CLM_TOKEN_KEY</code> in Environment Variables.
+            </li>
+            <li>
+              Optional: set <code>CLM_VAPID_PUBLIC_KEY</code> and <code>CLM_VAPID_PRIVATE_KEY</code>{" "}
+              to activate Web/Android push notifications.
+            </li>
+            <li>
+              Expose only <code>/clm-mobile/v1/**</code> and <code>/clm-hall-bridge/v1/**</code> in
+              public path grants — keep <code>/</code> and <code>/workspace/</code> gated.
+            </li>
+            <li>
+              Record the Space ID and <code>https://</code> URL above and flip status to{" "}
+              <code>active</code>.
+            </li>
+            <li>
+              If migrating from WordPress, hand the Coordinator the encrypted migration bundle
+              import link at <code>/workspace/import</code>.
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section className="section">
         <h2>Recent audit events</h2>
         {auditEvents.length === 0 ? (
           <p>No audit events recorded yet.</p>

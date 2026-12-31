@@ -8,11 +8,11 @@ It covers:
 
 ## 1. Topology & URL mounting
 
-One congregation acts as the **Hall Host** (e.g. **Mhill** on WordPress, or whichever congregation coordinates the Operating Committee). Partner congregations sharing the same hall (e.g. **Ptn South** on Spacefast, plus up to 3 others) link to the Host.
+One congregation acts as the **Hall Host** (e.g. **Riverside** on WordPress, or whichever congregation coordinates the Operating Committee). Partner congregations sharing the same hall (e.g. **Lakeside South** on Spacefast, plus up to 3 others) link to the Host.
 
 Because every peer stores the partner's base URL, the exact same protocol runs unchanged for every combination:
-- **WordPress ↔ Spacefast** (e.g. Mhill WP ↔ Ptn South Spacefast today)
-- **Spacefast ↔ Spacefast** (after Mhill migrates to Spacefast)
+- **WordPress ↔ Spacefast** (e.g. Riverside WP ↔ Lakeside South Spacefast today)
+- **Spacefast ↔ Spacefast** (after Riverside migrates to Spacefast)
 - **WordPress ↔ WordPress** (self-hosted halls)
 
 | Platform | Base path | Exposure |
@@ -69,13 +69,13 @@ Shared task cards are linked across both congregations by stable **`bridgeCardId
 Because the congregations share the cards and may reassign ownership at any time:
 
 1. **Card-level default reassignment (`defaultHolderPeerId`):**
-   - Updating a card's default congregation (e.g. from `mhill` to `ptn-south`) increments `rowVersion` on the Host and pushes the updated card to all partners.
+   - Updating a card's default congregation (e.g. from `riverside` to `lakeside-south`) increments `rowVersion` on the Host and pushes the updated card to all partners.
    - The card stays visible in **both** congregations' Yearly Schedule and Task Card Library.
    - It automatically moves out of the old holder's monthly **Due** list / Inbox reminders and into the new holder's.
    - Existing open occurrences keep their own `holderPeerId` unless explicitly reassigned.
 
 2. **Occurrence-level reassignment (`holderPeerId`):**
-   - When the Host changes an open assignment's `holderPeerId` (e.g. `mhill` → `ptn-south`), it sets `previousHolderPeerId`, increments `rowVersion`, and pushes the updated assignment to both congregations.
+   - When the Host changes an open assignment's `holderPeerId` (e.g. `riverside` → `lakeside-south`), it sets `previousHolderPeerId`, increments `rowVersion`, and pushes the updated assignment to both congregations.
    - **Previous holder site:** marks its local team assignment as `reassigned` (or read-only archived), stops local Due/reminder notifications, preserves local audit history, and clears active team edit permissions without deleting the historical row.
    - **New holder site:** receives the occurrence in its active **Managed / Due** queue so its KHC or Coordinator can assign a local main assignee and helpers.
    - **Shared progress continuity:** stripped `checklistState` (`done` / `na` + `updatedAt`) travels with the occurrence so work already ticked isn't lost during a handover.
