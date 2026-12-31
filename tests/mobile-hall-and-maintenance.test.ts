@@ -30,6 +30,7 @@ import {
 import { GET as getMaintenance } from "../sp/app/clm-mobile/v1/maintenance/route";
 import { POST as postChecklist } from "../sp/app/clm-mobile/v1/maintenance/assignments/[id]/checklist/route";
 import { POST as postComplete } from "../sp/app/clm-mobile/v1/maintenance/assignments/[id]/complete/route";
+import { hallBridgePushJob, type HallBridgePushInput } from "../sp/hall-bridge-push";
 import { syncHallRotaLink } from "../sp/workspace-actions";
 
 type Row = Record<string, unknown> & { id: number };
@@ -49,6 +50,8 @@ function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
       const ops = cond as Record<string, unknown>;
       if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(val)) return false;
       if ("lt" in ops && !(String(val ?? "") < String(ops.lt ?? ""))) return false;
+      if ("gte" in ops && !(String(val ?? "") >= String(ops.gte ?? ""))) return false;
+      if ("lte" in ops && !(String(val ?? "") <= String(ops.lte ?? ""))) return false;
       if (ops.isNull === true && val !== null && val !== undefined) return false;
     } else if (val !== cond) {
       return false;
@@ -892,5 +895,571 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(syncRes.ok).toBe(true);
     expect(syncRes.removed).toBe(1);
     expect(mock.tables.hall_bridge_duties.map((r) => r.dutyKey)).toEqual(["2026-10-12:cleaning"]);
+  });
+
+  it("scopes GET /clm-mobile/v1/hall-duties to the requested window even with 160+ historical weeks", async () => {
+    const baseMonday = "2023-01-02";
+    const historicalDuties: Row[] = [];
+    let rowId = 1000;
+    // Seed 160 historical weeks (320 rows, exceeding the old 300-row limit)
+    for (let w = 0; w < 160; w += 1) {
+      const ws = addDaysIso(baseMonday, w * 7);
+      historicalDuties.push(
+        {
+          id: rowId++,
+          dutyKey: `${ws}:cleaning`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          id: rowId++,
+          dutyKey: `${ws}:gardening`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-01-01T00:00:00.000Z",
+        },
+      );
+    }
+
+    // Target 4-week window after the 160 historical weeks
+    const targetFrom = addDaysIso(baseMonday, 160 * 7);
+    const targetWeek3 = addDaysIso(targetFrom, 3 * 7);
+    const afterWindow = addDaysIso(targetFrom, 4 * 7);
+    historicalDuties.push(
+      {
+        id: rowId++,
+        dutyKey: `${targetFrom}:cleaning`,
+        hallUid: "hall_mhill",
+        weekStart: targetFrom,
+        duty: "cleaning",
+        holderPeerId: "ptn-south",
+        localGroupLabel: "Group 2",
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+      {
+        id: rowId++,
+        dutyKey: `${targetWeek3}:gardening`,
+        hallUid: "hall_mhill",
+        weekStart: targetWeek3,
+        duty: "gardening",
+        holderPeerId: "westside",
+        localGroupLabel: null,
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+      {
+        id: rowId++,
+        dutyKey: `${afterWindow}:cleaning`,
+        hallUid: "hall_mhill",
+        weekStart: afterWindow,
+        duty: "cleaning",
+        holderPeerId: "mhill",
+        localGroupLabel: null,
+        rowVersion: 1,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+    );
+
+    const mock = seedBase({ hall_bridge_duties: historicalDuties });
+    const listSpy = vi.spyOn((mock.db as { system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } } }).system.hall_bridge_duties, "list");
+
+    const res = await getHallDuties(
+      makeSignedRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/hall-duties",
+        query: [
+          ["from", targetFrom],
+          ["weeks", "4"],
+        ],
+        deviceUid: "dev_pub_01",
+        accessToken: pubToken,
+        privateKey: pubKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+
+    expect(res.status).toBe(200);
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenCalledWith({
+      where: {
+        weekStart: {
+          gte: targetFrom,
+          lte: addDaysIso(targetFrom, 4 * 7 - 1),
+        },
+      },
+      orderBy: { weekStart: "asc" },
+      limit: 8,
+    });
+
+    const returnedRows = await listSpy.mock.results[0]?.value;
+    expect(returnedRows.length).toBeLessThanOrEqual(8);
+    expect(returnedRows).toHaveLength(2);
+
+    const payload = jsonBody(res);
+    expect(payload.weeks).toHaveLength(4);
+    expect(payload.weeks[0]?.weekStart).toBe(targetFrom);
+    expect(payload.weeks[0]?.cleaning?.label).toBe("Group 2");
+    expect(payload.weeks[3]?.weekStart).toBe(targetWeek3);
+    expect(payload.weeks[3]?.gardening?.label).toBe("Westside Congregation");
+  });
+
+  it("validates PUT weekStart before DB reads, skips no-op updates, deduplicates duplicate weeks, and preserves defaultHallUid fallback", async () => {
+    const thisWeek = mondayOfDate(new Date().toISOString().slice(0, 10));
+    const nextWeek = addDaysIso(thisWeek, 7);
+
+    // 1. Invalid weekStart returns 400 before querying hall_bridge_duties
+    const mockInvalid = seedBase();
+    const invalidDutiesSpy = vi.spyOn(
+      (mockInvalid.db as { system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } } }).system.hall_bridge_duties,
+      "list",
+    );
+    const badStartRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: "2026-10-14", cleaning: 1, gardening: null }], // Wednesday, not Monday
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mockInvalid.db } as never,
+    );
+    expect(badStartRes.status).toBe(400);
+    expect(invalidDutiesSpy).not.toHaveBeenCalled();
+
+    // 2. No-op update skipping, localGroupLabel-only update, duplicate weekStart deduplication, and scoped 26-week refresh with 160+ historical weeks
+    const historicalRows: Row[] = [];
+    let rowId = 2000;
+    const oldStart = addDaysIso(thisWeek, -165 * 7);
+    for (let w = 0; w < 160; w += 1) {
+      const ws = addDaysIso(oldStart, w * 7);
+      historicalRows.push(
+        {
+          id: rowId++,
+          dutyKey: `${ws}:cleaning`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2025-01-01T00:00:00.000Z",
+        },
+        {
+          id: rowId++,
+          dutyKey: `${ws}:gardening`,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2025-01-01T00:00:00.000Z",
+        },
+      );
+    }
+    historicalRows.push(
+      {
+        id: 3001,
+        dutyKey: `${thisWeek}:cleaning`,
+        hallUid: "hall_mhill",
+        weekStart: thisWeek,
+        duty: "cleaning",
+        holderPeerId: "ptn-south",
+        localGroupLabel: "Group 1",
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+      {
+        id: 3002,
+        dutyKey: `${thisWeek}:gardening`,
+        hallUid: "hall_mhill",
+        weekStart: thisWeek,
+        duty: "gardening",
+        holderPeerId: "mhill",
+        localGroupLabel: null,
+        rowVersion: 2,
+        updatedAtIso: "2026-10-01T00:00:00.000Z",
+      },
+    );
+
+    const mock = seedBase({ hall_bridge_duties: historicalRows });
+    const dutiesApi = (mock.db as {
+      system: {
+        hall_bridge_duties: {
+          list: (o?: ListOpts) => Promise<Row[]>;
+          update: (id: number, patch: Record<string, unknown>) => Promise<Row>;
+          create: (data: Record<string, unknown>) => Promise<Row>;
+        };
+      };
+    }).system.hall_bridge_duties;
+    const listSpy = vi.spyOn(dutiesApi, "list");
+    const updateSpy = vi.spyOn(dutiesApi, "update");
+    const createSpy = vi.spyOn(dutiesApi, "create");
+    const enqueueSpy = vi.spyOn(hallBridgePushJob, "enqueue");
+
+    // Re-submit unchanged duties -> 0 updates, 0 creates, 0 enqueues
+    const noopRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: thisWeek, cleaning: 1, gardening: { congregationId: 1 } }],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(noopRes.status).toBe(200);
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(enqueueSpy).not.toHaveBeenCalled();
+    // Initial query used dutyKey: { in } and refresh query used 26-week range
+    expect(listSpy).toHaveBeenNthCalledWith(1, {
+      where: { dutyKey: { in: [`${thisWeek}:cleaning`, `${thisWeek}:gardening`] } },
+      limit: 2,
+    });
+    expect(listSpy).toHaveBeenNthCalledWith(2, {
+      where: {
+        weekStart: {
+          gte: thisWeek,
+          lte: addDaysIso(thisWeek, 26 * 7 - 1),
+        },
+      },
+      orderBy: { weekStart: "asc" },
+      limit: 52,
+    });
+    // Post-write response accurately includes thisWeek despite 160+ historical weeks
+    const noopBody = jsonBody(noopRes);
+    expect(noopBody.weeks[0]?.weekStart).toBe(thisWeek);
+    expect(noopBody.weeks[0]?.cleaning?.label).toBe("Group 1");
+    expect(noopBody.weeks[0]?.gardening?.label).toBe("Mhill Congregation");
+
+    // Duplicate weekStart entries: first sets Group 2 + creates nextWeek, second reverts thisWeek cleaning to Group 2 and sets nextWeek cleaning to Group 1
+    updateSpy.mockClear();
+    createSpy.mockClear();
+    enqueueSpy.mockClear();
+    const dupRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [
+            { weekStart: thisWeek, cleaning: 1, gardening: { congregationId: 1 } },
+            { weekStart: thisWeek, cleaning: 2, gardening: { congregationId: 1 } }, // localGroupLabel changed -> 1 update, 0 push
+            { weekStart: nextWeek, cleaning: 2, gardening: null },
+            { weekStart: nextWeek, cleaning: 1, gardening: null }, // final choice -> 1 create, 1 push
+          ],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(dupRes.status).toBe(200);
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueSpy).toHaveBeenCalledWith({
+      hallUid: "hall_mhill",
+      dutyKeys: [`${nextWeek}:cleaning`],
+    });
+    const dupBody = jsonBody(dupRes);
+    expect(dupBody.weeks[0]?.cleaning?.label).toBe("Group 2");
+    expect(dupBody.weeks[1]?.cleaning?.label).toBe("Group 1");
+
+    // 3. defaultHallUid fallback via limit: 1 when no active peers and no matched duties exist
+    const mockFallback = seedBase({
+      hall_bridge_peers: [],
+      hall_bridge_duties: [
+        {
+          id: 4001,
+          dutyKey: `${oldStart}:cleaning`,
+          hallUid: "hall_preserved_existing",
+          weekStart: oldStart,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2025-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    enqueueSpy.mockClear();
+    const fallbackRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: thisWeek, cleaning: 1, gardening: null }],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mockFallback.db } as never,
+    );
+    expect(fallbackRes.status).toBe(200);
+    const createdRow = mockFallback.tables.hall_bridge_duties.find(
+      (r) => r.dutyKey === `${thisWeek}:cleaning`,
+    );
+    expect(createdRow?.hallUid).toBe("hall_preserved_existing");
+    expect(enqueueSpy).toHaveBeenCalledWith({
+      hallUid: "hall_preserved_existing",
+      dutyKeys: [`${thisWeek}:cleaning`],
+    });
+  });
+
+  it("batches 60-week PUT (120 duties) into <= 7 DB waves of 25 and enqueues one hallBridgePushJob per hallUid", async () => {
+    const startWeek = mondayOfDate(new Date().toISOString().slice(0, 10));
+    const mock = seedBase();
+
+    // Instrument hall_bridge_duties and other tables to measure concurrent DB waves
+    const waves: { table: string; op: string }[][] = [];
+    let currentWave: { table: string; op: string }[] = [];
+    let pending: (() => void)[] = [];
+    let scheduled = false;
+
+    function wrapWave<T>(table: string, op: string, fn: () => Promise<T>): Promise<T> {
+      if (!scheduled) {
+        scheduled = true;
+        currentWave = [];
+        waves.push(currentWave);
+        setImmediate(() => {
+          const run = pending;
+          pending = [];
+          scheduled = false;
+          for (const cb of run) cb();
+        });
+      }
+      currentWave.push({ table, op });
+      return new Promise<T>((resolve, reject) => {
+        pending.push(() => {
+          fn().then(resolve, reject);
+        });
+      });
+    }
+
+    const rawSystem = (mock.db as { system: Record<string, Record<string, (...args: any[]) => Promise<any>>> }).system;
+    const waveSystem: Record<string, Record<string, (...args: any[]) => Promise<any>>> = {};
+    for (const [tableName, api] of Object.entries(rawSystem)) {
+      waveSystem[tableName] = {
+        list: (o?: ListOpts) => wrapWave(tableName, "list", () => api.list!(o)),
+        get: (id: number) => wrapWave(tableName, "get", () => api.get!(id)),
+        create: (d: Record<string, unknown>) => wrapWave(tableName, "create", () => api.create!(d)),
+        update: (id: number, p: Record<string, unknown>) => wrapWave(tableName, "update", () => api.update!(id, p)),
+        purge: (id: number) => wrapWave(tableName, "purge", () => api.purge!(id)),
+      };
+    }
+
+    const enqueueSpy = vi.spyOn(hallBridgePushJob, "enqueue");
+    const weeksPayload = [];
+    for (let w = 0; w < 60; w += 1) {
+      weeksPayload.push({
+        weekStart: addDaysIso(startWeek, w * 7),
+        cleaning: 1,
+        gardening: { congregationId: 1 },
+      });
+    }
+
+    const res = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({ weeks: weeksPayload }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: { system: waveSystem } } as never,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mock.tables.hall_bridge_duties).toHaveLength(120);
+
+    // Filter out auth waves (before workspace_settings initial read wave)
+    const initialReadIdx = waves.findIndex((w) =>
+      w.some((op) => op.table === "workspace_settings" && op.op === "list"),
+    );
+    expect(initialReadIdx).toBeGreaterThanOrEqual(0);
+    const routeWaves = waves.slice(initialReadIdx);
+
+    // 1 initial read wave + 5 write waves (25, 25, 25, 25, 20) + 1 refresh read wave = 7 waves (down from 241 serial ops)
+    expect(routeWaves.length).toBeLessThanOrEqual(7);
+    const writeWaves = routeWaves.filter((w) =>
+      w.every((op) => op.table === "hall_bridge_duties" && op.op === "create"),
+    );
+    expect(writeWaves.map((w) => w.length)).toEqual([25, 25, 25, 25, 20]);
+
+    // Exactly 1 batched enqueue for the single hallUid carrying all 120 dutyKeys
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueSpy).toHaveBeenCalledWith({
+      hallUid: "hall_mhill",
+      dutyKeys: expect.arrayContaining([
+        `${startWeek}:cleaning`,
+        `${startWeek}:gardening`,
+        `${addDaysIso(startWeek, 59 * 7)}:gardening`,
+      ]),
+    });
+    const enqueuedInput = enqueueSpy.mock.calls[0]?.[0] as HallBridgePushInput;
+    expect(enqueuedInput.dutyKeys).toHaveLength(120);
+
+    // Multi-hallUid grouping: updating existing duties across two hallUids enqueues 1 job per hallUid
+    const multiHallMock = seedBase({
+      hall_bridge_duties: [
+        {
+          id: 5001,
+          dutyKey: `${startWeek}:cleaning`,
+          hallUid: "hall_alpha",
+          weekStart: startWeek,
+          duty: "cleaning",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-10-01T00:00:00.000Z",
+        },
+        {
+          id: 5002,
+          dutyKey: `${startWeek}:gardening`,
+          hallUid: "hall_beta",
+          weekStart: startWeek,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+    });
+    enqueueSpy.mockClear();
+    const multiRes = await putHallDuties(
+      makeSignedRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/hall-duties",
+        body: JSON.stringify({
+          weeks: [{ weekStart: startWeek, cleaning: 1, gardening: { congregationId: 2 } }],
+        }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: multiHallMock.db } as never,
+    );
+    expect(multiRes.status).toBe(200);
+    expect(enqueueSpy).toHaveBeenCalledTimes(2);
+    expect(enqueueSpy).toHaveBeenNthCalledWith(1, {
+      hallUid: "hall_alpha",
+      dutyKeys: [`${startWeek}:cleaning`],
+    });
+    expect(enqueueSpy).toHaveBeenNthCalledWith(2, {
+      hallUid: "hall_beta",
+      dutyKeys: [`${startWeek}:gardening`],
+    });
+  });
+
+  it("hallBridgePushJob supports single dutyKey, deduplicated batched dutyKeys (3 DB reads, P HTTP POSTs), and >250 key chunking", async () => {
+    const startWeek = "2026-10-12";
+    const dutyRows: Row[] = [];
+    const allDutyKeys: string[] = [];
+    for (let w = 0; w < 130; w += 1) {
+      const ws = addDaysIso(startWeek, w * 7);
+      const cleaningKey = `${ws}:cleaning`;
+      const gardeningKey = `${ws}:gardening`;
+      allDutyKeys.push(cleaningKey, gardeningKey);
+      dutyRows.push(
+        {
+          id: 6000 + w * 2,
+          dutyKey: cleaningKey,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2026-10-12T00:00:00.000Z",
+        },
+        {
+          id: 6001 + w * 2,
+          dutyKey: gardeningKey,
+          hallUid: "hall_mhill",
+          weekStart: ws,
+          duty: "gardening",
+          holderPeerId: "mhill",
+          localGroupLabel: null,
+          rowVersion: 1,
+          updatedAtIso: "2026-10-12T00:00:00.000Z",
+        },
+      );
+    }
+
+    const mock = seedBase({ hall_bridge_duties: dutyRows });
+    const sys = mock.system as {
+      workspace_settings: { list: (o?: ListOpts) => Promise<Row[]> };
+      hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> };
+      hall_bridge_peers: { list: (o?: ListOpts) => Promise<Row[]> };
+    };
+    const settingsSpy = vi.spyOn(sys.workspace_settings, "list");
+    const dutiesSpy = vi.spyOn(sys.hall_bridge_duties, "list");
+    const peersSpy = vi.spyOn(sys.hall_bridge_peers, "list");
+
+    const fetchCalls: { url: string; body: Record<string, any> }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
+      fetchCalls.push({ url, body: JSON.parse(init?.body ?? "{}") });
+      return { ok: true, status: 200 };
+    });
+
+    const runPushJob = (hallBridgePushJob as unknown as {
+      handler: (ctx: { db: unknown }, input: HallBridgePushInput) => Promise<void>;
+    }).handler;
+
+    // 1. Backward-compatible single dutyKey
+    await runPushJob({ db: mock.system }, { hallUid: "hall_mhill", dutyKey: allDutyKeys[0] });
+    expect(fetchCalls).toHaveLength(2); // 2 active peers
+    expect(fetchCalls[0]?.body.hallDuties).toHaveLength(1);
+    expect(settingsSpy.mock.calls.length + dutiesSpy.mock.calls.length + peersSpy.mock.calls.length).toBe(3);
+
+    // 2. Batched 120 dutyKeys + duplicate dutyKey -> 3 worker DB reads total (down from 360) and P=2 HTTP POSTs (down from 240)
+    settingsSpy.mockClear();
+    dutiesSpy.mockClear();
+    peersSpy.mockClear();
+    fetchCalls.length = 0;
+
+    const batch120 = allDutyKeys.slice(0, 120);
+    await runPushJob(
+      { db: mock.system },
+      { hallUid: "hall_mhill", dutyKey: batch120[0], dutyKeys: [...batch120, batch120[1]!] },
+    );
+    expect(settingsSpy).toHaveBeenCalledTimes(1);
+    expect(dutiesSpy).toHaveBeenCalledTimes(1);
+    expect(peersSpy).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[0]?.body.hallDuties).toHaveLength(120);
+    expect(fetchCalls[1]?.body.hallDuties).toHaveLength(120);
+
+    // 3. >250 dutyKeys (260 keys) -> chunked into 2 hall_bridge_duties.list queries (250 + 10) and still 1 POST per peer
+    dutiesSpy.mockClear();
+    fetchCalls.length = 0;
+
+    await runPushJob({ db: mock.system }, { hallUid: "hall_mhill", dutyKeys: allDutyKeys });
+    expect(dutiesSpy).toHaveBeenCalledTimes(2);
+    expect((dutiesSpy.mock.calls[0]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(250);
+    expect((dutiesSpy.mock.calls[1]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(10);
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[0]?.body.hallDuties).toHaveLength(260);
   });
 });
