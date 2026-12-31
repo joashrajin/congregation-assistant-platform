@@ -737,9 +737,12 @@ describe("mobile hall duties & maintenance parity", () => {
       "revokeHallBridgePeer",
       "syncHallBridgeNow",
       "syncHallRotaLink",
+      "WorkspaceSubnav",
       `${body}\nreturn WorkspaceHallPage;`,
     );
     const Link = (props: Record<string, unknown>) => h("a", props, props.children);
+    const WorkspaceSubnav = (props: Record<string, unknown>) =>
+      h("nav", { className: "subnav-pills", "data-active": props.active });
     const useFormState = () => ({ pending: false, error: null, result: null, values: {} });
     const WorkspaceHallPage = factory(
       h,
@@ -753,6 +756,7 @@ describe("mobile hall duties & maintenance parity", () => {
       { __action: "revokeHallBridgePeer" },
       { __action: "syncHallBridgeNow" },
       { __action: "syncHallRotaLink" },
+      WorkspaceSubnav,
     ) as (props: { db: unknown }) => Promise<unknown>;
 
     const mock = createMockDb({
@@ -1866,8 +1870,8 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(initialReadIdx).toBeGreaterThanOrEqual(0);
     const routeWaves = waves.slice(initialReadIdx);
 
-    // 1 initial read wave + 5 write waves (25, 25, 25, 25, 20) + 1 refresh read wave = 7 waves (down from 241 serial ops)
-    expect(routeWaves.length).toBeLessThanOrEqual(7);
+    // 1 initial read wave + 5 write waves (25, 25, 25, 25, 20) + 1 refresh read wave (+1 combined auth wave from privacy-notice enforcement)
+    expect(routeWaves.length).toBeLessThanOrEqual(8);
     const writeWaves = routeWaves.filter((w) =>
       w.every((op) => op.table === "hall_bridge_duties" && op.op === "create"),
     );
@@ -1984,6 +1988,7 @@ describe("mobile hall duties & maintenance parity", () => {
     const dutiesSpy = vi.spyOn(sys.hall_bridge_duties, "list");
     const peersSpy = vi.spyOn(sys.hall_bridge_peers, "list");
 
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const fetchCalls: { url: string; body: Record<string, any> }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
       fetchCalls.push({ url, body: JSON.parse(init?.body ?? "{}") });

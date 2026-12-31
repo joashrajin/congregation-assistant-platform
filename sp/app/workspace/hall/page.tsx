@@ -1,3 +1,4 @@
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
   assignHallDutyLocalGroup,
@@ -98,29 +99,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         publisher PII — group rosters and helper lists stay strictly local.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/notices">
-          Notices &amp; events
-        </Link>
-        <Link className="pill-link" href="/workspace/attendance">
-          Attendance
-        </Link>
-        <Link className="pill-link" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="hall" />
 
       {(pairingState.error ||
         joinState.error ||

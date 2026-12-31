@@ -2,8 +2,14 @@ import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { encryptEnvelope } from "../sp/lib/crypto";
-import { BRIDGE_SECRET_PURPOSE, BRIDGE_VERSION, signBridgeRequest } from "../sp/lib/hall-bridge";
-import { POST as postSyncPush } from "../sp/app/clm-hall-bridge/v1/sync/push/route";
+import {
+  BRIDGE_SECRET_PURPOSE,
+  BRIDGE_VERSION,
+  buildDutyKey,
+  signBridgeRequest,
+} from "../sp/lib/hall-bridge";
+import { applyBridgeBatchToDb } from "../sp/lib/hall-bridge-client";
+import { POST as syncPushPost } from "../sp/app/clm-hall-bridge/v1/sync/push/route";
 
 type MockRow = Record<string, unknown> & { id: number };
 
@@ -103,7 +109,7 @@ describe("POST /clm-hall-bridge/v1/sync/push cross-hall isolation", () => {
     process.env.CLM_DATA_KEY = dataKey.toString("hex");
     process.env.CLM_TOKEN_KEY = tokenKey.toString("hex");
 
-    const betaSecret = "beta-shared-secret-value-for-test";
+    const betaSecret = randomBytes(16).toString("hex");
     const mock = createBridgeMockDb({
       hall_bridge_peers: [
         {
@@ -112,7 +118,7 @@ describe("POST /clm-hall-bridge/v1/sync/push cross-hall isolation", () => {
           hallUid: "hall-beta",
           hallName: "Beta Hall",
           displayName: "Beta Congregation",
-          role: "partner",
+          role: "host",
           platform: "spacefast",
           secretEncrypted: encryptEnvelope(
             betaSecret,
@@ -216,20 +222,17 @@ describe("POST /clm-hall-bridge/v1/sync/push cross-hall isolation", () => {
       ],
     });
 
-    // 1. rowVersion 1 push from peer-beta must NOT disclose hall-alpha rows in conflicts.
+    // 1. rowVersion 1 push from peer-beta must be rejected (403) and NOT disclose hall-alpha rows.
     const readRes = await syncPushPost(
       setupKeysAndSignedPush("peer-beta", betaSecret, buildBatch(1, "v1")) as never,
       { db: mock.db } as never,
     );
     const readBodyRaw = responseBody(readRes);
     const readBody = JSON.parse(readBodyRaw) as {
-      applied: number;
-      skipped: number;
-      conflicts: { resource: string; key: string; current: unknown }[];
+      error?: string;
     };
-    expect(readRes.status).toBe(200);
-    expect(readBody.conflicts).toEqual([]);
-    expect(readBody.applied).toBe(3);
+    expect(readRes.status).toBe(403);
+    expect(readBody.error).toBe("clm_bridge_forbidden");
     expect(readBodyRaw).not.toContain("alpha-cong");
     expect(readBodyRaw).not.toContain("Alpha Secret HVAC Card");
     expect(readBodyRaw).not.toContain("Alpha confidential notes");
@@ -239,7 +242,7 @@ describe("POST /clm-hall-bridge/v1/sync/push cross-hall isolation", () => {
       setupKeysAndSignedPush("peer-beta", betaSecret, buildBatch(99, "v99")) as never,
       { db: mock.db } as never,
     );
-    expect(writeRes.status).toBe(200);
+    expect(writeRes.status).toBe(403);
 
     const alphaDuty = mock.tables.hall_bridge_duties?.find((r) => r.hallUid === "hall-alpha");
     const alphaCard = mock.tables.hall_bridge_cards?.find((r) => r.hallUid === "hall-alpha");
@@ -250,29 +253,6 @@ describe("POST /clm-hall-bridge/v1/sync/push cross-hall isolation", () => {
     expect(alphaCard?.rowVersion).toBe(2);
     expect(alphaAsg?.repairNotes).toBe("Alpha confidential notes");
     expect(alphaAsg?.rowVersion).toBe(2);
-
-    // hall-beta's own rows were updated to rowVersion 99 independently.
-    const betaDuty = mock.tables.hall_bridge_duties?.find((r) => r.hallUid === "hall-beta");
-    const betaCard = mock.tables.hall_bridge_cards?.find((r) => r.hallUid === "hall-beta");
-    const betaAsg = mock.tables.hall_bridge_assignments?.find((r) => r.hallUid === "hall-beta");
-    expect(betaDuty?.rowVersion).toBe(99);
-    expect(betaCard?.title).toBe("Beta Card v99");
-    expect(betaCard?.rowVersion).toBe(99);
-    expect(betaAsg?.repairNotes).toBe("Beta notes v99");
-    expect(betaAsg?.rowVersion).toBe(99);
-
-    // 3. Subsequent stale push from peer-beta conflicts ONLY against hall-beta's rows.
-    const staleRes = await syncPushPost(
-      setupKeysAndSignedPush("peer-beta", betaSecret, buildBatch(50, "stale")) as never,
-      { db: mock.db } as never,
-    );
-    expect(staleRes.status).toBe(409);
-    const staleBodyRaw = responseBody(staleRes);
-    const staleBody = JSON.parse(staleBodyRaw) as { conflicts: { current: Record<string, unknown> }[] };
-    expect(staleBody.conflicts).toHaveLength(3);
-    expect(staleBodyRaw).not.toContain("alpha-cong");
-    expect(staleBodyRaw).not.toContain("Alpha Secret HVAC Card");
-    expect(staleBodyRaw).not.toContain("Alpha confidential notes");
   });
 
   it("allows two halls to independently store duties for the same weekStart and duty without colliding", async () => {

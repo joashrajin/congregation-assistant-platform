@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { encryptEnvelope } from "../sp/lib/crypto";
 import { BRIDGE_SECRET_PURPOSE, BRIDGE_VERSION, signBridgeRequest } from "../sp/lib/hall-bridge";
-import { POST as postChecklist } from "../sp/app/clm-hall-bridge/v1/maintenance/assignments/[id]/checklist/route";
-import { POST as postComplete } from "../sp/app/clm-hall-bridge/v1/maintenance/assignments/[id]/complete/route";
+import { POST as postBridgeChecklist } from "../sp/app/clm-hall-bridge/v1/maintenance/assignments/[id]/checklist/route";
+import { POST as postBridgeComplete } from "../sp/app/clm-hall-bridge/v1/maintenance/assignments/[id]/complete/route";
 
 type MockRow = Record<string, unknown> & { id: number };
 

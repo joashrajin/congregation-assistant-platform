@@ -1,3 +1,4 @@
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
 import {
@@ -42,29 +43,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
         backend. One-time codes are stored only as keyed HMAC-SHA256 digests.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/notices">
-          Notices &amp; events
-        </Link>
-        <Link className="pill-link" href="/workspace/attendance">
-          Attendance
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="devices" />
 
       <section className="section">
         <h2>Server address</h2>

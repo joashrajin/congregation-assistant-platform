@@ -68,6 +68,7 @@ function makeMockDb(seed: Partial<Record<string, Row[]>>) {
     mobile_request_nonces: [...(seed.mobile_request_nonces ?? [])],
     meeting_weeks: [...(seed.meeting_weeks ?? [])],
     meeting_parts: [...(seed.meeting_parts ?? [])],
+    special_events: [...(seed.special_events ?? [])],
     mobile_notifications: [...(seed.mobile_notifications ?? [])],
     hall_bridge_cards: [...(seed.hall_bridge_cards ?? [])],
     hall_bridge_duties: [...(seed.hall_bridge_duties ?? [])],
