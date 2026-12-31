@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "id": "20261231060404_2pqn72_update",
+  "ops": [
+    {
+      "op": "dropIndex",
+      "table": "hall_bridge_nonces",
+      "name": "nonceHash_queried"
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_nonces",
+      "index": {
+        "name": "idx_expiresAt",
+        "unique": false,
+        "columns": [
+          "expiresAt"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_nonces",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "expiresAt"
+            ],
+            "unique": false
+          }
+        ],
+        "addQueried": [
+          "expiresAt"
+        ],
+        "removeQueried": [
+          "nonceHash",
+          "peerId"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "active_queried",
+        "unique": false,
+        "columns": [
+          "active"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_cards",
+      "meta": {
+        "addQueried": [
+          "active"
+        ]
+      }
+    }
+  ]
+}

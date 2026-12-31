@@ -8,6 +8,7 @@ import {
   type BridgeCardPayload,
   type BridgeDutyPayload,
 } from "./hall-bridge";
+import { isValidOutboundHttpsUrl, safeOutboundFetch } from "./outbound-http";
 
 export function extractBridgePath(baseUrl: string, subPath: string): string {
   const cleanBase = baseUrl.trim().replace(/\/+$/, "");
@@ -82,12 +83,20 @@ export async function pushBridgeChangesToPeers(
     limit: 20,
   });
 
+  let pushed = 0;
+  let conflicts = 0;
+  const failures: string[] = [];
+
   const activePeers: ActivePushPeer[] = [];
   for (let i = 0; i < peers.length; i += 1) {
     const peer = peers[i];
     if (!peer || peer.revokedAt) continue;
     const baseUrl = (peer.baseUrl ?? "").trim().replace(/\/+$/, "");
-    if (!baseUrl.startsWith("https://")) continue;
+    if (baseUrl === "") continue;
+    if (!isValidOutboundHttpsUrl(baseUrl)) {
+      failures.push(`${peer.peerId}: invalid outbound URL`);
+      continue;
+    }
     activePeers.push({
       peerId: peer.peerId,
       baseUrl,
@@ -102,10 +111,6 @@ export async function pushBridgeChangesToPeers(
     maintenanceAssignments: payload.maintenanceAssignments ?? [],
     watermark: payload.watermark ?? new Date().toISOString(),
   });
-
-  let pushed = 0;
-  let conflicts = 0;
-  const failures: string[] = [];
 
   for (let offset = 0; offset < activePeers.length; offset += PEER_PUSH_BATCH_SIZE) {
     const batch = activePeers.slice(offset, offset + PEER_PUSH_BATCH_SIZE);
@@ -125,11 +130,11 @@ export async function pushBridgeChangesToPeers(
             pathAndQuery,
             rawBody,
           });
-          const response = await fetch(`${peer.baseUrl}/sync/push`, {
+          const response = await safeOutboundFetch(`${peer.baseUrl}/sync/push`, {
             method: "POST",
             headers,
             body: rawBody,
-            signal: AbortSignal.timeout(PEER_FETCH_TIMEOUT_MS),
+            timeoutMs: PEER_FETCH_TIMEOUT_MS,
           });
           if (response.status === 409) {
             return { status: "conflict" };

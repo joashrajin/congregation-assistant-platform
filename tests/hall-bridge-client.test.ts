@@ -11,7 +11,9 @@ import {
   slugifyPeerId,
 } from "../sp/lib/hall-bridge-client";
 import { BRIDGE_SECRET_PURPOSE, verifyBridgeSignature } from "../sp/lib/hall-bridge";
+import { setOutboundDnsResolver } from "../sp/lib/outbound-http";
 import { hallBridgeSyncCron } from "../sp/hall-bridge-sync";
+import { resolveNodeDnsRecords } from "./setup-outbound-dns";
 
 describe("sp/lib/hall-bridge-client", () => {
   const originalDataKey = process.env.CLM_DATA_KEY;
@@ -19,6 +21,7 @@ describe("sp/lib/hall-bridge-client", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    setOutboundDnsResolver(resolveNodeDnsRecords);
     if (originalDataKey === undefined) delete process.env.CLM_DATA_KEY;
     else process.env.CLM_DATA_KEY = originalDataKey;
     if (originalTokenKey === undefined) delete process.env.CLM_TOKEN_KEY;
@@ -108,6 +111,7 @@ describe("sp/lib/hall-bridge-client", () => {
   });
 
   it("passes AbortSignal to pullChangesFromHost fetch and propagates timeout errors", async () => {
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const updatedPeers: { id: number; patch: Record<string, unknown> }[] = [];
     const mockDb = {
       hall_bridge_duties: { list: async () => [], create: async () => ({ id: 1 }), update: async () => ({ id: 1 }) },
@@ -169,10 +173,11 @@ describe("sp/lib/hall-bridge-client", () => {
 
     await expect(
       pullChangesFromHost(mockDb, hostPeer, randomBytes(32), "ptn-south", () => "shared-secret"),
-    ).rejects.toThrow(/aborted due to timeout/);
+    ).rejects.toThrow(/timed out/);
   });
 
   it("batches hallBridgeSyncCron host pulls concurrently (max 5) and isolates failed hosts", async () => {
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
     const dataKeyHex = randomBytes(32).toString("hex");
     const tokenKeyHex = randomBytes(32).toString("hex");

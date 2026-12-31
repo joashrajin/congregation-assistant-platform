@@ -1,7 +1,9 @@
 import { f } from "spacepress";
 import { Link, notFound, useFormState, type PageProps } from "spacepress/app";
 import { verifyApplicationEmail } from "../../actions";
+import { FieldError } from "../../components/FieldError";
 import { isPlatformMode } from "../../lib/app-mode";
+import { bindFieldA11y } from "../../lib/form-fields";
 
 export const metadata = {
   title: "Verify application email",
@@ -18,7 +20,10 @@ export default function VerifyPage({ search: query }: PageProps<"verify", { toke
     notFound();
   }
   const state = useFormState(verifyApplicationEmail);
-  const prefilled = (query.token ?? state.values.token ?? "").trim();
+  const queryToken = (query.token ?? "").trim();
+  const prefilled = (state.values.token ?? query.token ?? "").trim();
+  const errorFields = state.error ? state.error.fields : undefined;
+  const tokenField = bindFieldA11y("token", errorFields ? errorFields.token : undefined, "hint-token");
 
   return (
     <>
@@ -51,9 +56,9 @@ export default function VerifyPage({ search: query }: PageProps<"verify", { toke
 
       {!state.result && (
         <form className="form-stack" action={verifyApplicationEmail}>
-          {prefilled !== "" ? (
+          {queryToken !== "" && !state.error ? (
             <>
-              <input type="hidden" name="token" value={prefilled} />
+              <input type="hidden" name="token" value={queryToken} />
               <div className="notice">
                 <p>
                   A verification token is ready from your link. Verification runs only when you
@@ -73,10 +78,14 @@ export default function VerifyPage({ search: query }: PageProps<"verify", { toke
                 maxLength={200}
                 autoComplete="off"
                 spellCheck={false}
+                defaultValue={prefilled}
+                aria-invalid={tokenField.ariaInvalid}
+                aria-describedby={tokenField.ariaDescribedBy}
               />
-              <p className="field-hint">
+              <p className="field-hint" id="hint-token">
                 Open the link sent to your email address, or paste the token value here.
               </p>
+              <FieldError fieldName="token" error={tokenField.error} />
             </div>
           )}
 

@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "id": "20261231060512_xgncg0_update",
+  "ops": [
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_duties",
+      "index": {
+        "name": "idx_hallUid_updatedAtIso",
+        "unique": false,
+        "columns": [
+          "hallUid",
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_duties",
+      "index": {
+        "name": "updatedAtIso_queried",
+        "unique": false,
+        "columns": [
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_duties",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "hallUid",
+              "updatedAtIso"
+            ],
+            "unique": false
+          }
+        ],
+        "addQueried": [
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "idx_hallUid_updatedAtIso",
+        "unique": false,
+        "columns": [
+          "hallUid",
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "active_queried",
+        "unique": false,
+        "columns": [
+          "active"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_cards",
+      "index": {
+        "name": "updatedAtIso_queried",
+        "unique": false,
+        "columns": [
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_cards",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "hallUid",
+              "updatedAtIso"
+            ],
+            "unique": false
+          }
+        ],
+        "addQueried": [
+          "active",
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_assignments",
+      "index": {
+        "name": "idx_hallUid_updatedAtIso",
+        "unique": false,
+        "columns": [
+          "hallUid",
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_assignments",
+      "index": {
+        "name": "updatedAtIso_queried",
+        "unique": false,
+        "columns": [
+          "updatedAtIso"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_assignments",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "hallUid",
+              "updatedAtIso"
+            ],
+            "unique": false
+          }
+        ],
+        "addQueried": [
+          "updatedAtIso"
+        ]
+      }
+    }
+  ]
+}

@@ -123,11 +123,34 @@ export function normalizeChecklistSections(raw: unknown[]): MaintenanceChecklist
   return sections;
 }
 
+export interface PreparsedMaintenanceCard {
+  code: string;
+  title: string;
+  category: string;
+  frequencyMonths: number;
+  isHighRisk: boolean;
+  reminders: string[];
+  checklist: MaintenanceChecklistSection[];
+}
+
+export interface FormattedMaintenanceCard extends PreparsedMaintenanceCard {
+  id: string;
+  categoryLabel: string;
+  scheduledMonths: number[];
+  congregationId: number | null;
+  congregationName: string | null;
+  hasSourcePdf: boolean;
+  active: boolean;
+  sortOrder: number;
+  rowVersion: number;
+  updatedAt: string;
+}
+
 export function formatMaintenanceCard(
   cardRow: MaintenanceCardRowLike,
   congIndex: HallCongregationIndex,
   ownPeerId: string,
-) {
+): FormattedMaintenanceCard {
   const isOwnDefault = cardRow.defaultHolderPeerId === ownPeerId;
   const cong = isOwnDefault
     ? null
@@ -163,16 +186,30 @@ export function formatMaintenanceAssignment(
     ownCongName: string;
     isManager: boolean;
     congIndex: HallCongregationIndex;
+    parsedCard?: PreparsedMaintenanceCard | null;
   },
 ) {
-  const checklist = cardRow
-    ? normalizeChecklistSections(safeJsonParseArray(cardRow.checklistJson))
-    : [];
-  const reminders = cardRow ? safeJsonParseStringArray(cardRow.remindersJson) : [];
-  const category =
-    cardRow && cardRow.category.trim() !== ""
-      ? cardRow.category.trim().toLowerCase()
-      : "general";
+  const parsedCard = opts.parsedCard ?? null;
+  const checklist = parsedCard
+    ? parsedCard.checklist
+    : cardRow
+      ? normalizeChecklistSections(safeJsonParseArray(cardRow.checklistJson))
+      : [];
+  const reminders = parsedCard
+    ? parsedCard.reminders
+    : cardRow
+      ? safeJsonParseStringArray(cardRow.remindersJson)
+      : [];
+  const rawCategory = parsedCard ? parsedCard.category : cardRow ? cardRow.category : "";
+  const category = rawCategory.trim() !== "" ? rawCategory.trim().toLowerCase() : "general";
+  const cardCode = parsedCard ? parsedCard.code : cardRow ? cardRow.code : row.code;
+  const cardTitle = parsedCard ? parsedCard.title : cardRow ? cardRow.title : row.code;
+  const frequencyMonths = parsedCard
+    ? parsedCard.frequencyMonths
+    : cardRow
+      ? cardRow.frequencyMonths
+      : 12;
+  const isHighRisk = parsedCard ? parsedCard.isHighRisk : cardRow ? cardRow.isHighRisk : false;
 
   let rawState: unknown = {};
   try {
@@ -225,11 +262,11 @@ export function formatMaintenanceAssignment(
   return {
     id: row.bridgeAssignmentId,
     cardId: row.bridgeCardId,
-    cardCode: cardRow ? cardRow.code : row.code,
-    cardTitle: cardRow ? cardRow.title : row.code,
+    cardCode,
+    cardTitle,
     category,
-    frequencyMonths: cardRow ? cardRow.frequencyMonths : 12,
-    isHighRisk: cardRow ? cardRow.isHighRisk : false,
+    frequencyMonths,
+    isHighRisk,
     reminders,
     checklist,
     checklistState: checklistStateOut,
@@ -266,6 +303,7 @@ export function computeDueCards(
   cardRows: MaintenanceCardRowLike[],
   assignmentRows: MaintenanceAssignmentRowLike[],
   currentMonth: string,
+  scheduledMonthsByCardKey?: Record<string, number[]>,
 ) {
   const monthPart = currentMonth.slice(5, 7);
   const monthNum = Number(monthPart);
@@ -314,7 +352,10 @@ export function computeDueCards(
     if (!card || !card.active) continue;
     const cardKey = `c:${card.bridgeCardId}`;
     if (Object.hasOwn(assignedThisMonth, cardKey)) continue;
-    const months = safeJsonParseNumberArray(card.scheduledMonthsJson);
+    const months =
+      scheduledMonthsByCardKey && Object.hasOwn(scheduledMonthsByCardKey, cardKey)
+        ? (scheduledMonthsByCardKey[cardKey] ?? [])
+        : safeJsonParseNumberArray(card.scheduledMonthsJson);
     if (!months.includes(monthNum)) continue;
     const category = card.category.trim() !== "" ? card.category.trim().toLowerCase() : "general";
     const lastCompleted = Object.hasOwn(lastCompletedByCard, cardKey)

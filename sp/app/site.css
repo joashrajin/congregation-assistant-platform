@@ -569,6 +569,17 @@ p {
   margin: 0.25rem 0 0;
 }
 
+.field-error {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--status-err-ink);
+  background: var(--status-err-bg);
+  border-left: 3px solid var(--status-err-ink);
+  border-radius: 0.35rem;
+  padding: 0.35rem 0.6rem;
+  margin: 0.35rem 0 0;
+}
+
 .field input[type="text"],
 .field input[type="email"],
 .field input[type="password"],
@@ -584,6 +595,13 @@ p {
   background: var(--surface);
   color: var(--ink);
   font: inherit;
+}
+
+.field input[aria-invalid="true"],
+.field select[aria-invalid="true"],
+.field textarea[aria-invalid="true"] {
+  border-color: var(--status-err-ink);
+  border-width: 2px;
 }
 
 .field textarea {
@@ -605,6 +623,11 @@ p {
   height: 1.25rem;
   flex-shrink: 0;
   accent-color: var(--accent);
+}
+
+.checkbox-row input[type="checkbox"][aria-invalid="true"] {
+  outline: 2px solid var(--status-err-ink);
+  outline-offset: 2px;
 }
 
 .checkbox-row label {
@@ -796,6 +819,12 @@ pre {
 pre code {
   background: transparent;
   padding: 0;
+}
+
+pre:focus-visible,
+.mono-box:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .site-footer {

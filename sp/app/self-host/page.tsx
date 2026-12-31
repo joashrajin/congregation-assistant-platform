@@ -34,7 +34,7 @@ export default function SelfHostPage() {
       <section className="section">
         <h2>Build the compiled plugins</h2>
         <p>Clone the repository, install dependencies, and compile the standalone plugin bundle:</p>
-        <pre>
+        <pre tabIndex={0} role="region" aria-label="Build commands">
           <code>{`npm install
 npm run check
 npm run wp:build`}</code>
@@ -53,7 +53,7 @@ npm run wp:build`}</code>
           server environment or hosting panel. The platform refuses to accept applications or run
           encryption when keys are missing, malformed, or identical.
         </p>
-        <pre>
+        <pre tabIndex={0} role="region" aria-label="Encryption key generation commands">
           <code>{`openssl rand -hex 32   # CLM_DATA_KEY
 openssl rand -hex 32   # CLM_TOKEN_KEY`}</code>
         </pre>

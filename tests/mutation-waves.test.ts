@@ -66,6 +66,7 @@ function createWaveTrackingDb(seed?: Partial<Record<string, Row[]>>) {
     meeting_weeks: [],
     meeting_parts: [],
     audit_events: [],
+    workspace_settings: [],
   };
 
   if (seed) {
