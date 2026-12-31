@@ -364,6 +364,7 @@ describe("applyMigrationBundle batched upserts", () => {
       devicesUpdated: 0,
       devicesSkippedRevoked: 0,
       deferredModules: [{ module: "web_push_subscriptions", count: 4 }],
+      extendedApplied: null,
     });
 
     expect(mock.tables.workspace_settings).toHaveLength(1);
@@ -450,6 +451,7 @@ describe("applyMigrationBundle batched upserts", () => {
       devicesUpdated: 1,
       devicesSkippedRevoked: 1,
       deferredModules: [{ module: "web_push_subscriptions", count: 4 }],
+      extendedApplied: null,
     });
 
     expect(mock.tables.workspace_settings).toHaveLength(1);

@@ -46,6 +46,10 @@ import {
   type MigrationBundleV1,
 } from "./lib/migration-bundle";
 import { buildMigrationBundleFromDb } from "./lib/migration-export";
+import {
+  applyMigrationExtendedModules,
+  type ExtendedModuleApplyCounts,
+} from "./lib/migration-extended";
 import { renderQrDataUri } from "./lib/qr-svg";
 import { OutboundHttpError, safeOutboundFetch } from "./lib/outbound-http";
 import { normalizeAndValidateTimezone } from "./lib/validation";
@@ -922,6 +926,20 @@ export const previewMigrationBundle = mutation(
       }
     }
 
+    const ext = bundle.extended;
+    const extendedCounts = ext
+      ? {
+          fieldServiceReports: ext.fieldServiceReports.length,
+          meetingAttendance: ext.meetingAttendance.length,
+          notices: ext.notices.length,
+          specialEvents: ext.specialEvents.length,
+          publicTalks: ext.publicTalks.length,
+          territories: ext.territories.length,
+          fieldServiceArrangements: ext.fieldServiceArrangements.length,
+          groupVisits: ext.groupVisits.length,
+        }
+      : null;
+
     return {
       ok: true,
       congregationName: bundle.sourceSite.congregationName,
@@ -938,6 +956,7 @@ export const previewMigrationBundle = mutation(
       adminDevicesToCreate,
       adminDevicesToUpdate,
       deferredModules: bundle.deferredModules,
+      extendedCounts,
     };
   },
 );
@@ -1047,6 +1066,34 @@ export const applyMigrationBundle = mutation(
       if (!d) continue;
       bundleDeviceUids.push(d.deviceUid);
       addParticipantUid(d.participantUid);
+    }
+    const extForUids = bundle.extended;
+    if (extForUids) {
+      for (let i = 0; i < extForUids.fieldServiceReports.length; i += 1) {
+        const r = extForUids.fieldServiceReports[i];
+        if (!r) continue;
+        addParticipantUid(r.participantUid);
+        addParticipantUid(r.submittedByParticipantUid);
+      }
+      for (let i = 0; i < extForUids.notices.length; i += 1) {
+        const n = extForUids.notices[i];
+        if (n) addParticipantUid(n.authorParticipantUid);
+      }
+      for (let i = 0; i < extForUids.publicTalks.length; i += 1) {
+        const t = extForUids.publicTalks[i];
+        if (!t) continue;
+        addParticipantUid(t.chairmanParticipantUid);
+        addParticipantUid(t.watchtowerReaderParticipantUid);
+        addParticipantUid(t.hospitalityHostParticipantUid);
+      }
+      for (let i = 0; i < extForUids.territories.length; i += 1) {
+        const tr = extForUids.territories[i];
+        if (tr) addParticipantUid(tr.assigneeParticipantUid);
+      }
+      for (let i = 0; i < extForUids.groupVisits.length; i += 1) {
+        const g = extForUids.groupVisits[i];
+        if (g) addParticipantUid(g.overseerParticipantUid);
+      }
     }
 
     const participantChunks = chunkUids(bundleParticipantUids);
@@ -1445,6 +1492,16 @@ export const applyMigrationBundle = mutation(
 
     await runInBoundedChunks(phase2Tasks, MIGRATION_UPSERT_CHUNK_SIZE);
 
+    let extendedApplied: ExtendedModuleApplyCounts | null = null;
+    if (bundle.extended) {
+      extendedApplied = await applyMigrationExtendedModules(
+        db.system,
+        bundle.extended,
+        peopleMap,
+        nowIso,
+      );
+    }
+
     await db.system.audit_events.create({
       action: "workspace.migration_imported",
       targetType: "workspace",
@@ -1467,6 +1524,7 @@ export const applyMigrationBundle = mutation(
       devicesUpdated,
       devicesSkippedRevoked,
       deferredModules: bundle.deferredModules,
+      extendedApplied,
     };
   },
 );

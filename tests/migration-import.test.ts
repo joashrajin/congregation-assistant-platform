@@ -91,6 +91,14 @@ function makeFakeDb(seed?: {
       mobile_request_nonces: new InMemoryTable(seed?.mobile_request_nonces ?? []),
       hall_bridge_cards: new InMemoryTable(seed?.hall_bridge_cards ?? []),
       audit_events: new InMemoryTable(seed?.audit_events ?? []),
+      service_reports: new InMemoryTable([]),
+      attendance_records: new InMemoryTable([]),
+      notices: new InMemoryTable([]),
+      special_events: new InMemoryTable([]),
+      public_talks: new InMemoryTable([]),
+      territories: new InMemoryTable([]),
+      field_service_arrangements: new InMemoryTable([]),
+      group_visits: new InMemoryTable([]),
     },
   };
 }
@@ -498,5 +506,110 @@ describe("migration import device revocation preservation", () => {
     };
     expect(activeBody.deviceId).toBe("dev_active_0002");
     expect(activeBody.isAdministrator).toBe(true);
+  });
+
+  it("previews extendedCounts and applies bundle.extended idempotently", async () => {
+    const db = makeFakeDb({
+      participants: [
+        { id: 7, participantUid: "part_ext_existing", displayName: "Existing Pub", roleKind: "publisher", active: true },
+      ],
+    });
+    const transferKey = randomBytes(32).toString("hex");
+    const bundle: MigrationBundleV1 = {
+      schemaVersion: 1,
+      exportedAt: "2026-12-31T10:00:00.000Z",
+      sourceSite: {
+        congregationName: "Riverside",
+        timezone: "Africa/Johannesburg",
+        midweekMeetingDay: "thursday",
+        weekendMeetingDay: "sunday",
+        publicTalkLabel: "Public talk",
+        privacyNoticeEnabled: false,
+        privacyNoticeRevision: 1,
+        privacyNoticeText: null,
+        privacyNoticeButtonLabel: "I have read and understand",
+      },
+      participants: [
+        {
+          participantUid: "part_ext_existing",
+          displayName: "Existing Pub",
+          groupLabel: "Group A",
+          roleKind: "publisher",
+          eligibleSections: ["ministry"],
+          active: true,
+          privacyNoticeRevisionAck: 1,
+        },
+      ],
+      meetingWeeks: [],
+      meetingParts: [],
+      mobileDevices: [],
+      deferredModules: [],
+      extended: {
+        fieldServiceReports: [
+          {
+            reportKey: "part_ext_existing:2026-12",
+            participantUid: "part_ext_existing",
+            year: 2026,
+            month: 12,
+            sharedInMinistry: true,
+            bibleStudies: 1,
+            auxiliaryPioneer: false,
+            hoursTenths: 0,
+            creditHoursTenths: 0,
+            remarks: null,
+            submittedBy: "self",
+            submittedByParticipantUid: "part_ext_existing",
+            locked: false,
+          },
+        ],
+        meetingAttendance: [],
+        notices: [
+          {
+            noticeUid: "notice_ext_001",
+            title: "Welcome",
+            body: "Test notice body",
+            category: "general",
+            isPinned: false,
+            isStanding: false,
+            audienceType: "all",
+            audienceGroupLabel: null,
+            authorParticipantUid: "part_ext_existing",
+            authorName: "Existing Pub",
+            expiresAt: "2027-01-31T23:59:59.000Z",
+            turnedOffAt: null,
+            revision: "rev_ext_0001",
+          },
+        ],
+        specialEvents: [],
+        publicTalks: [],
+        territories: [],
+        fieldServiceArrangements: [],
+        groupVisits: [],
+      },
+    };
+    const envelopeJson = encryptMigrationBundle(bundle, transferKey);
+    const preview = await previewMigrationBundle(
+      { db, user: { id: 1, role: "admin" } } as never,
+      { bundleJson: envelopeJson, transferKey },
+    );
+    expect(preview.extendedCounts?.fieldServiceReports).toBe(1);
+    expect(preview.extendedCounts?.notices).toBe(1);
+
+    const first = await applyMigrationBundle(
+      { db, user: { id: 1, role: "admin" } } as never,
+      { bundleJson: envelopeJson, transferKey, confirmImport: "on" },
+    );
+    expect(first.extendedApplied?.fieldServiceReports).toEqual({ created: 1, updated: 0, skipped: 0 });
+    expect(first.extendedApplied?.notices).toEqual({ created: 1, updated: 0, skipped: 0 });
+    expect(db.system.service_reports.rows[0]?.participantId).toBe(7);
+
+    const second = await applyMigrationBundle(
+      { db, user: { id: 1, role: "admin" } } as never,
+      { bundleJson: envelopeJson, transferKey, confirmImport: "on" },
+    );
+    expect(second.extendedApplied?.fieldServiceReports).toEqual({ created: 0, updated: 1, skipped: 0 });
+    expect(second.extendedApplied?.notices).toEqual({ created: 0, updated: 1, skipped: 0 });
+    expect(db.system.service_reports.rows).toHaveLength(1);
+    expect(db.system.notices.rows).toHaveLength(1);
   });
 });
