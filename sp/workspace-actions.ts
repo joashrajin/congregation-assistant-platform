@@ -20,10 +20,12 @@ import {
 } from "./lib/hall-bridge";
 import { hallBridgePushJob } from "./hall-bridge-push";
 import {
+  HALL_BRIDGE_WRITE_CHUNK_SIZE,
   applyBridgeBatchToDb,
   parseHallRotaLink,
   parsePairingPayload,
   pullChangesFromHost,
+  runBridgeWriteWaves,
 } from "./lib/hall-bridge-client";
 import {
   MOBILE_PAIRING_TTL_MS,
@@ -1981,19 +1983,27 @@ export const syncHallRotaLink = mutation(
 
     const appliedResult = await applyBridgeBatchToDb(db.system, hallUid, { hallDuties: dutiesBatch });
 
-    let removed = 0;
     const existingDuties = await db.system.hall_bridge_duties.list({
       where: { hallUid },
       limit: 300,
     });
+    const purgeIds: number[] = [];
     for (let i = 0; i < existingDuties.length; i += 1) {
       const row = existingDuties[i];
       if (!row) continue;
       if (Object.hasOwn(seenWeeks, row.weekStart) && !Object.hasOwn(activeDutyKeys, row.dutyKey)) {
-        await db.system.hall_bridge_duties.purge(row.id);
-        removed += 1;
+        purgeIds.push(row.id);
       }
     }
+    const purgeTasks: (() => Promise<unknown>)[] = [];
+    for (let i = 0; i < purgeIds.length; i += 1) {
+      const dutyId = purgeIds[i];
+      if (dutyId !== undefined) {
+        purgeTasks.push(() => db.system.hall_bridge_duties.purge(dutyId));
+      }
+    }
+    await runBridgeWriteWaves(purgeTasks, HALL_BRIDGE_WRITE_CHUNK_SIZE);
+    const removed = purgeIds.length;
 
     await db.system.audit_events.create({
       action: "hall_bridge.rota_link_synced",
