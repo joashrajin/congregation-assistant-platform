@@ -860,3 +860,118 @@ pre:focus-visible,
     transition: opacity 120ms ease;
   }
 }
+
+/* Printable admin sheets */
+.print-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.75rem 0 1.25rem;
+}
+
+.print-sheet {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 1rem;
+  margin-top: 0.85rem;
+}
+
+.print-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.print-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.print-table th,
+.print-table td {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.print-table th {
+  background: var(--surface-subtle);
+  font-weight: 700;
+}
+
+.print-meta {
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  margin: 0 0 0.75rem;
+}
+
+@media print {
+  :root {
+    color-scheme: light;
+    --paper: #ffffff;
+    --surface: #ffffff;
+    --surface-subtle: #f3f4f6;
+    --ink: #000000;
+    --ink-muted: #333333;
+    --border: #999999;
+    --border-strong: #555555;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11pt;
+  }
+
+  .skip-link,
+  .masthead,
+  .bottom-nav,
+  .site-footer,
+  .subnav-pills,
+  .print-toolbar,
+  .no-print {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+  }
+
+  .container {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  .print-sheet,
+  .card {
+    border: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+  }
+
+  .print-table {
+    font-size: 9.5pt;
+    page-break-inside: auto;
+  }
+
+  .print-table tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+
+  .print-table th,
+  .print-table td {
+    border: 1px solid #666666 !important;
+    padding: 4pt 6pt !important;
+  }
+
+  .print-table thead {
+    display: table-header-group;
+  }
+}
+
