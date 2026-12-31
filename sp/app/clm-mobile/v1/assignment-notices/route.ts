@@ -133,13 +133,15 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       const recipientIds = new Set<number>();
       for (let i = 0; i < activeParticipants.length; i += 1) {
         const p = activeParticipants[i];
-        if (p && canManageAssignmentNotices("", p.roleKind ?? "")) {
+        if (!p) continue;
+        if (canManageAssignmentNotices("", p.roleKind ?? "")) {
           recipientIds.add(p.id);
         }
       }
       for (let i = 0; i < adminDevices.length; i += 1) {
         const d = adminDevices[i];
-        if (d && !d.revokedAt && typeof d.participantId === "number") {
+        if (!d) continue;
+        if (!d.revokedAt && typeof d.participantId === "number") {
           recipientIds.add(d.participantId);
         }
       }
