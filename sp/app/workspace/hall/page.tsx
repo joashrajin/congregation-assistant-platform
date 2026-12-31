@@ -3,6 +3,8 @@ import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
   assignHallDutyLocalGroup,
   createHallBridgePairingCode,
+  createOrRotateHallRotaLink,
+  disableHallRotaLink,
   joinHallBridge,
   reassignHallBridgeHolder,
   revokeHallBridgePeer,
@@ -23,6 +25,8 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
   const joinState = useFormState(joinHallBridge);
   const syncState = useFormState(syncHallBridgeNow);
   const rotaState = useFormState(syncHallRotaLink);
+  const rotaCreateState = useFormState(createOrRotateHallRotaLink);
+  const rotaDisableState = useFormState(disableHallRotaLink);
   const revokeState = useFormState(revokeHallBridgePeer);
   const dutyState = useFormState(assignHallDutyLocalGroup);
   const reassignState = useFormState(reassignHallBridgeHolder);
@@ -85,6 +89,17 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
     }),
   ]);
 
+  const rotaLinkRows = await db.system.hall_rota_links.list({
+    where: { singletonKey: "default" },
+    limit: 1,
+    columns: {
+      id: true,
+      singletonKey: true,
+      updatedAt: true,
+    },
+  });
+  const activeRotaLink = rotaLinkRows[0];
+
   const activePeers = peers.filter((p) => !p.revokedAt);
   const pairingResult = pairingState.result as {
     hallName?: string;
@@ -103,6 +118,16 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
     applied?: number;
     skipped?: number;
     congregation?: string;
+  } | null;
+  const rotaCreateResult = rotaCreateState.result as {
+    rotated?: boolean;
+    key?: string;
+    rotaUrl?: string;
+    endpointUrl?: string;
+    updatedAt?: string;
+  } | null;
+  const rotaDisableResult = rotaDisableState.result as {
+    disabled?: boolean;
   } | null;
   const joinResult = joinState.result as {
     hallName?: string;
@@ -129,6 +154,8 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         joinState.error ||
         syncState.error ||
         rotaState.error ||
+        rotaCreateState.error ||
+        rotaDisableState.error ||
         revokeState.error ||
         dutyState.error ||
         reassignState.error) && (
@@ -138,11 +165,45 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
               joinState.error?.message ??
               syncState.error?.message ??
               rotaState.error?.message ??
+              rotaCreateState.error?.message ??
+              rotaDisableState.error?.message ??
               revokeState.error?.message ??
               dutyState.error?.message ??
               reassignState.error?.message}
           </p>
         </div>
+      )}
+
+      {rotaDisableResult && rotaDisableResult.disabled && (
+        <div className="notice notice-ok" role="status">
+          <p>View-only hall rota link turned off. Previous links no longer work.</p>
+        </div>
+      )}
+
+      {rotaCreateResult && (
+        <section className="card card-highlight" role="status">
+          <h3>
+            {rotaCreateResult.rotated
+              ? "View-only hall rota link rotated"
+              : "View-only hall rota link created"}
+          </h3>
+          <p className="eyebrow-note">
+            Copy this link now — it is stored only as a cryptographic hash and cannot be shown again
+            after you leave this page.
+          </p>
+          <p>
+            <strong>Link:</strong>{" "}
+            <code>{rotaCreateResult.rotaUrl ?? ""}</code>
+          </p>
+          <p>
+            <strong>One-time key:</strong>{" "}
+            <code>{rotaCreateResult.key ?? ""}</code>
+          </p>
+          <p>
+            <strong>API endpoint:</strong>{" "}
+            <code>{rotaCreateResult.endpointUrl ?? ""}</code>
+          </p>
+        </section>
       )}
 
       {joinResult && (
@@ -243,6 +304,39 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
             Pull rota now
           </button>
         </form>
+      </section>
+
+      <section className="card section">
+        <div className="card-header">
+          <div>
+            <h2>View-only hall rota link</h2>
+            <p className="eyebrow-note">
+              Share a read-only 26-week cleaning &amp; gardening rota link served by{" "}
+              <code>POST /clm-mobile/v1/hall-rota</code>. Only a one-way digest is stored; rotating
+              or turning off the link invalidates previous keys immediately.
+            </p>
+          </div>
+          <span className={activeRotaLink ? "status-pill status-ok" : "status-pill"}>
+            {activeRotaLink ? "Active" : "Off"}
+          </span>
+        </div>
+        {activeRotaLink && (
+          <p className="eyebrow-note">
+            Last updated: <strong>{activeRotaLink.updatedAt}</strong>
+          </p>
+        )}
+        <form action={createOrRotateHallRotaLink} className="form-stack">
+          <button type="submit" className="button button-full">
+            {activeRotaLink ? "Rotate view-only link" : "Create view-only link"}
+          </button>
+        </form>
+        {activeRotaLink && (
+          <form action={disableHallRotaLink} className="form-stack">
+            <button type="submit" className="button button-danger button-full">
+              Turn off link
+            </button>
+          </form>
+        )}
       </section>
 
       <section className="card section">

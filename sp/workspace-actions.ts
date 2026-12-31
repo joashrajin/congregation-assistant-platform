@@ -2122,5 +2122,102 @@ export const exportMigrationBundle = mutation(
   },
 );
 
+export const createOrRotateHallRotaLink = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
 
+    const keys = readValidConfiguredKeys();
+    if (!keys) {
+      throw new HttpError(
+        503,
+        "keys_unavailable",
+        "Configure distinct CLM_DATA_KEY and CLM_TOKEN_KEY variables first.",
+      );
+    }
 
+    const rawKey = randomBytes(32).toString("base64url") as string;
+    const tokenHash = hashMobileSecret("hall_rota.link", rawKey, keys.tokenKey);
+    const nowIso = new Date().toISOString();
+
+    const existingRows = await db.system.hall_rota_links.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    let recordId = 0;
+
+    if (existing) {
+      await db.system.hall_rota_links.update(existing.id, {
+        tokenHash,
+        createdByUserId: user.id,
+        updatedAt: nowIso,
+      });
+      recordId = existing.id;
+    } else {
+      const created = await db.system.hall_rota_links.create({
+        singletonKey: "default",
+        tokenHash,
+        createdByUserId: user.id,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      recordId = created.id;
+    }
+
+    await db.system.audit_events.create({
+      action: existing ? "hall_rota_link.rotated" : "hall_rota_link.created",
+      targetType: "hall_rota_link",
+      targetId: recordId,
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: existing
+        ? "View-only hall rota link rotated; previous key invalidated."
+        : "View-only hall rota link created.",
+      createdAt: nowIso,
+    });
+
+    const baseUrl = String(home_url("")).replace(/\/+$/, "");
+    const endpointUrl = `${baseUrl}/clm-mobile/v1/hall-rota`;
+    const rotaUrl = `${baseUrl}/clm/hall-rota/#k=${rawKey}`;
+
+    return {
+      ok: true,
+      rotated: Boolean(existing),
+      key: rawKey,
+      rotaUrl,
+      endpointUrl,
+      updatedAt: nowIso,
+    };
+  },
+);
+
+export const disableHallRotaLink = mutation(
+  { access: "admin", rateLimit: "20/min" },
+  async ({ db, user }) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+
+    const existingRows = await db.system.hall_rota_links.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+    });
+    const existing = existingRows[0];
+    if (!existing) {
+      return { ok: true, disabled: false };
+    }
+
+    await db.system.hall_rota_links.purge(existing.id);
+
+    await db.system.audit_events.create({
+      action: "hall_rota_link.disabled",
+      targetType: "hall_rota_link",
+      targetId: existing.id,
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: "View-only hall rota link disabled.",
+      createdAt: new Date().toISOString(),
+    });
+
+    return { ok: true, disabled: true };
+  },
+);
