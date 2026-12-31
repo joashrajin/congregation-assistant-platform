@@ -483,6 +483,8 @@ describe("rendered page accessibility attributes", () => {
 
     const WorkspacePage = await loadPageRenderer("sp/app/workspace/page.tsx", "WorkspacePage", {
       Link: (props: Record<string, unknown>) => h("a", props, props.children),
+      WorkspaceSubnav: (props: Record<string, unknown>) =>
+        h("nav", { className: "subnav-pills", "data-active": props.active }),
       useFormState: (action: unknown) => formStates.get(action) ?? emptyFormState(),
       home_url: (path = "") => `https://example.test${path}`,
       FieldError: FieldErrorComponent,

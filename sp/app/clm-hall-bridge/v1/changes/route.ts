@@ -1,4 +1,4 @@
-import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import type { Db, RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { BRIDGE_PROTOCOL, BRIDGE_VERSION } from "../../../../lib/hall-bridge";
 import {
   authenticateBridgeRequest,
@@ -10,7 +10,53 @@ import {
   serializeDutyRow,
 } from "../../../../lib/hall-bridge-http";
 
+const DUTIES_LIMIT = 500;
+const CARDS_LIMIT = 200;
+const ASSIGNMENTS_LIMIT = 500;
+
 export const access = "anyone";
+
+async function loadBridgeChangeRows(db: Db, hallUid: string, since: string) {
+  if (since !== "") {
+    const [dutyRowsRaw, cardRowsRaw, assignmentRowsRaw] = await Promise.all([
+      db.system.hall_bridge_duties.list({
+        where: { hallUid, updatedAtIso: { gt: since } },
+        orderBy: { updatedAtIso: "asc" },
+        limit: DUTIES_LIMIT + 1,
+      }),
+      db.system.hall_bridge_cards.list({
+        where: { hallUid, updatedAtIso: { gt: since } },
+        orderBy: { updatedAtIso: "asc" },
+        limit: CARDS_LIMIT + 1,
+      }),
+      db.system.hall_bridge_assignments.list({
+        where: { hallUid, updatedAtIso: { gt: since } },
+        orderBy: { updatedAtIso: "asc" },
+        limit: ASSIGNMENTS_LIMIT + 1,
+      }),
+    ]);
+    return { dutyRowsRaw, cardRowsRaw, assignmentRowsRaw };
+  }
+
+  const [dutyRowsRaw, cardRowsRaw, assignmentRowsRaw] = await Promise.all([
+    db.system.hall_bridge_duties.list({
+      where: { hallUid },
+      orderBy: { updatedAtIso: "asc" },
+      limit: DUTIES_LIMIT + 1,
+    }),
+    db.system.hall_bridge_cards.list({
+      where: { hallUid },
+      orderBy: { updatedAtIso: "asc" },
+      limit: CARDS_LIMIT + 1,
+    }),
+    db.system.hall_bridge_assignments.list({
+      where: { hallUid },
+      orderBy: { updatedAtIso: "asc" },
+      limit: ASSIGNMENTS_LIMIT + 1,
+    }),
+  ]);
+  return { dutyRowsRaw, cardRowsRaw, assignmentRowsRaw };
+}
 
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
   const auth = await authenticateBridgeRequest({
@@ -28,41 +74,78 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
   const since = (request.query.get("since") ?? "").trim();
 
-  const [dutyRows, cardRows, assignmentRows] = await Promise.all([
-    db.system.hall_bridge_duties.list({ where: { hallUid: peer.hallUid }, limit: 500 }),
-    db.system.hall_bridge_cards.list({ where: { hallUid: peer.hallUid }, limit: 200 }),
-    db.system.hall_bridge_assignments.list({ where: { hallUid: peer.hallUid }, limit: 500 }),
-  ]);
+  const { dutyRowsRaw, cardRowsRaw, assignmentRowsRaw } = await loadBridgeChangeRows(
+    db,
+    peer.hallUid,
+    since,
+  );
+
+  const dutiesTruncated = dutyRowsRaw.length > DUTIES_LIMIT;
+  const dutyLimit = dutiesTruncated ? DUTIES_LIMIT : dutyRowsRaw.length;
+
+  const cardsTruncated = cardRowsRaw.length > CARDS_LIMIT;
+  const cardLimit = cardsTruncated ? CARDS_LIMIT : cardRowsRaw.length;
+
+  const assignmentsTruncated = assignmentRowsRaw.length > ASSIGNMENTS_LIMIT;
+  const assignmentLimit = assignmentsTruncated ? ASSIGNMENTS_LIMIT : assignmentRowsRaw.length;
 
   const timestamps: string[] = [];
-  const dutiesOut = [];
-  for (let i = 0; i < dutyRows.length; i += 1) {
-    const row = dutyRows[i];
+  const dutiesOut: unknown[] = [];
+  let lastDutyUpdatedAt = "";
+  for (let i = 0; i < dutyLimit; i += 1) {
+    const row = dutyRowsRaw[i];
     if (!row) continue;
-    if (since !== "" && row.updatedAtIso <= since) continue;
+    lastDutyUpdatedAt = row.updatedAtIso;
     timestamps.push(row.updatedAtIso);
     dutiesOut.push(serializeDutyRow(row));
   }
 
-  const cardsOut = [];
-  for (let i = 0; i < cardRows.length; i += 1) {
-    const row = cardRows[i];
+  const cardsOut: unknown[] = [];
+  let lastCardUpdatedAt = "";
+  for (let i = 0; i < cardLimit; i += 1) {
+    const row = cardRowsRaw[i];
     if (!row) continue;
-    if (since !== "" && row.updatedAtIso <= since) continue;
+    lastCardUpdatedAt = row.updatedAtIso;
     timestamps.push(row.updatedAtIso);
     cardsOut.push(serializeCardRow(row));
   }
 
-  const assignmentsOut = [];
-  for (let i = 0; i < assignmentRows.length; i += 1) {
-    const row = assignmentRows[i];
+  const assignmentsOut: unknown[] = [];
+  let lastAssignmentUpdatedAt = "";
+  for (let i = 0; i < assignmentLimit; i += 1) {
+    const row = assignmentRowsRaw[i];
     if (!row) continue;
-    if (since !== "" && row.updatedAtIso <= since) continue;
+    lastAssignmentUpdatedAt = row.updatedAtIso;
     timestamps.push(row.updatedAtIso);
     assignmentsOut.push(serializeAssignmentRow(row));
   }
 
-  const watermark = timestamps.length > 0 ? maxIsoWatermark(timestamps) : (since !== "" ? since : new Date().toISOString());
+  let watermark = "";
+  if (timestamps.length > 0) {
+    watermark = maxIsoWatermark(timestamps);
+  } else if (since !== "") {
+    watermark = since;
+  } else {
+    watermark = new Date().toISOString();
+  }
+
+  let clampBoundary = "";
+  if (dutiesTruncated && lastDutyUpdatedAt !== "") {
+    clampBoundary = lastDutyUpdatedAt;
+  }
+  if (cardsTruncated && lastCardUpdatedAt !== "") {
+    if (clampBoundary === "" || lastCardUpdatedAt < clampBoundary) {
+      clampBoundary = lastCardUpdatedAt;
+    }
+  }
+  if (assignmentsTruncated && lastAssignmentUpdatedAt !== "") {
+    if (clampBoundary === "" || lastAssignmentUpdatedAt < clampBoundary) {
+      clampBoundary = lastAssignmentUpdatedAt;
+    }
+  }
+  if (clampBoundary !== "" && clampBoundary < watermark) {
+    watermark = clampBoundary;
+  }
 
   return bridgeJson(200, {
     version: BRIDGE_VERSION,

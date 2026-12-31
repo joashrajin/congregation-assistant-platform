@@ -1,3 +1,4 @@
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
   assignHallDutyLocalGroup,
@@ -27,17 +28,86 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
   const reassignState = useFormState(reassignHallBridgeHolder);
 
   const [peers, duties, cards, assignments] = await Promise.all([
-    db.system.hall_bridge_peers.list({ orderBy: { createdAt: "desc" }, limit: 20 }),
-    db.system.hall_bridge_duties.list({ orderBy: { weekStart: "asc" }, limit: 100 }),
-    db.system.hall_bridge_cards.list({ orderBy: { sortOrder: "asc" }, limit: 100 }),
-    db.system.hall_bridge_assignments.list({ orderBy: { scheduledMonth: "desc" }, limit: 100 }),
+    db.system.hall_bridge_peers.list({
+      orderBy: { createdAt: "desc" },
+      limit: 20,
+      columns: {
+        id: true,
+        peerId: true,
+        displayName: true,
+        role: true,
+        platform: true,
+        hallName: true,
+        lastSyncAt: true,
+        revokedAt: true,
+      },
+    }),
+    db.system.hall_bridge_duties.list({
+      orderBy: { weekStart: "asc" },
+      limit: 100,
+      columns: {
+        id: true,
+        hallUid: true,
+        dutyKey: true,
+        weekStart: true,
+        duty: true,
+        holderPeerId: true,
+        localGroupLabel: true,
+        rowVersion: true,
+      },
+    }),
+    db.system.hall_bridge_cards.list({
+      orderBy: { sortOrder: "asc" },
+      limit: 100,
+      columns: {
+        id: true,
+        bridgeCardId: true,
+        code: true,
+        title: true,
+        defaultHolderPeerId: true,
+        rowVersion: true,
+        isHighRisk: true,
+      },
+    }),
+    db.system.hall_bridge_assignments.list({
+      orderBy: { scheduledMonth: "desc" },
+      limit: 100,
+      columns: {
+        id: true,
+        bridgeAssignmentId: true,
+        code: true,
+        scheduledMonth: true,
+        holderPeerId: true,
+        previousHolderPeerId: true,
+        rowVersion: true,
+        status: true,
+      },
+    }),
   ]);
 
   const activePeers = peers.filter((p) => !p.revokedAt);
-  const pairingResult = pairingState.result;
-  const syncResult = syncState.result;
-  const rotaResult = rotaState.result;
-  const joinResult = joinState.result;
+  const pairingResult = pairingState.result as {
+    hallName?: string;
+    hostPeerId?: string;
+    baseUrl?: string;
+    pairingPayload?: string;
+    token?: string;
+    expiresAt?: string;
+  } | null;
+  const syncResult = syncState.result as {
+    hostPeerId?: string;
+    applied?: number;
+    skipped?: number;
+  } | null;
+  const rotaResult = rotaState.result as {
+    applied?: number;
+    skipped?: number;
+    congregation?: string;
+  } | null;
+  const joinResult = joinState.result as {
+    hallName?: string;
+    hostPeerId?: string;
+  } | null;
 
   return (
     <>
@@ -48,23 +118,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         publisher PII — group rosters and helper lists stay strictly local.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="hall" />
 
       {(pairingState.error ||
         joinState.error ||
@@ -99,8 +153,8 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       {syncResult && (
         <div className="notice notice-ok" role="status">
           <p>
-            Synced with <code>{syncResult.hostPeerId ?? ""}</code>: {syncResult.applied ?? 0}{" "}
-            updated, {syncResult.skipped ?? 0} unchanged.
+            Synced with <code>{syncResult?.hostPeerId ?? ""}</code>:{" "}
+            {syncResult?.applied ?? 0} updated, {syncResult?.skipped ?? 0} unchanged.
           </p>
         </div>
       )}
@@ -273,6 +327,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
                 </div>
                 <form action={assignHallDutyLocalGroup} className="form-stack">
                   <input type="hidden" name="dutyKey" value={duty.dutyKey} />
+                  <input type="hidden" name="hallUid" value={duty.hallUid} />
                   <label className="field">
                     <span>Local group</span>
                     <input

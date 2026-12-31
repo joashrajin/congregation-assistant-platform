@@ -10,6 +10,7 @@ import {
   DEFAULT_HALL_DUTY_WEEKS,
   MAX_HALL_DUTY_WEEKS,
   UNASSIGNED_OWN_GROUP_ID,
+  addDaysIso,
   buildHallCongregations,
   buildHallDutyPlanResponse,
   buildLocalGroups,
@@ -22,8 +23,11 @@ import {
   mobileError,
   mobileJson,
   parseJsonObject,
+  readQueryParam,
   requireMobileAuth,
 } from "../../../../lib/mobile-http";
+
+const HALL_DUTY_WRITE_BATCH_SIZE = 25;
 
 export const access = "anyone";
 
@@ -39,15 +43,27 @@ interface ResolveDutyResult {
   error: RouteResponse | null;
 }
 
+interface ParsedWeekInput {
+  weekStart: string;
+  cleaning: unknown;
+  gardening: unknown;
+}
+
 interface PlannedDutyMutation {
   weekStart: string;
   duty: BridgeDutyKind;
   dutyKey: string;
   existingId: number | null;
   existingHolderPeerId: string | null;
+  existingLocalGroupLabel: string | null;
   existingRowVersion: number;
   existingHallUid: string | null;
   resolution: DutyResolution;
+}
+
+interface PendingDutyWrite {
+  kind: "purge" | "updateHolder" | "updateGroup" | "create";
+  item: PlannedDutyMutation;
 }
 
 function findGroupById(groups: HallDutyGroup[], id: number): HallDutyGroup | null {
@@ -170,11 +186,12 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.response!;
   }
   const device = auth.device!;
+  const query = auth.query!;
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const thisWeek = mondayOfDate(todayIso);
 
-  const fromRaw = (request.query.get("from") ?? "").trim();
+  const fromRaw = (readQueryParam(query, "from") ?? "").trim();
   let from = thisWeek;
   if (fromRaw !== "") {
     if (!isValidBridgeDate(fromRaw)) {
@@ -183,7 +200,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     from = mondayOfDate(fromRaw);
   }
 
-  const weeksRaw = (request.query.get("weeks") ?? "").trim();
+  const weeksRaw = (readQueryParam(query, "weeks") ?? "").trim();
   let weekCount = DEFAULT_HALL_DUTY_WEEKS;
   if (weeksRaw !== "") {
     if (!/^\d+$/.test(weeksRaw)) {
@@ -203,7 +220,11 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       limit: 2500,
       columns: { groupLabel: true },
     }),
-    db.system.hall_bridge_duties.list({ orderBy: { weekStart: "asc" }, limit: 300 }),
+    db.system.hall_bridge_duties.list({
+      where: { weekStart: { gte: from, lte: addDaysIso(from, weekCount * 7 - 1) } },
+      orderBy: { weekStart: "asc" },
+      limit: weekCount * 2,
+    }),
     db.system.hall_bridge_peers.list({ limit: 20 }),
   ]);
 
@@ -253,54 +274,12 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "weeks must contain 1 to 60 entries.");
   }
 
-  const [settingsRows, participantRows, dutyRows, peerRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    db.system.participants.list({
-      where: { active: true },
-      limit: 2500,
-      columns: { groupLabel: true },
-    }),
-    db.system.hall_bridge_duties.list({ orderBy: { weekStart: "asc" }, limit: 300 }),
-    db.system.hall_bridge_peers.list({ limit: 20 }),
-  ]);
+  // Parse and validate all submitted weekStart entries before querying existing duties.
+  const parsedWeeks: ParsedWeekInput[] = [];
+  const requestedDutyKeys: string[] = [];
+  const seenRequestedKeys: Record<string, true> = {};
+  const dutiesOrder: BridgeDutyKind[] = ["cleaning", "gardening"];
 
-  const settings = settingsRows[0];
-  const ownCongName = settings ? settings.congregationName : "Our congregation";
-  const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
-  const groups = buildLocalGroups(participantRows);
-  const congIndex = buildHallCongregations(peerRows, ownPeerId);
-
-  let defaultHallUid = `hall_${ownPeerId}`;
-  for (let i = 0; i < peerRows.length; i += 1) {
-    const p = peerRows[i];
-    if (p && !p.revokedAt && p.hallUid.trim() !== "") {
-      defaultHallUid = p.hallUid.trim();
-      break;
-    }
-  }
-  const firstDuty = dutyRows[0];
-  if (defaultHallUid === `hall_${ownPeerId}` && firstDuty && firstDuty.hallUid.trim() !== "") {
-    defaultHallUid = firstDuty.hallUid.trim();
-  }
-
-  const existingByKey: Record<
-    string,
-    { id: number; hallUid: string; holderPeerId: string; rowVersion: number }
-  > = {};
-  for (let i = 0; i < dutyRows.length; i += 1) {
-    const r = dutyRows[i];
-    if (r) {
-      existingByKey[`d:${r.dutyKey}`] = {
-        id: r.id,
-        hallUid: r.hallUid,
-        holderPeerId: r.holderPeerId,
-        rowVersion: r.rowVersion,
-      };
-    }
-  }
-
-  // Validate every entry before writing so 400/409 errors never partially mutate state.
-  const planned: PlannedDutyMutation[] = [];
   for (let i = 0; i < weeksInput.length; i += 1) {
     const rawWeek = weeksInput[i];
     if (typeof rawWeek !== "object" || rawWeek === null || Array.isArray(rawWeek)) {
@@ -311,19 +290,113 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     if (!isValidBridgeDate(weekStart) || mondayOfDate(weekStart) !== weekStart) {
       return mobileError(400, "invalid_date", "weekStart must be an ISO Monday (YYYY-MM-DD).");
     }
-
-    const duties: BridgeDutyKind[] = ["cleaning", "gardening"];
-    for (let d = 0; d < duties.length; d += 1) {
-      const duty = duties[d];
+    for (let d = 0; d < dutiesOrder.length; d += 1) {
+      const duty = dutiesOrder[d];
       if (!duty) continue;
       if (!Object.hasOwn(wObj, duty)) {
         return mobileError(400, "invalid_request", `Missing ${duty} choice for ${weekStart}.`);
       }
       const dutyKey = buildDutyKey(weekStart, duty);
+      const seenKey = `d:${dutyKey}`;
+      if (!Object.hasOwn(seenRequestedKeys, seenKey)) {
+        seenRequestedKeys[seenKey] = true;
+        requestedDutyKeys.push(dutyKey);
+      }
+    }
+    parsedWeeks.push({
+      weekStart,
+      cleaning: wObj.cleaning,
+      gardening: wObj.gardening,
+    });
+  }
+
+  const [settingsRows, participantRows, dutyRows, peerRows] = await Promise.all([
+    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    db.system.participants.list({
+      where: { active: true },
+      limit: 2500,
+      columns: { groupLabel: true },
+    }),
+    db.system.hall_bridge_duties.list({
+      where: { dutyKey: { in: requestedDutyKeys } },
+      limit: requestedDutyKeys.length,
+    }),
+    db.system.hall_bridge_peers.list({ limit: 20 }),
+  ]);
+
+  const settings = settingsRows[0];
+  const ownCongName = settings ? settings.congregationName : "Our congregation";
+  const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
+  const groups = buildLocalGroups(participantRows);
+  const congIndex = buildHallCongregations(peerRows, ownPeerId);
+
+  let defaultHallUid = `hall_${ownPeerId}`;
+  let hasResolvedHallUid = false;
+  for (let i = 0; i < peerRows.length; i += 1) {
+    const p = peerRows[i];
+    if (p && !p.revokedAt && p.hallUid.trim() !== "") {
+      defaultHallUid = p.hallUid.trim();
+      hasResolvedHallUid = true;
+      break;
+    }
+  }
+  if (!hasResolvedHallUid) {
+    for (let i = 0; i < dutyRows.length; i += 1) {
+      const r = dutyRows[i];
+      if (r && r.hallUid.trim() !== "") {
+        defaultHallUid = r.hallUid.trim();
+        hasResolvedHallUid = true;
+        break;
+      }
+    }
+  }
+  if (!hasResolvedHallUid) {
+    const anyDutyRows = await db.system.hall_bridge_duties.list({ limit: 1 });
+    const anyDuty = anyDutyRows[0];
+    if (anyDuty && anyDuty.hallUid.trim() !== "") {
+      defaultHallUid = anyDuty.hallUid.trim();
+    }
+  }
+
+  const existingByKey: Record<
+    string,
+    {
+      id: number;
+      hallUid: string;
+      holderPeerId: string;
+      localGroupLabel: string | null;
+      rowVersion: number;
+    }
+  > = {};
+  for (let i = 0; i < dutyRows.length; i += 1) {
+    const r = dutyRows[i];
+    if (r) {
+      existingByKey[`d:${r.dutyKey}`] = {
+        id: r.id,
+        hallUid: r.hallUid,
+        holderPeerId: r.holderPeerId,
+        localGroupLabel: r.localGroupLabel ?? null,
+        rowVersion: r.rowVersion,
+      };
+    }
+  }
+
+  // Validate every entry before writing so 400/409 errors never partially mutate state.
+  const planned: PlannedDutyMutation[] = [];
+  for (let i = 0; i < parsedWeeks.length; i += 1) {
+    const parsedWeek = parsedWeeks[i];
+    if (!parsedWeek) continue;
+    const weekStart = parsedWeek.weekStart;
+
+    for (let d = 0; d < dutiesOrder.length; d += 1) {
+      const duty = dutiesOrder[d];
+      if (!duty) continue;
+      const choiceValue = duty === "cleaning" ? parsedWeek.cleaning : parsedWeek.gardening;
+      const dutyKey = buildDutyKey(weekStart, duty);
       const mapKey = `d:${dutyKey}`;
       const existing = Object.hasOwn(existingByKey, mapKey) ? existingByKey[mapKey] : undefined;
       const resolved = resolveDutyChoice(
-        wObj[duty],
+        choiceValue,
         groups,
         congIndex,
         ownPeerId,
@@ -339,6 +412,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         dutyKey,
         existingId: existing ? existing.id : null,
         existingHolderPeerId: existing ? existing.holderPeerId : null,
+        existingLocalGroupLabel: existing ? existing.localGroupLabel : null,
         existingRowVersion: existing ? existing.rowVersion : 0,
         existingHallUid: existing ? existing.hallUid : null,
         resolution,
@@ -346,49 +420,44 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }
   }
 
-  const nowIso = new Date().toISOString();
+  // Deduplicate planned mutations by dutyKey (keeping the last entry for each key).
+  const lastIndexByKey: Record<string, number> = {};
+  for (let i = 0; i < planned.length; i += 1) {
+    const item = planned[i];
+    if (!item) continue;
+    lastIndexByKey[`d:${item.dutyKey}`] = i;
+  }
+
+  const writeOps: PendingDutyWrite[] = [];
   const toPush: { hallUid: string; dutyKey: string }[] = [];
 
   for (let i = 0; i < planned.length; i += 1) {
     const item = planned[i];
     if (!item) continue;
+    if (lastIndexByKey[`d:${item.dutyKey}`] !== i) continue;
+
     const resolution = item.resolution;
     if (resolution.kind === "clear") {
       if (item.existingId !== null) {
-        await db.system.hall_bridge_duties.purge(item.existingId);
+        writeOps.push({ kind: "purge", item });
       }
       continue;
     }
 
     if (item.existingId !== null) {
       const holderChanged = item.existingHolderPeerId !== resolution.holderPeerId;
+      const groupChanged = item.existingLocalGroupLabel !== resolution.localGroupLabel;
       if (holderChanged) {
-        await db.system.hall_bridge_duties.update(item.existingId, {
-          holderPeerId: resolution.holderPeerId,
-          localGroupLabel: resolution.localGroupLabel,
-          rowVersion: item.existingRowVersion + 1,
-          updatedAtIso: nowIso,
-        });
+        writeOps.push({ kind: "updateHolder", item });
         toPush.push({
           hallUid: item.existingHallUid ?? defaultHallUid,
           dutyKey: item.dutyKey,
         });
-      } else {
-        await db.system.hall_bridge_duties.update(item.existingId, {
-          localGroupLabel: resolution.localGroupLabel,
-        });
+      } else if (groupChanged) {
+        writeOps.push({ kind: "updateGroup", item });
       }
     } else {
-      await db.system.hall_bridge_duties.create({
-        dutyKey: item.dutyKey,
-        hallUid: defaultHallUid,
-        weekStart: item.weekStart,
-        duty: item.duty,
-        holderPeerId: resolution.holderPeerId,
-        localGroupLabel: resolution.localGroupLabel,
-        rowVersion: 1,
-        updatedAtIso: nowIso,
-      });
+      writeOps.push({ kind: "create", item });
       toPush.push({
         hallUid: defaultHallUid,
         dutyKey: item.dutyKey,
@@ -396,24 +465,91 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }
   }
 
+  const nowIso = new Date().toISOString();
+  for (let start = 0; start < writeOps.length; start += HALL_DUTY_WRITE_BATCH_SIZE) {
+    const end = Math.min(start + HALL_DUTY_WRITE_BATCH_SIZE, writeOps.length);
+    const batch: Promise<unknown>[] = [];
+    for (let i = start; i < end; i += 1) {
+      const op = writeOps[i];
+      if (!op) continue;
+      const item = op.item;
+      const resolution = item.resolution;
+      if (op.kind === "purge" && item.existingId !== null) {
+        batch.push(db.system.hall_bridge_duties.purge(item.existingId));
+      } else if (op.kind === "updateHolder" && item.existingId !== null) {
+        batch.push(
+          db.system.hall_bridge_duties.update(item.existingId, {
+            holderPeerId: resolution.holderPeerId,
+            localGroupLabel: resolution.localGroupLabel,
+            rowVersion: item.existingRowVersion + 1,
+            updatedAtIso: nowIso,
+          }),
+        );
+      } else if (op.kind === "updateGroup" && item.existingId !== null) {
+        batch.push(
+          db.system.hall_bridge_duties.update(item.existingId, {
+            localGroupLabel: resolution.localGroupLabel,
+          }),
+        );
+      } else if (op.kind === "create") {
+        batch.push(
+          db.system.hall_bridge_duties.create({
+            dutyKey: item.dutyKey,
+            hallUid: defaultHallUid,
+            weekStart: item.weekStart,
+            duty: item.duty,
+            holderPeerId: resolution.holderPeerId,
+            localGroupLabel: resolution.localGroupLabel,
+            rowVersion: 1,
+            updatedAtIso: nowIso,
+          }),
+        );
+      }
+    }
+    if (batch.length > 0) {
+      await Promise.all(batch);
+    }
+  }
+
+  const pushHallUids: string[] = [];
+  const pushKeysByHall: Record<string, string[]> = {};
   for (let i = 0; i < toPush.length; i += 1) {
     const pushItem = toPush[i];
     if (!pushItem) continue;
+    const hallKey = `h:${pushItem.hallUid}`;
+    if (!Object.hasOwn(pushKeysByHall, hallKey)) {
+      pushKeysByHall[hallKey] = [];
+      pushHallUids.push(pushItem.hallUid);
+    }
+    const list = pushKeysByHall[hallKey];
+    if (list) {
+      list.push(pushItem.dutyKey);
+    }
+  }
+
+  for (let i = 0; i < pushHallUids.length; i += 1) {
+    const hallUid = pushHallUids[i];
+    if (!hallUid) continue;
+    const dutyKeys = pushKeysByHall[`h:${hallUid}`] ?? [];
+    if (dutyKeys.length === 0) continue;
     try {
-      await hallBridgePushJob.enqueue(
-        { hallUid: pushItem.hallUid, dutyKey: pushItem.dutyKey },
-        { key: `duty:${pushItem.dutyKey}` },
-      );
+      await hallBridgePushJob.enqueue({ hallUid, dutyKeys });
     } catch {
       // Periodic sync cron remains the fallback if enqueue fails.
     }
   }
 
-  const refreshedDuties = await db.system.hall_bridge_duties.list({
-    orderBy: { weekStart: "asc" },
-    limit: 300,
-  });
   const thisWeek = mondayOfDate(new Date().toISOString().slice(0, 10));
+  const refreshedDuties = await db.system.hall_bridge_duties.list({
+    where: {
+      weekStart: {
+        gte: thisWeek,
+        lte: addDaysIso(thisWeek, DEFAULT_HALL_DUTY_WEEKS * 7 - 1),
+      },
+    },
+    orderBy: { weekStart: "asc" },
+    limit: DEFAULT_HALL_DUTY_WEEKS * 2,
+  });
 
   return mobileJson(
     200,

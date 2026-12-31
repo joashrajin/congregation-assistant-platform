@@ -821,6 +821,12 @@ pre code {
   padding: 0;
 }
 
+pre:focus-visible,
+.mono-box:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .site-footer {
   border-top: 1px solid var(--border);
   background: var(--surface);
