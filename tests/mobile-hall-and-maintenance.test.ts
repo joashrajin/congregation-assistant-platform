@@ -754,6 +754,240 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(afterComplete.repairNotes).toBe("Replaced two tubes.");
   });
 
+  it("scopes non-manager assignment queries via composite index, skips cancelled rows before formatting, and parses each card JSON at most once", async () => {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentMonthNum = Number(currentMonth.slice(5, 7));
+
+    // 1. Unit parity: formatMaintenanceAssignment with parsedCard matches cardRow without re-parsing
+    const sampleCard = {
+      id: 200,
+      bridgeCardId: "card-parity",
+      hallUid: "hall_mhill",
+      code: "TIC-EL-9",
+      title: "Panel Check",
+      category: "Electrical",
+      frequencyMonths: 6,
+      scheduledMonthsJson: JSON.stringify([currentMonthNum]),
+      isHighRisk: true,
+      defaultHolderPeerId: "ptn-south",
+      remindersJson: JSON.stringify(["Lock out breaker"]),
+      checklistJson: JSON.stringify([
+        {
+          heading: "MAIN",
+          items: [{ id: "m1", text: "Inspect breaker" }],
+          notes: ["Log voltage"],
+        },
+      ]),
+      active: true,
+      sortOrder: 1,
+      rowVersion: 2,
+      updatedAtIso: "2026-12-01T09:00:00.000Z",
+    };
+    const sampleAsg = {
+      id: 201,
+      bridgeAssignmentId: "asg-parity",
+      hallUid: "hall_mhill",
+      bridgeCardId: "card-parity",
+      code: "TIC-EL-9",
+      scheduledMonth: currentMonth,
+      dueDate: `${currentMonth}-28`,
+      holderPeerId: "ptn-south",
+      previousHolderPeerId: null,
+      status: "in_progress" as const,
+      checklistStateJson: JSON.stringify({
+        m1: { status: "done", updatedAt: "2026-12-02T10:00:00.000Z" },
+      }),
+      completedDate: null,
+      durationMinutes: null,
+      volunteerCount: null,
+      repairNotes: "",
+      completedAtIso: null,
+      recordedAtIso: null,
+      rowVersion: 1,
+      updatedAtIso: "2026-12-02T10:00:00.000Z",
+    };
+    const congIndex = buildHallCongregations([], "ptn-south");
+    const formattedCard = formatMaintenanceCard(sampleCard, congIndex, "ptn-south");
+    const fromCardRow = formatMaintenanceAssignment(sampleAsg, sampleCard, {
+      ownPeerId: "ptn-south",
+      ownCongName: "Ptn South",
+      isManager: true,
+      congIndex,
+    });
+    const unitParseSpy = vi.spyOn(JSON, "parse");
+    const fromParsedCard = formatMaintenanceAssignment(sampleAsg, null, {
+      ownPeerId: "ptn-south",
+      ownCongName: "Ptn South",
+      isManager: true,
+      congIndex,
+      parsedCard: formattedCard,
+    });
+    // Only checklistStateJson should be parsed when parsedCard is provided.
+    expect(unitParseSpy).toHaveBeenCalledTimes(1);
+    expect(fromParsedCard).toEqual(fromCardRow);
+    unitParseSpy.mockClear();
+
+    const dueFromRaw = computeDueCards([sampleCard], [], currentMonth);
+    unitParseSpy.mockClear();
+    const dueFromCache = computeDueCards([sampleCard], [], currentMonth, {
+      "c:card-parity": formattedCard.scheduledMonths,
+    });
+    expect(unitParseSpy).toHaveBeenCalledTimes(0);
+    expect(dueFromCache).toEqual(dueFromRaw);
+    unitParseSpy.mockRestore();
+
+    // 2. Integration: 100 cards + 200 assignments (4 open own, 50 cancelled, 146 other/completed)
+    const cards: Row[] = Array.from({ length: 100 }, (_, i) => ({
+      id: 300 + i,
+      bridgeCardId: `card-${String(i + 1).padStart(3, "0")}`,
+      hallUid: "hall_mhill",
+      code: `TIC-M-${i + 1}`,
+      title: `Card ${i + 1}`,
+      category: i % 2 === 0 ? "electrical" : "building",
+      frequencyMonths: 12,
+      scheduledMonthsJson: JSON.stringify([currentMonthNum]),
+      isHighRisk: i % 4 === 0,
+      defaultHolderPeerId: i % 2 === 0 ? "ptn-south" : "mhill",
+      remindersJson: JSON.stringify([`Reminder ${i + 1}`]),
+      checklistJson: JSON.stringify([
+        {
+          heading: "CHECK",
+          items: [{ id: `c${i + 1}-i1`, text: `Inspect item ${i + 1}` }],
+          notes: [],
+        },
+      ]),
+      active: true,
+      sortOrder: i + 1,
+      rowVersion: 1,
+      updatedAtIso: "2026-12-01T09:00:00.000Z",
+    }));
+
+    const cancelledStateSentinel = JSON.stringify({
+      cancelledSentinel: { status: "done", updatedAt: "2026-12-01T00:00:00.000Z" },
+    });
+    const otherPeerStateSentinel = JSON.stringify({
+      otherPeerSentinel: { status: "done", updatedAt: "2026-12-01T00:00:00.000Z" },
+    });
+
+    const assignments: Row[] = Array.from({ length: 200 }, (_, i) => {
+      const isOwnOpen = i < 4;
+      const isCancelled = !isOwnOpen && i < 54;
+      const holderPeerId = isOwnOpen ? "ptn-south" : i < 120 ? "mhill" : "ptn-south";
+      const status = isOwnOpen
+        ? i % 2 === 0
+          ? "assigned"
+          : "in_progress"
+        : isCancelled
+          ? "cancelled"
+          : holderPeerId === "ptn-south"
+            ? "completed"
+            : "assigned";
+      return {
+        id: 1000 + i,
+        bridgeAssignmentId: `asg-${String(i + 1).padStart(3, "0")}`,
+        hallUid: "hall_mhill",
+        bridgeCardId: `card-${String((i % 100) + 1).padStart(3, "0")}`,
+        code: `TIC-M-${(i % 100) + 1}`,
+        scheduledMonth: i < 40 ? currentMonth : "2026-11",
+        dueDate: `${currentMonth}-28`,
+        holderPeerId,
+        previousHolderPeerId: null,
+        status,
+        checklistStateJson: isCancelled
+          ? cancelledStateSentinel
+          : isOwnOpen
+            ? "{}"
+            : otherPeerStateSentinel,
+        completedDate: status === "completed" ? "2026-11-20" : null,
+        durationMinutes: status === "completed" ? 30 : null,
+        volunteerCount: status === "completed" ? 2 : null,
+        repairNotes: "",
+        completedAtIso: null,
+        recordedAtIso: null,
+        rowVersion: 1,
+        updatedAtIso: "2026-12-01T09:05:00.000Z",
+      };
+    });
+
+    const mock = seedBase({
+      hall_bridge_cards: cards,
+      hall_bridge_assignments: assignments,
+    });
+    const listAssignmentsSpy = vi.spyOn(
+      (mock.system as { hall_bridge_assignments: { list: (opts?: ListOpts) => Promise<Row[]> } })
+        .hall_bridge_assignments,
+      "list",
+    );
+
+    // Non-manager request: uses composite index filter & parses 100*3 card JSONs + 4 open own states (+ 1 auth scopesJson)
+    const nonMgrParseSpy = vi.spyOn(JSON, "parse");
+    const pubRes = await getMaintenance(
+      makeSignedRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/maintenance",
+        deviceUid: "dev_pub_01",
+        accessToken: pubToken,
+        privateKey: pubKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    const nonMgrParsedInputs = nonMgrParseSpy.mock.calls.map((c) => c[0]);
+    nonMgrParseSpy.mockRestore();
+
+    expect(pubRes.status).toBe(200);
+    expect(listAssignmentsSpy).toHaveBeenCalledTimes(1);
+    expect(listAssignmentsSpy).toHaveBeenLastCalledWith({
+      where: {
+        holderPeerId: "ptn-south",
+        status: { in: ["assigned", "in_progress"] },
+      },
+      orderBy: { scheduledMonth: "desc" },
+      limit: 200,
+    });
+    const pubBody = jsonBody(pubRes);
+    expect(pubBody.isManager).toBe(false);
+    expect(pubBody.cards).toHaveLength(100);
+    expect(pubBody.myAssignments).toHaveLength(4);
+    expect(pubBody.managedAssignments).toEqual([]);
+    expect(pubBody.dueCards).toEqual([]);
+    // 1 auth scopesJson + 100*(scheduledMonthsJson + remindersJson + checklistJson) + 4 checklistStateJson = 305
+    expect(nonMgrParsedInputs).toHaveLength(305);
+    expect(nonMgrParsedInputs).not.toContain(cancelledStateSentinel);
+    expect(nonMgrParsedInputs).not.toContain(otherPeerStateSentinel);
+
+    // Manager request: unfiltered list, skips 50 cancelled rows before formatting, zero redundant card JSON parses
+    listAssignmentsSpy.mockClear();
+    const mgrParseSpy = vi.spyOn(JSON, "parse");
+    const adminRes = await getMaintenance(
+      makeSignedRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/maintenance",
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    const mgrParsedInputs = mgrParseSpy.mock.calls.map((c) => c[0]);
+    mgrParseSpy.mockRestore();
+
+    expect(adminRes.status).toBe(200);
+    expect(listAssignmentsSpy).toHaveBeenCalledTimes(1);
+    expect(listAssignmentsSpy).toHaveBeenLastCalledWith({
+      orderBy: { scheduledMonth: "desc" },
+      limit: 200,
+    });
+    const adminBody = jsonBody(adminRes);
+    expect(adminBody.isManager).toBe(true);
+    expect(adminBody.cards).toHaveLength(100);
+    expect(adminBody.myAssignments).toHaveLength(4);
+    expect(adminBody.managedAssignments).toHaveLength(150);
+    expect(adminBody.dueCards.length).toBeGreaterThan(0);
+    // 1 auth scopesJson + 100*3 card JSONs + 150 non-cancelled checklistStateJson = 451
+    expect(mgrParsedInputs).toHaveLength(451);
+    expect(mgrParsedInputs).not.toContain(cancelledStateSentinel);
+  });
+
   it("supports unified applyBridgeBatchToDb conflict tracking, signed outbound push, and rota-link purge", async () => {
     const mock = seedBase({
       hall_bridge_duties: [
