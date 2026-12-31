@@ -1,5 +1,6 @@
-import { createHash, createHmac } from "node:crypto";
-import { constantTimeEqualHex, hashOpaqueToken } from "./crypto";
+import { createHmac } from "node:crypto";
+import { constantTimeEqualHex, hashOpaqueToken, sha256Hex } from "./crypto";
+export { sha256Hex } from "./crypto";
 
 export const BRIDGE_PROTOCOL = "clm-hall-bridge/v1";
 export const BRIDGE_VERSION = 1;
@@ -104,10 +105,6 @@ export function isValidAssignmentStatus(value: string): value is BridgeAssignmen
     value === "recorded" ||
     value === "cancelled"
   );
-}
-
-export function sha256Hex(raw: string): string {
-  return createHash("sha256").update(raw, "utf8").digest("hex") as string;
 }
 
 export function buildBridgePathAndQuery(
@@ -262,6 +259,16 @@ export function sanitizeChecklistState(raw: unknown): BridgeChecklistState {
     };
   }
   return out;
+}
+
+export function parseChecklistStateJson(raw: string): BridgeChecklistState {
+  let parsed: unknown = {};
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = {};
+  }
+  return sanitizeChecklistState(parsed);
 }
 
 /**
@@ -440,12 +447,6 @@ export function serializeAssignmentRow(row: {
   rowVersion: number;
   updatedAtIso: string;
 }): BridgeAssignmentPayload {
-  let parsedState: unknown = {};
-  try {
-    parsedState = JSON.parse(row.checklistStateJson);
-  } catch {
-    parsedState = {};
-  }
   return {
     bridgeAssignmentId: row.bridgeAssignmentId,
     bridgeCardId: row.bridgeCardId,
@@ -455,7 +456,7 @@ export function serializeAssignmentRow(row: {
     holderPeerId: row.holderPeerId,
     previousHolderPeerId: row.previousHolderPeerId ?? null,
     status: row.status,
-    checklistState: sanitizeChecklistState(parsedState),
+    checklistState: parseChecklistStateJson(row.checklistStateJson),
     completedDate: row.completedDate ?? null,
     durationMinutes: row.durationMinutes ?? null,
     volunteerCount: row.volunteerCount ?? null,

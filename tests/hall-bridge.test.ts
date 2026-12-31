@@ -9,6 +9,8 @@ import {
   isValidPeerId,
   mergeChecklistItem,
   mergeChecklistStates,
+  parseChecklistStateJson,
+  safeJsonParseStringArray,
   sanitizeChecklistState,
   signBridgeRequest,
   verifyBridgeSignature,
@@ -124,5 +126,42 @@ describe("sp/lib/hall-bridge", () => {
     expect(batch["s1-i1"]?.status).toBe("na");
     expect(batch["s1-i2"]?.status).toBe("done");
     expect(buildDutyKey("2026-12-28", "cleaning")).toBe("2026-12-28:cleaning");
+  });
+
+  it("parses and sanitizes checklist state JSON with safe fallback on malformed or non-object inputs", () => {
+    const parsed = parseChecklistStateJson(
+      JSON.stringify({
+        "s1-i1": {
+          status: "done",
+          updatedAt: "2026-12-28T11:20:00Z",
+          participantId: "p-secret-123",
+        },
+        "s1-i2": {
+          status: "bogus",
+          updatedAt: "2026-12-28T11:20:00Z",
+        },
+      }),
+    );
+    expect(parsed).toEqual({
+      "s1-i1": {
+        status: "done",
+        updatedAt: "2026-12-28T11:20:00Z",
+      },
+    });
+    expect(parseChecklistStateJson("{not-json")).toEqual({});
+    expect(parseChecklistStateJson("[]")).toEqual({});
+    expect(parseChecklistStateJson("null")).toEqual({});
+    expect(parseChecklistStateJson('"text"')).toEqual({});
+  });
+
+  it("parses JSON string arrays while preserving empty strings and falling back to [] on invalid inputs", () => {
+    expect(safeJsonParseStringArray('["alpha", "", "beta", 42, null, true]')).toEqual([
+      "alpha",
+      "",
+      "beta",
+    ]);
+    expect(safeJsonParseStringArray("{not-json")).toEqual([]);
+    expect(safeJsonParseStringArray('{"a":"b"}')).toEqual([]);
+    expect(safeJsonParseStringArray("null")).toEqual([]);
   });
 });

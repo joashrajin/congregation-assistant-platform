@@ -1,6 +1,7 @@
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   createHmac,
   hkdfSync,
   randomBytes,
@@ -174,6 +175,10 @@ export function decryptEnvelope(
   decipher.setAuthTag(authTag);
   const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   return decrypted.toString("utf8") as string;
+}
+
+export function sha256Hex(raw: string): string {
+  return createHash("sha256").update(raw, "utf8").digest("hex") as string;
 }
 
 export function generateOpaqueToken(): string {

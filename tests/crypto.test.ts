@@ -9,6 +9,7 @@ import {
   hashOpaqueToken,
   readValidConfiguredKeys,
   runCryptoSelfTest,
+  sha256Hex,
 } from "../sp/lib/crypto";
 
 const ORIG_DATA_KEY = process.env.CLM_DATA_KEY;
@@ -189,5 +190,17 @@ describe("crypto envelope and token helpers", () => {
     expect(() => hashOpaqueToken("tok", shortKey)).toThrow(
       "crypto_key_invalid: CLM_TOKEN_KEY must be 32 bytes.",
     );
+  });
+
+  it("computes deterministic lowercase SHA-256 hex digests for UTF-8 inputs", () => {
+    expect(sha256Hex("")).toBe(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    expect(sha256Hex("abc")).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    const utf8Digest = sha256Hex("congregation-hall-✓");
+    expect(utf8Digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(sha256Hex("congregation-hall-✓")).toBe(utf8Digest);
   });
 });

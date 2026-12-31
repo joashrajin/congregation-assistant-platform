@@ -16,6 +16,7 @@ import {
   generateMobileToken,
   hashInboxVersionToken,
   hashMobileSecret,
+  parseScopesJson,
   roleLabelForRole,
   sha256Hex,
   validateCanonicalP256PublicKey,
@@ -160,6 +161,16 @@ describe("mobile-auth protocol helpers", () => {
     expect(coord.mode).toBe("admin");
     expect(coord.scopes).toContain("public-talks:candidates");
     expect(coord.scopes).toContain("schedule:swap");
+  });
+
+  it("parses scopes JSON arrays while dropping empty strings, non-strings, and invalid JSON", () => {
+    expect(
+      parseScopesJson('["schedule:read", "", "assignments:self", 123, null, true]'),
+    ).toEqual(["schedule:read", "assignments:self"]);
+    expect(parseScopesJson("[]")).toEqual([]);
+    expect(parseScopesJson("{bad-json")).toEqual([]);
+    expect(parseScopesJson('{"scope":"schedule:read"}')).toEqual([]);
+    expect(parseScopesJson("null")).toEqual([]);
   });
 });
 
