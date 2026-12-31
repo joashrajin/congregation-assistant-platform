@@ -4,10 +4,12 @@ import {
   BRIDGE_SECRET_PURPOSE,
   BRIDGE_TIMESTAMP_SKEW_SEC,
   BRIDGE_VERSION,
+  type BridgeAssignmentStatus,
   buildBridgePathAndQuery,
   hashBridgeNonce,
   isBridgeTimestampFresh,
   isValidPeerId,
+  serializeAssignmentRow,
   verifyBridgeSignature,
 } from "./hall-bridge";
 export {
@@ -196,6 +198,51 @@ export async function authenticateBridgeRequest(params: {
     },
     error: null,
   };
+}
+
+export interface BridgeAssignmentRowLike {
+  bridgeAssignmentId: string;
+  bridgeCardId: string;
+  code: string;
+  scheduledMonth: string;
+  dueDate: string | null;
+  holderPeerId: string;
+  previousHolderPeerId: string | null;
+  status: BridgeAssignmentStatus;
+  checklistStateJson: string;
+  completedDate: string | null;
+  durationMinutes: number | null;
+  volunteerCount: number | null;
+  repairNotes: string;
+  completedAtIso: string | null;
+  recordedAtIso: string | null;
+  rowVersion: number;
+  updatedAtIso: string;
+}
+
+export function guardBridgeAssignmentMutation(
+  peer: AuthenticatedBridgePeer,
+  row: BridgeAssignmentRowLike,
+): RouteResponse | null {
+  if (peer.role !== "host" && row.holderPeerId !== peer.peerId) {
+    return bridgeError(
+      403,
+      "clm_bridge_forbidden",
+      "Only the assigned holder congregation or hall host can modify this assignment.",
+    );
+  }
+  if (row.status === "recorded" || row.status === "cancelled") {
+    return bridgeError(
+      409,
+      "bridge_assignment_closed",
+      `Bridge assignment is ${row.status} and cannot be modified.`,
+      {
+        status: row.status,
+        current: serializeAssignmentRow(row),
+      },
+    );
+  }
+  return null;
 }
 
 export function maxIsoWatermark(values: string[]): string {
