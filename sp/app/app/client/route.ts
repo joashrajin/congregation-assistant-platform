@@ -35,9 +35,14 @@ export async function GET(): Promise<RouteResponse> {
     .ok { color:var(--ok); font-size:0.875rem; margin:6px 0 0; }
     .item { border-top:1px solid var(--border); padding:8px 0; }
     .item:first-child { border-top:none; }
+    .item-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .badge { display:inline-block; background:#e2e8f0; color:var(--ink); border-radius:999px; padding:2px 8px; font-size:0.72rem; font-weight:600; white-space:nowrap; }
+    .subtabs { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 12px; }
+    .subtabs button { background:#fff; color:var(--muted); border:1px solid var(--border); padding:6px 10px; font-size:0.82rem; font-weight:600; border-radius:8px; }
+    .subtabs button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
     .inline-form { margin-top:8px; padding-top:8px; border-top:1px dashed var(--border); }
-    nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--border); display:flex; justify-content:space-around; padding:8px 4px calc(8px + env(safe-area-inset-bottom)); }
-    nav button { background:transparent; color:var(--muted); padding:6px 10px; font-size:0.82rem; font-weight:600; border-radius:8px; }
+    nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--border); display:flex; justify-content:space-around; gap:2px; padding:8px 4px calc(8px + env(safe-area-inset-bottom)); }
+    nav button { flex:1; background:transparent; color:var(--muted); padding:6px 4px; font-size:0.75rem; font-weight:600; border-radius:8px; text-align:center; }
     nav button.active { background:#e2e8f0; color:var(--ink); }
     .hidden { display:none; }
   </style>
@@ -45,7 +50,7 @@ export async function GET(): Promise<RouteResponse> {
 <body>
   <header>
     <h1>Congregation Assistant</h1>
-    <p id="status" class="muted">Not paired yet. Enter a one-time pairing code from Mobile devices.</p>
+    <p id="status" class="muted" aria-live="polite">Not paired yet. Enter a one-time pairing code from Mobile devices.</p>
   </header>
 
   <main>
@@ -66,7 +71,7 @@ export async function GET(): Promise<RouteResponse> {
     </section>
 
     <section id="app-view" class="hidden">
-      <div id="content" class="card"></div>
+      <div id="content" class="card" aria-live="polite"></div>
       <div class="row">
         <button id="refresh-btn" class="secondary" type="button">Refresh</button>
         <button id="disconnect-btn" class="danger" type="button">Disconnect device</button>
@@ -76,11 +81,12 @@ export async function GET(): Promise<RouteResponse> {
   </main>
 
   <nav id="tab-bar" class="hidden" aria-label="Companion navigation">
-    <button type="button" data-tab="home" class="active">Home</button>
+    <button type="button" data-tab="home" class="active" aria-current="page">Home</button>
     <button type="button" data-tab="schedule">Schedule</button>
     <button type="button" data-tab="notices">Notices</button>
     <button type="button" data-tab="reports">Reports</button>
     <button type="button" data-tab="hall">Hall</button>
+    <button type="button" data-tab="lookup">Lookup</button>
   </nav>
 
   <script src="/app/client.js" defer></script>
