@@ -88,6 +88,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
   const pairingResult = pairingState.result as {
     hallName?: string;
     hostPeerId?: string;
+    baseUrl?: string;
     pairingPayload?: string;
     token?: string;
     expiresAt?: string;
