@@ -78,13 +78,15 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const query = auth.query ?? {};
-  const parsed = parseMonthYear(query.month, query.year, today);
+  const query = auth.query!;
+  const monthRaw = Object.hasOwn(query, "month") ? query["month"] : null;
+  const yearRaw = Object.hasOwn(query, "year") ? query["year"] : null;
+  const parsed = parseMonthYear(monthRaw, yearRaw, today);
   if (!parsed.ok) {
     return mobileError(400, "invalid_request", "Provide valid month (1-12) and year.");
   }
 
-  const groupIdRaw = (query.groupId ?? "").trim();
+  const groupIdRaw = (Object.hasOwn(query, "groupId") ? (query["groupId"] ?? "") : "").trim();
   const requestedGroupId = groupIdRaw !== "" ? Number(groupIdRaw) : null;
   if (requestedGroupId !== null && (!Number.isInteger(requestedGroupId) || requestedGroupId < 1)) {
     return mobileError(400, "invalid_request", "Invalid groupId.");
