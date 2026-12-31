@@ -618,7 +618,7 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     expect(result.ok).toBe(true);
     expect(mock.waves).toEqual([
       ["mobile_devices.list"],
-      ["mobile_request_nonces.create", "participants.get"],
+      ["mobile_request_nonces.create", "participants.get", "workspace_settings.list"],
     ]);
     expect(mock.getDeviceUpdateCalls()).toBe(0);
     expect(mock.devices[0]?.lastSeenAt).toBe(freshLastSeen);
@@ -649,7 +649,7 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
       expect(result.ok).toBe(true);
       expect(mock.waves).toEqual([
         ["mobile_devices.list"],
-        ["mobile_request_nonces.create", "participants.get"],
+        ["mobile_request_nonces.create", "participants.get", "workspace_settings.list"],
         ["mobile_devices.update"],
       ]);
       expect(mock.getDeviceUpdateCalls()).toBe(1);
@@ -679,7 +679,11 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     expect(response.status).toBe(200);
     expect(mock.waves).toHaveLength(3);
     expect(mock.waves[0]).toEqual(["mobile_devices.list"]);
-    expect(mock.waves[1]).toEqual(["mobile_request_nonces.create", "participants.get"]);
+    expect(mock.waves[1]).toEqual([
+      "mobile_request_nonces.create",
+      "participants.get",
+      "workspace_settings.list",
+    ]);
     expect(mock.waves[2]).toEqual([
       "workspace_settings.list",
       "meeting_weeks.list",

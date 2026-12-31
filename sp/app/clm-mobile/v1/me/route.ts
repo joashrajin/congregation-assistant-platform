@@ -1,6 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { canAccessAttendance } from "../../../../lib/mobile-attendance";
-import { mobileJson, requireMobileAuth } from "../../../../lib/mobile-http";
+import {
+  isPrivacyNoticeAckPending,
+  mobileJson,
+  requireMobileAuth,
+} from "../../../../lib/mobile-http";
 
 export const access = "anyone";
 
@@ -8,6 +12,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const auth = await requireMobileAuth(request, db, {
     method: "GET",
     routePath: "/clm-mobile/v1/me",
+    allowUnacknowledgedPrivacyNotice: true,
   });
   if (!auth.ok) {
     return auth.response!;
@@ -68,18 +73,14 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     canEditAttendance,
   };
 
-  if (
-    settings &&
-    settings.privacyNoticeEnabled &&
-    settings.privacyNoticeText &&
-    settings.privacyNoticeText.trim() !== "" &&
-    device.participantPrivacyAckRev < settings.privacyNoticeRevision
-  ) {
-    basePayload.privacyNotice = {
-      revision: settings.privacyNoticeRevision,
-      text: settings.privacyNoticeText,
-      buttonLabel: settings.privacyNoticeButtonLabel,
-    };
+  if (settings) {
+    if (isPrivacyNoticeAckPending(settings, device.participantPrivacyAckRev)) {
+      basePayload.privacyNotice = {
+        revision: settings.privacyNoticeRevision,
+        text: settings.privacyNoticeText ?? "",
+        buttonLabel: settings.privacyNoticeButtonLabel,
+      };
+    }
   }
 
   return mobileJson(200, basePayload);
