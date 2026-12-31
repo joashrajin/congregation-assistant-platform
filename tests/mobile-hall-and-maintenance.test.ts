@@ -75,6 +75,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     hall_bridge_duties: [...(seed?.hall_bridge_duties ?? [])],
     hall_bridge_cards: [...(seed?.hall_bridge_cards ?? [])],
     hall_bridge_assignments: [...(seed?.hall_bridge_assignments ?? [])],
+    hall_rota_links: [...(seed?.hall_rota_links ?? [])],
     audit_events: [...(seed?.audit_events ?? [])],
   };
   const listCalls: Record<string, (ListOpts | undefined)[]> = {
@@ -86,6 +87,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     hall_bridge_duties: [],
     hall_bridge_cards: [],
     hall_bridge_assignments: [],
+    hall_rota_links: [],
     audit_events: [],
   };
   let nextId = 500;
@@ -166,6 +168,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     hall_bridge_duties: makeTable("hall_bridge_duties"),
     hall_bridge_cards: makeTable("hall_bridge_cards"),
     hall_bridge_assignments: makeTable("hall_bridge_assignments"),
+    hall_rota_links: makeTable("hall_rota_links"),
     audit_events: makeTable("audit_events"),
   };
 
@@ -732,6 +735,8 @@ describe("mobile hall duties & maintenance parity", () => {
       "useFormState",
       "assignHallDutyLocalGroup",
       "createHallBridgePairingCode",
+      "createOrRotateHallRotaLink",
+      "disableHallRotaLink",
       "joinHallBridge",
       "reassignHallBridgeHolder",
       "revokeHallBridgePeer",
@@ -751,6 +756,8 @@ describe("mobile hall duties & maintenance parity", () => {
       useFormState,
       { __action: "assignHallDutyLocalGroup" },
       { __action: "createHallBridgePairingCode" },
+      { __action: "createOrRotateHallRotaLink" },
+      { __action: "disableHallRotaLink" },
       { __action: "joinHallBridge" },
       { __action: "reassignHallBridgeHolder" },
       { __action: "revokeHallBridgePeer" },
@@ -911,6 +918,7 @@ describe("mobile hall duties & maintenance parity", () => {
 
     // Ensure no blob or secret fields are requested in any projection.
     expect(mock.listCalls.hall_bridge_peers[0]?.columns).not.toHaveProperty("secretEncrypted");
+    expect(mock.listCalls.hall_rota_links[0]?.columns).not.toHaveProperty("tokenHash");
     expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("checklistJson");
     expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("remindersJson");
     expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("scheduledMonthsJson");
