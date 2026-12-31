@@ -48,9 +48,19 @@ function parseOrThrow(rawJson: string): { weeks: NormalizedImportWeek[]; totalPa
   return res.data;
 }
 
+export interface PreviewScheduleImportResult {
+  weekCount: number;
+  partCount: number;
+  weeksToCreate: number;
+  weeksToUpdate: number;
+  partsToCreate: number;
+  partsToUpdate: number;
+  weeks: ScheduleImportPreviewWeek[];
+}
+
 export const previewScheduleImport = mutation(
   { access: "admin", rateLimit: "30/min" },
-  async ({ db, user }, input: PreviewScheduleImportInput) => {
+  async ({ db, user }, input: PreviewScheduleImportInput): Promise<PreviewScheduleImportResult> => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const parsed = parseOrThrow(input.scheduleJson);
 

@@ -113,10 +113,10 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
     return { ok: false, error: "Schedule JSON must be an object with a \"weeks\" array." };
   }
 
-  const rawWeeks = parsed.weeks;
-  if (!Array.isArray(rawWeeks)) {
+  if (!Array.isArray(parsed.weeks)) {
     return { ok: false, error: "Schedule JSON must include a \"weeks\" array." };
   }
+  const rawWeeks: unknown[] = parsed.weeks;
   if (rawWeeks.length === 0) {
     return { ok: false, error: "Include at least one meeting week in \"weeks\"." };
   }
