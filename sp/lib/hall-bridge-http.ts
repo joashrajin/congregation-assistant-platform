@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { Db, RouteResponse } from "spacepress/server";
 import { decryptEnvelope, readConfiguredKeys } from "./crypto";
 import {
@@ -16,6 +17,9 @@ export {
   serializeDutyRow,
 } from "./hall-bridge";
 import { getHeader, type QueryLike } from "./mobile-http";
+
+export const BRIDGE_NONCE_PRUNE_BATCH_SIZE = 20;
+export const BRIDGE_NONCE_PRUNE_THRESHOLD = 26;
 
 export const BRIDGE_SECURITY_HEADERS: Record<string, string> = {
   "content-type": "application/json; charset=utf-8",
@@ -69,6 +73,50 @@ export interface AuthenticatedBridgePeer {
 export type BridgeAuthResult =
   | { ok: true; peer: AuthenticatedBridgePeer; error: null }
   | { ok: false; peer: null; error: RouteResponse };
+
+async function recordBridgeNonce(
+  db: Db,
+  peerId: string,
+  nonceHash: string,
+  expiresAt: string,
+): Promise<boolean> {
+  try {
+    await db.system.hall_bridge_nonces.create({
+      peerId,
+      nonceHash,
+      expiresAt,
+    });
+    return true;
+  } catch (err) {
+    const raw: unknown = err;
+    if (typeof raw === "object" && raw !== null) {
+      const candidate = raw as { status?: unknown; code?: unknown };
+      if (candidate.status === 409 && candidate.code === "unique_violation") {
+        return false;
+      }
+    }
+    throw err;
+  }
+}
+
+export async function pruneExpiredBridgeNonces(db: Db, nowIso: string): Promise<number> {
+  const expired = await db.system.hall_bridge_nonces.list({
+    where: { expiresAt: { lt: nowIso } },
+    limit: BRIDGE_NONCE_PRUNE_BATCH_SIZE,
+  });
+  let purged = 0;
+  for (let i = 0; i < expired.length; i += 1) {
+    const row = expired[i];
+    if (!row) continue;
+    try {
+      await db.system.hall_bridge_nonces.purge(row.id);
+      purged += 1;
+    } catch {
+      // Ignore individual purge failures (e.g. concurrent cleanup of the same row).
+    }
+  }
+  return purged;
+}
 
 export async function authenticateBridgeRequest(params: {
   method: string;
@@ -157,11 +205,17 @@ export async function authenticateBridgeRequest(params: {
   }
 
   const nonceHash = hashBridgeNonce(peerRow.peerId, nonce, tokenKey);
-  const existingNonces = await params.db.system.hall_bridge_nonces.list({
-    where: { peerId: peerRow.peerId, nonceHash },
-    limit: 1,
-  });
-  if (existingNonces.length > 0) {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const nonceExpiresAt = new Date(nowMs + BRIDGE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString();
+
+  const nonceAccepted = await recordBridgeNonce(
+    params.db,
+    peerRow.peerId,
+    nonceHash,
+    nonceExpiresAt,
+  );
+  if (!nonceAccepted) {
     return {
       ok: false,
       peer: null,
@@ -169,18 +223,13 @@ export async function authenticateBridgeRequest(params: {
     };
   }
 
-  try {
-    await params.db.system.hall_bridge_nonces.create({
-      peerId: peerRow.peerId,
-      nonceHash,
-      expiresAt: new Date(Date.now() + BRIDGE_TIMESTAMP_SKEW_SEC * 2 * 1000).toISOString(),
-    });
-  } catch {
-    return {
-      ok: false,
-      peer: null,
-      error: bridgeError(401, "clm_bridge_auth_failed", "Unauthorized bridge request."),
-    };
+  const pruneRoll = randomBytes(1)[0] ?? 255;
+  if (pruneRoll < BRIDGE_NONCE_PRUNE_THRESHOLD) {
+    try {
+      await pruneExpiredBridgeNonces(params.db, nowIso);
+    } catch {
+      // Lazy pruning is best-effort and must never fail an authenticated response.
+    }
   }
 
   return {
