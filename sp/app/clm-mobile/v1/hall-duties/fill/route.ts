@@ -254,7 +254,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     if (!pair) continue;
     const hallUid = pair[0].slice(2);
     const dutyKeys = pair[1];
-    if (dutyKeys.length > 0 && activePeer) {
+    if (dutyKeys && dutyKeys.length > 0 && activePeer) {
       await hallBridgePushJob.enqueue({ hallUid, dutyKeys });
     }
   }
