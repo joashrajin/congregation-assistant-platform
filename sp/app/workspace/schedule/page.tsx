@@ -1,5 +1,6 @@
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
   indexParticipantsById,
   lookupParticipantDisplayName,
@@ -92,23 +93,7 @@ export default async function WorkspaceSchedulePage({
         sends an inbox notification to connected devices.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="schedule" />
 
       {weekState.result && (
         <div className="notice notice-ok" role="status">

@@ -1,5 +1,6 @@
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
+import { WorkspaceSubnav } from "../../components/WorkspaceSubnav";
 import {
   createParticipant,
   saveWorkspaceSettings,
@@ -47,23 +48,7 @@ export default async function WorkspacePage({ db }: PageProps) {
         Manage people, meeting schedules, and paired phones without entering <code>wp-admin</code>.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link pill-link-active" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="people" />
 
       <div className="stat-grid">
         <div className="stat-card">

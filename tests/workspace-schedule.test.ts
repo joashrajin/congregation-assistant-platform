@@ -109,6 +109,34 @@ interface SchedulePageModule {
   search: Record<string, unknown>;
 }
 
+async function loadWorkspaceSubnav(
+  Link: (props: Record<string, unknown>) => VNode,
+): Promise<(props: Record<string, unknown>) => unknown> {
+  const filePath = resolve(process.cwd(), "sp/components/WorkspaceSubnav.tsx");
+  const source = readFileSync(filePath, "utf8");
+  const transformed = await transformWithOxc(source, filePath, {
+    lang: "tsx",
+    jsx: {
+      runtime: "classic",
+      pragma: "__h",
+      pragmaFrag: "__Fragment",
+    },
+  });
+
+  const body = transformed.code
+    .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
+    .replace(/export\s+function\s+WorkspaceSubnav/, "function WorkspaceSubnav");
+
+  const factory = new Function(
+    "__h",
+    "__Fragment",
+    "Link",
+    `${body}\nreturn WorkspaceSubnav;`,
+  );
+
+  return factory(h, FRAGMENT, Link) as (props: Record<string, unknown>) => unknown;
+}
+
 async function loadSchedulePageModule(): Promise<SchedulePageModule> {
   const filePath = resolve(process.cwd(), "sp/app/workspace/schedule/page.tsx");
   const source = readFileSync(filePath, "utf8");
@@ -133,6 +161,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     "f",
     "Link",
     "useFormState",
+    "WorkspaceSubnav",
     "indexParticipantsById",
     "lookupParticipantDisplayName",
     "addMeetingPart",
@@ -147,6 +176,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     }),
   };
   const Link = (props: Record<string, unknown>) => h("a", props, props.children);
+  const WorkspaceSubnav = await loadWorkspaceSubnav(Link);
   const useFormState = (action: unknown): FormStateEntry =>
     formStates.get(action) ?? { pending: false, error: null, result: null, values: {} };
 
@@ -156,6 +186,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
     f,
     Link,
     useFormState,
+    WorkspaceSubnav,
     indexParticipantsById,
     lookupParticipantDisplayName,
     mockAddMeetingPart,
