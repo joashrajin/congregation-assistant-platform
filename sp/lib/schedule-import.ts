@@ -64,8 +64,11 @@ export function buildSchedulePartUid(
   return `pt_${digest.slice(0, 20)}`;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function asPlainObject(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
 }
 
 function parseSection(raw: unknown): ScheduleSection | null {
@@ -109,11 +112,12 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
     return { ok: false, error: "Schedule payload is not valid JSON." };
   }
 
-  if (!isPlainObject(parsed)) {
+  const parsedObj = asPlainObject(parsed);
+  if (!parsedObj) {
     return { ok: false, error: "Schedule JSON must be an object with a \"weeks\" array." };
   }
 
-  const weeksProp = parsed.weeks;
+  const weeksProp = parsedObj.weeks;
   if (!Array.isArray(weeksProp)) {
     return { ok: false, error: "Schedule JSON must include a \"weeks\" array." };
   }
@@ -133,24 +137,26 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
   let totalParts = 0;
 
   for (let i = 0; i < rawWeeks.length; i += 1) {
-    const rawWeek = rawWeeks[i];
     const weekCtx = `Week ${String(i + 1)}`;
-    if (!isPlainObject(rawWeek)) {
+    const weekObj = asPlainObject(rawWeeks[i]);
+    if (!weekObj) {
       return { ok: false, error: `${weekCtx} must be an object.` };
     }
 
-    if (typeof rawWeek.weekDate !== "string") {
+    const weekDateProp = weekObj.weekDate;
+    if (typeof weekDateProp !== "string") {
       return { ok: false, error: `${weekCtx}: "weekDate" heading is required.` };
     }
-    const weekDate = rawWeek.weekDate.trim();
+    const weekDate = weekDateProp.trim();
     if (weekDate.length < 2 || weekDate.length > 60) {
       return { ok: false, error: `${weekCtx}: "weekDate" must be 2 to 60 characters.` };
     }
 
-    if (typeof rawWeek.meetingDate !== "string") {
+    const meetingDateProp = weekObj.meetingDate;
+    if (typeof meetingDateProp !== "string") {
       return { ok: false, error: `${weekCtx}: "meetingDate" (YYYY-MM-DD) is required.` };
     }
-    const meetingDate = rawWeek.meetingDate.trim();
+    const meetingDate = meetingDateProp.trim();
     if (!isStrictIsoDate(meetingDate)) {
       return { ok: false, error: `${weekCtx}: "meetingDate" (${meetingDate}) is not a valid ISO date.` };
     }
@@ -161,11 +167,12 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
     }
     seenMeetingDates[dateKey] = true;
 
+    const weekendDateProp = weekObj.weekendDate;
     let weekendDate: string;
-    if (rawWeek.weekendDate === undefined || rawWeek.weekendDate === null || rawWeek.weekendDate === "") {
+    if (weekendDateProp === undefined || weekendDateProp === null || weekendDateProp === "") {
       weekendDate = addDaysIso(meetingDate, 3);
-    } else if (typeof rawWeek.weekendDate === "string") {
-      const wd = rawWeek.weekendDate.trim();
+    } else if (typeof weekendDateProp === "string") {
+      const wd = weekendDateProp.trim();
       if (!isStrictIsoDate(wd)) {
         return { ok: false, error: `${weekCtx}: "weekendDate" (${wd}) is not a valid ISO date.` };
       }
@@ -174,11 +181,12 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
       return { ok: false, error: `${weekCtx}: "weekendDate" must be a YYYY-MM-DD string.` };
     }
 
+    const scheduleMonthProp = weekObj.scheduleMonth;
     let scheduleMonth: string;
-    if (rawWeek.scheduleMonth === undefined || rawWeek.scheduleMonth === null || rawWeek.scheduleMonth === "") {
+    if (scheduleMonthProp === undefined || scheduleMonthProp === null || scheduleMonthProp === "") {
       scheduleMonth = meetingDate.slice(0, 7);
-    } else if (typeof rawWeek.scheduleMonth === "string") {
-      const sm = rawWeek.scheduleMonth.trim();
+    } else if (typeof scheduleMonthProp === "string") {
+      const sm = scheduleMonthProp.trim();
       if (!SCHEDULE_MONTH_RE.test(sm)) {
         return { ok: false, error: `${weekCtx}: "scheduleMonth" (${sm}) must be YYYY-MM.` };
       }
@@ -187,15 +195,16 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
       return { ok: false, error: `${weekCtx}: "scheduleMonth" must be a YYYY-MM string.` };
     }
 
-    const bibleReadingRes = readOptionalTrimmedString(rawWeek.bibleReading, 120, `${weekCtx}: "bibleReading"`);
+    const bibleReadingRes = readOptionalTrimmedString(weekObj.bibleReading, 120, `${weekCtx}: "bibleReading"`);
     if (!bibleReadingRes.ok) {
       return bibleReadingRes;
     }
 
-    const rawParts = rawWeek.parts;
-    if (!Array.isArray(rawParts)) {
+    const partsProp = weekObj.parts;
+    if (!Array.isArray(partsProp)) {
       return { ok: false, error: `${weekCtx}: "parts" array is required.` };
     }
+    const rawParts = partsProp as unknown[];
     if (rawParts.length > MAX_IMPORT_PARTS_PER_WEEK) {
       return {
         ok: false,
@@ -208,13 +217,13 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
     const parts: NormalizedImportPart[] = [];
 
     for (let j = 0; j < rawParts.length; j += 1) {
-      const rawPart = rawParts[j];
       const partCtx = `${weekCtx}, part ${String(j + 1)}`;
-      if (!isPlainObject(rawPart)) {
+      const partObj = asPlainObject(rawParts[j]);
+      if (!partObj) {
         return { ok: false, error: `${partCtx} must be an object.` };
       }
 
-      const section = parseSection(rawPart.section);
+      const section = parseSection(partObj.section);
       if (!section) {
         return {
           ok: false,
@@ -222,7 +231,7 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
         };
       }
 
-      const partNumber = rawPart.partNumber;
+      const partNumber = partObj.partNumber;
       if (
         typeof partNumber !== "number" ||
         !Number.isInteger(partNumber) ||
@@ -244,40 +253,43 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
       }
       seenPartKeys[partKey] = true;
 
-      if (typeof rawPart.title !== "string") {
+      const titleProp = partObj.title;
+      if (typeof titleProp !== "string") {
         return { ok: false, error: `${partCtx}: "title" is required.` };
       }
-      const title = rawPart.title.trim();
+      const title = titleProp.trim();
       if (title.length < 1 || title.length > 160) {
         return { ok: false, error: `${partCtx}: "title" must be 1 to 160 characters.` };
       }
 
+      const durationProp = partObj.duration;
       let duration: number | null = null;
-      if (rawPart.duration !== undefined && rawPart.duration !== null) {
+      if (durationProp !== undefined && durationProp !== null) {
         if (
-          typeof rawPart.duration !== "number" ||
-          !Number.isInteger(rawPart.duration) ||
-          rawPart.duration < 1 ||
-          rawPart.duration > 180
+          typeof durationProp !== "number" ||
+          !Number.isInteger(durationProp) ||
+          durationProp < 1 ||
+          durationProp > 180
         ) {
           return {
             ok: false,
             error: `${partCtx}: "duration" must be an integer between 1 and 180 minutes.`,
           };
         }
-        duration = rawPart.duration;
+        duration = durationProp;
       }
 
-      const partTypeRes = readOptionalTrimmedString(rawPart.partType, 60, `${partCtx}: "partType"`);
+      const partTypeRes = readOptionalTrimmedString(partObj.partType, 60, `${partCtx}: "partType"`);
       if (!partTypeRes.ok) {
         return partTypeRes;
       }
       const partType = partTypeRes.value ?? "standard";
 
-      if (rawPart.requiresAssistant !== undefined && typeof rawPart.requiresAssistant !== "boolean") {
+      const reqAssistantProp = partObj.requiresAssistant;
+      if (reqAssistantProp !== undefined && typeof reqAssistantProp !== "boolean") {
         return { ok: false, error: `${partCtx}: "requiresAssistant" must be a boolean.` };
       }
-      const requiresAssistant = rawPart.requiresAssistant === true;
+      const requiresAssistant = reqAssistantProp === true;
 
       parts.push({
         partUid: buildSchedulePartUid(weekUid, section, partNumber),

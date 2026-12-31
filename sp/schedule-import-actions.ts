@@ -156,9 +156,17 @@ export const previewScheduleImport = mutation(
   },
 );
 
+export interface ApplyScheduleImportResult {
+  ok: true;
+  weeksCreated: number;
+  weeksUpdated: number;
+  partsCreated: number;
+  partsUpdated: number;
+}
+
 export const applyScheduleImport = mutation(
   { access: "admin", rateLimit: "10/min" },
-  async ({ db, user }, input: ApplyScheduleImportInput) => {
+  async ({ db, user }, input: ApplyScheduleImportInput): Promise<ApplyScheduleImportResult> => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const confirmRaw = (input.confirmImport ?? "").trim().toLowerCase();
     const confirmed = confirmRaw === "on" || confirmRaw === "true" || confirmRaw === "1";
