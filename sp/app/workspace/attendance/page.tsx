@@ -1,3 +1,4 @@
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
@@ -90,29 +91,7 @@ export default async function WorkspaceAttendancePage({
         <code>{serviceYear}</code> service-year averages and connected mobile apps.
       </p>
 
-      <nav className="subnav-pills" aria-label="Workspace sections">
-        <Link className="pill-link" href="/workspace">
-          People &amp; settings
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/notices">
-          Notices &amp; events
-        </Link>
-        <Link className="pill-link pill-link-active" href="/workspace/attendance">
-          Attendance
-        </Link>
-        <Link className="pill-link" href="/workspace/devices">
-          Mobile devices
-        </Link>
-        <Link className="pill-link" href="/workspace/hall">
-          Shared hall
-        </Link>
-        <Link className="pill-link" href="/workspace/import">
-          Import
-        </Link>
-      </nav>
+      <WorkspaceSubnav active="attendance" />
 
       <div className="stat-grid">
         <div className="stat-card">

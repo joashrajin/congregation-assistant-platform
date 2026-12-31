@@ -6,6 +6,7 @@ import {
   parseMobileDateTimeMs,
 } from "../../../../../lib/mobile-auth";
 import {
+  isPrivacyNoticeAckPending,
   listRecentMobileNotifications,
   mobileJson,
   parseJsonObject,
@@ -42,6 +43,20 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   const refreshExpiryMs = parseMobileDateTimeMs(device.refreshExpiresAt);
   if (!Number.isFinite(refreshExpiryMs) || refreshExpiryMs <= Date.now()) {
+    return mobileJson(200, { version: "" });
+  }
+
+  const [participant, settingsRows] = await Promise.all([
+    db.system.participants.get(device.participantId),
+    db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+    }),
+  ]);
+  if (!participant || !participant.active) {
+    return mobileJson(200, { version: "" });
+  }
+  if (isPrivacyNoticeAckPending(settingsRows[0], participant.privacyNoticeRevisionAck)) {
     return mobileJson(200, { version: "" });
   }
 

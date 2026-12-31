@@ -25,11 +25,33 @@ export {
   extractBridgePath,
   pushBridgeChangesToPeers,
 } from "./hall-bridge-push";
+import {
+  isValidOutboundHttpsUrl,
+  safeOutboundFetch,
+  validateOutboundHttpsUrl,
+} from "./outbound-http";
 
 export interface BridgeSyncConflict {
   resource: "hallDuties" | "maintenanceCards" | "maintenanceAssignments";
   key: string;
   current: unknown;
+}
+
+export interface BridgeSyncActor {
+  role: "host" | "partner";
+  peerId: string;
+}
+
+export interface BridgeBatchForbiddenError {
+  code: "clm_bridge_forbidden";
+  message: string;
+}
+
+export interface BridgeBatchApplyResult {
+  applied: number;
+  skipped: number;
+  conflicts: BridgeSyncConflict[];
+  forbidden?: BridgeBatchForbiddenError;
 }
 
 const ROTA_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -72,7 +94,7 @@ export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
   const token = typeof obj.token === "string" ? obj.token.trim() : "";
 
   if (
-    !hostBaseUrl.startsWith("https://") ||
+    !isValidOutboundHttpsUrl(hostBaseUrl) ||
     !isValidPeerId(hostPeerId) ||
     !isValidBridgeId(hallUid) ||
     hallName.length > 120 ||
@@ -86,11 +108,11 @@ export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
 
 export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedHallRotaLink | null {
   const trimmedUrl = rawUrl.trim();
-  if (!trimmedUrl.startsWith("https://")) {
+  const validated = validateOutboundHttpsUrl(trimmedUrl);
+  if (!validated) {
     return null;
   }
   const hashIndex = trimmedUrl.indexOf("#");
-  const withoutHash = hashIndex >= 0 ? trimmedUrl.slice(0, hashIndex) : trimmedUrl;
   const fragment = hashIndex >= 0 ? trimmedUrl.slice(hashIndex + 1) : "";
 
   let extractedKey = (keyOverride ?? "").trim();
@@ -109,13 +131,7 @@ export function parseHallRotaLink(rawUrl: string, keyOverride?: string): ParsedH
     return null;
   }
 
-  const afterScheme = withoutHash.slice("https://".length);
-  const slashIndex = afterScheme.indexOf("/");
-  const host = slashIndex >= 0 ? afterScheme.slice(0, slashIndex) : afterScheme;
-  if (host === "" || host.indexOf(" ") >= 0) {
-    return null;
-  }
-  const origin = `https://${host}`;
+  const origin = validated.origin;
   return {
     origin,
     endpointUrl: `${origin}/wp-json/clm-mobile/v1/hall-rota`,
@@ -131,9 +147,10 @@ export async function applyBridgeBatchToDb(
     maintenanceCards?: unknown[];
     maintenanceAssignments?: unknown[];
   },
-  options?: { trackConflicts?: boolean },
-): Promise<{ applied: number; skipped: number; conflicts: BridgeSyncConflict[] }> {
+  options?: { trackConflicts?: boolean; actor?: BridgeSyncActor },
+): Promise<BridgeBatchApplyResult> {
   const trackConflicts = options?.trackConflicts === true;
+  const actor = options?.actor ?? null;
   const dutiesInput: unknown[] = Array.isArray(payload.hallDuties)
     ? (payload.hallDuties as unknown[])
     : [];
@@ -143,6 +160,273 @@ export async function applyBridgeBatchToDb(
   const assignmentsInput: unknown[] = Array.isArray(payload.maintenanceAssignments)
     ? (payload.maintenanceAssignments as unknown[])
     : [];
+
+  if (actor) {
+    if (actor.role !== "host" && (dutiesInput.length > 0 || cardsInput.length > 0)) {
+      return {
+        applied: 0,
+        skipped: 0,
+        conflicts: [],
+        forbidden: {
+          code: "clm_bridge_forbidden",
+          message: "Only the hall host can modify shared duties or maintenance cards.",
+        },
+      };
+    }
+
+    for (let i = 0; i < dutiesInput.length; i += 1) {
+      const raw = dutiesInput[i];
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+      const item = raw as Record<string, unknown>;
+      const weekStart = typeof item.weekStart === "string" ? item.weekStart.trim() : "";
+      const dutyRaw = typeof item.duty === "string" ? item.duty.trim() : "";
+      const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+      const rowVersion =
+        typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : trackConflicts ? 0 : 1;
+      const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+      const updatedAt =
+        updatedAtRaw !== "" ? updatedAtRaw : trackConflicts ? "" : new Date().toISOString();
+      if (
+        !isValidBridgeDate(weekStart) ||
+        (dutyRaw !== "cleaning" && dutyRaw !== "gardening") ||
+        !isValidPeerId(holderPeerId) ||
+        rowVersion < 1 ||
+        updatedAt === ""
+      ) {
+        continue;
+      }
+      const duty: BridgeDutyKind = dutyRaw === "gardening" ? "gardening" : "cleaning";
+      const dutyKey = buildDutyKey(weekStart, duty);
+      const existingRows = await db.hall_bridge_duties.list({
+        where: { dutyKey },
+        limit: 1,
+      });
+      const existing = existingRows[0];
+      if (existing && existing.hallUid !== hallUid) {
+        return {
+          applied: 0,
+          skipped: 0,
+          conflicts: [],
+          forbidden: {
+            code: "clm_bridge_forbidden",
+            message: "Cannot modify a duty belonging to another hall.",
+          },
+        };
+      }
+    }
+
+    for (let i = 0; i < cardsInput.length; i += 1) {
+      const raw = cardsInput[i];
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+      const item = raw as Record<string, unknown>;
+      const bridgeCardId = typeof item.bridgeCardId === "string" ? item.bridgeCardId.trim() : "";
+      const code = typeof item.code === "string" ? item.code.trim() : "";
+      const title = typeof item.title === "string" ? item.title.trim() : "";
+      const defaultHolderPeerId =
+        typeof item.defaultHolderPeerId === "string" ? item.defaultHolderPeerId.trim() : "";
+      const rowVersion =
+        typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : trackConflicts ? 0 : 1;
+      const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+      const updatedAt =
+        updatedAtRaw !== "" ? updatedAtRaw : trackConflicts ? "" : new Date().toISOString();
+      if (
+        !isValidBridgeId(bridgeCardId) ||
+        code === "" ||
+        title === "" ||
+        !isValidPeerId(defaultHolderPeerId) ||
+        rowVersion < 1 ||
+        updatedAt === ""
+      ) {
+        continue;
+      }
+      const existingRows = await db.hall_bridge_cards.list({
+        where: { bridgeCardId },
+        limit: 1,
+      });
+      const existing = existingRows[0];
+      if (existing && existing.hallUid !== hallUid) {
+        return {
+          applied: 0,
+          skipped: 0,
+          conflicts: [],
+          forbidden: {
+            code: "clm_bridge_forbidden",
+            message: "Cannot modify a maintenance card belonging to another hall.",
+          },
+        };
+      }
+    }
+
+    for (let i = 0; i < assignmentsInput.length; i += 1) {
+      const raw = assignmentsInput[i];
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+      const item = raw as Record<string, unknown>;
+      const bridgeAssignmentId =
+        typeof item.bridgeAssignmentId === "string" ? item.bridgeAssignmentId.trim() : "";
+      const bridgeCardId = typeof item.bridgeCardId === "string" ? item.bridgeCardId.trim() : "";
+      const code = typeof item.code === "string" ? item.code.trim() : "";
+      const scheduledMonth =
+        typeof item.scheduledMonth === "string" ? item.scheduledMonth.trim() : "";
+      const rawDueDate = typeof item.dueDate === "string" ? item.dueDate.trim() : "";
+      const dueDate =
+        rawDueDate !== "" && isValidBridgeDate(rawDueDate) ? rawDueDate : null;
+      const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+      const rawPrevHolder =
+        typeof item.previousHolderPeerId === "string" ? item.previousHolderPeerId.trim() : "";
+      const previousHolderPeerId =
+        rawPrevHolder !== "" && isValidPeerId(rawPrevHolder) ? rawPrevHolder : null;
+      const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
+      const rawRecordedAt = typeof item.recordedAt === "string" ? item.recordedAt.trim() : "";
+      const recordedAt = rawRecordedAt !== "" ? rawRecordedAt : null;
+      const rowVersion =
+        typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : trackConflicts ? 0 : 1;
+      const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
+      const updatedAt =
+        updatedAtRaw !== "" ? updatedAtRaw : trackConflicts ? "" : new Date().toISOString();
+
+      if (
+        !isValidBridgeId(bridgeAssignmentId) ||
+        !isValidBridgeId(bridgeCardId) ||
+        code === "" ||
+        !isValidBridgeMonth(scheduledMonth) ||
+        !isValidPeerId(holderPeerId) ||
+        !isValidAssignmentStatus(statusRaw) ||
+        rowVersion < 1 ||
+        updatedAt === ""
+      ) {
+        continue;
+      }
+
+      const assignmentStatus:
+        | "assigned"
+        | "in_progress"
+        | "completed"
+        | "recorded"
+        | "cancelled" =
+        statusRaw === "in_progress"
+          ? "in_progress"
+          : statusRaw === "completed"
+            ? "completed"
+            : statusRaw === "recorded"
+              ? "recorded"
+              : statusRaw === "cancelled"
+                ? "cancelled"
+                : "assigned";
+
+      const existingRows = await db.hall_bridge_assignments.list({
+        where: { bridgeAssignmentId },
+        limit: 1,
+      });
+      const existing = existingRows[0];
+      if (existing && existing.hallUid !== hallUid) {
+        return {
+          applied: 0,
+          skipped: 0,
+          conflicts: [],
+          forbidden: {
+            code: "clm_bridge_forbidden",
+            message: "Cannot modify a maintenance assignment belonging to another hall.",
+          },
+        };
+      }
+
+      if (actor.role === "partner") {
+        if (!existing) {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message: "Partner peers cannot create maintenance assignments.",
+            },
+          };
+        }
+        if (existing.holderPeerId !== actor.peerId) {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message: "Partner peers can only update assignments they currently hold.",
+            },
+          };
+        }
+        const existingDueDate = existing.dueDate ?? null;
+        const existingPrevHolder = existing.previousHolderPeerId ?? null;
+        const existingRecordedAt = existing.recordedAtIso ?? null;
+        if (
+          bridgeCardId !== existing.bridgeCardId ||
+          code !== existing.code ||
+          scheduledMonth !== existing.scheduledMonth ||
+          dueDate !== existingDueDate ||
+          holderPeerId !== existing.holderPeerId ||
+          previousHolderPeerId !== existingPrevHolder ||
+          recordedAt !== existingRecordedAt
+        ) {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message: "Partner peers cannot modify host-controlled assignment fields.",
+            },
+          };
+        }
+        if (rowVersion === existing.rowVersion) {
+          if (assignmentStatus !== existing.status) {
+            return {
+              applied: 0,
+              skipped: 0,
+              conflicts: [],
+              forbidden: {
+                code: "clm_bridge_forbidden",
+                message: "Partner peers cannot change assignment status without incrementing rowVersion.",
+              },
+            };
+          }
+          continue;
+        }
+        if (assignmentStatus !== "in_progress" && assignmentStatus !== "completed") {
+          return {
+            applied: 0,
+            skipped: 0,
+            conflicts: [],
+            forbidden: {
+              code: "clm_bridge_forbidden",
+              message: "Partner peers may only transition assignments to in_progress or completed.",
+            },
+          };
+        }
+        if (rowVersion > existing.rowVersion) {
+          if (existing.status !== "assigned" && existing.status !== "in_progress") {
+            return {
+              applied: 0,
+              skipped: 0,
+              conflicts: [],
+              forbidden: {
+                code: "clm_bridge_forbidden",
+                message: "Partner peers can only update open assignments.",
+              },
+            };
+          }
+          if (rowVersion !== existing.rowVersion + 1) {
+            return {
+              applied: 0,
+              skipped: 0,
+              conflicts: [],
+              forbidden: {
+                code: "clm_bridge_forbidden",
+                message: "Partner assignment updates must increment rowVersion by exactly 1.",
+              },
+            };
+          }
+        }
+      }
+    }
+  }
 
   let applied = 0;
   let skipped = 0;
@@ -175,11 +459,15 @@ export async function applyBridgeBatchToDb(
     const duty: BridgeDutyKind = dutyRaw === "gardening" ? "gardening" : "cleaning";
     const dutyKey = buildDutyKey(weekStart, duty);
     const existingRows = await db.hall_bridge_duties.list({
-      where: { dutyKey },
+      where: { hallUid, dutyKey },
       limit: 1,
     });
     const existing = existingRows[0];
     if (existing) {
+      if (existing.hallUid !== hallUid) {
+        skipped += 1;
+        continue;
+      }
       if (trackConflicts) {
         if (rowVersion === existing.rowVersion) {
           skipped += 1;
@@ -275,11 +563,15 @@ export async function applyBridgeBatchToDb(
     }
 
     const existingRows = await db.hall_bridge_cards.list({
-      where: { bridgeCardId },
+      where: { hallUid, bridgeCardId },
       limit: 1,
     });
     const existing = existingRows[0];
     if (existing) {
+      if (existing.hallUid !== hallUid) {
+        skipped += 1;
+        continue;
+      }
       if (trackConflicts) {
         if (rowVersion === existing.rowVersion) {
           skipped += 1;
@@ -408,11 +700,15 @@ export async function applyBridgeBatchToDb(
               : "assigned";
 
     const existingRows = await db.hall_bridge_assignments.list({
-      where: { bridgeAssignmentId },
+      where: { hallUid, bridgeAssignmentId },
       limit: 1,
     });
     const existing = existingRows[0];
     if (existing) {
+      if (existing.hallUid !== hallUid) {
+        skipped += 1;
+        continue;
+      }
       if (trackConflicts) {
         if (rowVersion === existing.rowVersion) {
           skipped += 1;
@@ -440,17 +736,20 @@ export async function applyBridgeBatchToDb(
         sanitizeChecklistState(existingStateRaw),
         incomingState,
       );
+      const isPartnerActor = actor !== null && actor.role === "partner";
+      const nextRowVersion = isPartnerActor ? existing.rowVersion + 1 : rowVersion;
       await db.hall_bridge_assignments.update(existing.id, {
-        bridgeCardId,
-        code,
-        scheduledMonth,
-        dueDate,
-        holderPeerId,
-        previousHolderPeerId:
-          previousHolderPeerId ??
-          (existing.holderPeerId !== holderPeerId
-            ? existing.holderPeerId
-            : existing.previousHolderPeerId),
+        bridgeCardId: isPartnerActor ? existing.bridgeCardId : bridgeCardId,
+        code: isPartnerActor ? existing.code : code,
+        scheduledMonth: isPartnerActor ? existing.scheduledMonth : scheduledMonth,
+        dueDate: isPartnerActor ? (existing.dueDate ?? null) : dueDate,
+        holderPeerId: isPartnerActor ? existing.holderPeerId : holderPeerId,
+        previousHolderPeerId: isPartnerActor
+          ? (existing.previousHolderPeerId ?? null)
+          : (previousHolderPeerId ??
+            (existing.holderPeerId !== holderPeerId
+              ? existing.holderPeerId
+              : existing.previousHolderPeerId)),
         status: assignmentStatus,
         checklistStateJson: JSON.stringify(mergedState),
         completedDate,
@@ -458,8 +757,8 @@ export async function applyBridgeBatchToDb(
         volunteerCount,
         repairNotes,
         completedAtIso: completedAt,
-        recordedAtIso: recordedAt,
-        rowVersion,
+        recordedAtIso: isPartnerActor ? (existing.recordedAtIso ?? null) : recordedAt,
+        rowVersion: nextRowVersion,
         updatedAtIso: updatedAt,
       });
     } else {
@@ -505,8 +804,8 @@ export async function pullChangesFromHost(
   decryptFn: (payload: string, ctx: { purpose: string; recordId: string }, key: Buffer) => string,
 ): Promise<{ applied: number; skipped: number; watermark: string }> {
   const baseUrl = (hostPeer.baseUrl ?? "").trim().replace(/\/+$/, "");
-  if (!baseUrl.startsWith("https://")) {
-    throw new Error("Host peer has no https:// baseUrl configured.");
+  if (!isValidOutboundHttpsUrl(baseUrl)) {
+    throw new Error("Host peer has no valid public https:// baseUrl configured.");
   }
 
   const secret = decryptFn(
@@ -533,7 +832,7 @@ export async function pullChangesFromHost(
     rawBody: "",
   });
 
-  const response = await fetch(targetUrl, {
+  const response = await safeOutboundFetch(targetUrl, {
     method: "GET",
     headers,
   });

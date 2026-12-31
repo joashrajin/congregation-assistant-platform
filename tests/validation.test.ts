@@ -123,6 +123,68 @@ describe("validation helpers", () => {
       agreementAccepted: false,
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.field).toBe("agreementAccepted");
+    if (!result.ok) {
+      expect(result.field).toBe("agreementAccepted");
+      expect(result.errorCount).toBe(1);
+      expect(result.errors.agreementAccepted).toContain("Confirm the operator");
+    }
+  });
+
+  it("collects both coordinator errors together when Secretary omits coordinator details", () => {
+    const result = validateApplicationSubmission({
+      congregationName: "Central Congregation",
+      requestedSlug: "central-cong",
+      country: "South Africa",
+      timezone: "Africa/Johannesburg",
+      applicantName: "Paul Example",
+      applicantRole: "secretary",
+      applicantEmail: "paul@example.org",
+      coordinatorName: "",
+      coordinatorEmail: "",
+      agreementAccepted: "on",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errorCount).toBe(2);
+      expect(result.field).toBe("coordinatorName");
+      expect(result.errors.coordinatorName).toBe(
+        "Enter the Coordinator's full name when applying as Secretary.",
+      );
+      expect(result.errors.coordinatorEmail).toBe(
+        "Enter a valid Coordinator email address when applying as Secretary.",
+      );
+      expect(result.message).toContain("2 highlighted fields");
+    }
+  });
+
+  it("collects all failing field errors in a single pass for multi-field invalid submissions", () => {
+    const result = validateApplicationSubmission({
+      congregationName: "A",
+      requestedSlug: "admin",
+      country: "",
+      timezone: "GMT+2",
+      applicantName: "X",
+      applicantRole: "unknown",
+      applicantEmail: "bad-email",
+      coordinatorName: "C".repeat(121),
+      coordinatorEmail: "bad-coord",
+      verificationNotes: "N".repeat(1001),
+      agreementAccepted: false,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errorCount).toBe(11);
+      expect(result.errors.congregationName).toBeDefined();
+      expect(result.errors.requestedSlug).toContain("reserved");
+      expect(result.errors.country).toContain("country name");
+      expect(result.errors.timezone).toContain("IANA timezone");
+      expect(result.errors.applicantName).toContain("full name");
+      expect(result.errors.applicantRole).toContain("Coordinator or Secretary");
+      expect(result.errors.applicantEmail).toContain("valid email");
+      expect(result.errors.coordinatorName).toContain("120 characters");
+      expect(result.errors.coordinatorEmail).toContain("valid email");
+      expect(result.errors.verificationNotes).toContain("1000 characters");
+      expect(result.errors.agreementAccepted).toContain("privacy terms");
+    }
   });
 });
