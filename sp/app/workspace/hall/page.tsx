@@ -47,6 +47,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       limit: 100,
       columns: {
         id: true,
+        hallUid: true,
         dutyKey: true,
         weekStart: true,
         duty: true,
