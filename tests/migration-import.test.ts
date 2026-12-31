@@ -535,7 +535,6 @@ describe("migration import device revocation preservation", () => {
           displayName: "Existing Pub",
           groupLabel: "Group A",
           roleKind: "publisher",
-          eligibleSections: ["ministry"],
           active: true,
           privacyNoticeRevisionAck: 1,
         },
@@ -588,25 +587,35 @@ describe("migration import device revocation preservation", () => {
       },
     };
     const envelopeJson = encryptMigrationBundle(bundle, transferKey);
-    const preview = await previewMigrationBundle(
-      { db, user: { id: 1, role: "admin" } } as never,
+    const preview = (await previewMutation(
+      { db, user: adminUser },
       { bundleJson: envelopeJson, transferKey },
-    );
+    )) as { extendedCounts: { fieldServiceReports: number; notices: number } | null };
     expect(preview.extendedCounts?.fieldServiceReports).toBe(1);
     expect(preview.extendedCounts?.notices).toBe(1);
 
-    const first = await applyMigrationBundle(
-      { db, user: { id: 1, role: "admin" } } as never,
+    const first = (await applyMutation(
+      { db, user: adminUser },
       { bundleJson: envelopeJson, transferKey, confirmImport: "on" },
-    );
+    )) as {
+      extendedApplied: {
+        fieldServiceReports: { created: number; updated: number; skipped: number };
+        notices: { created: number; updated: number; skipped: number };
+      } | null;
+    };
     expect(first.extendedApplied?.fieldServiceReports).toEqual({ created: 1, updated: 0, skipped: 0 });
     expect(first.extendedApplied?.notices).toEqual({ created: 1, updated: 0, skipped: 0 });
     expect(db.system.service_reports.rows[0]?.participantId).toBe(7);
 
-    const second = await applyMigrationBundle(
-      { db, user: { id: 1, role: "admin" } } as never,
+    const second = (await applyMutation(
+      { db, user: adminUser },
       { bundleJson: envelopeJson, transferKey, confirmImport: "on" },
-    );
+    )) as {
+      extendedApplied: {
+        fieldServiceReports: { created: number; updated: number; skipped: number };
+        notices: { created: number; updated: number; skipped: number };
+      } | null;
+    };
     expect(second.extendedApplied?.fieldServiceReports).toEqual({ created: 0, updated: 1, skipped: 0 });
     expect(second.extendedApplied?.notices).toEqual({ created: 0, updated: 1, skipped: 0 });
     expect(db.system.service_reports.rows).toHaveLength(1);
