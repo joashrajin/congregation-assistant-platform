@@ -451,10 +451,17 @@ export async function requireAdminDevice(
     return {
       ok: false,
       device: null,
-      response: auth.response,
+      response: auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized"),
     };
   }
   const device = auth.device;
+  if (!device) {
+    return {
+      ok: false,
+      device: null,
+      response: mobileError(401, "mobile_auth_failed", "Unauthorized"),
+    };
+  }
   if (device.mode !== "admin") {
     return {
       ok: false,
@@ -596,7 +603,10 @@ export async function handleCreateConnectLinkRequest(params: {
   }
 
   const body = parseJsonObject(params.request.body);
-  if (!body || !hasOnlyAllowedKeys(body, ["participantId", "clientType"])) {
+  if (!body) {
+    return mobileError(400, "invalid_request", "Expected a JSON object with participantId and optional clientType.");
+  }
+  if (!hasOnlyAllowedKeys(body, ["participantId", "clientType"])) {
     return mobileError(400, "invalid_request", "Expected a JSON object with participantId and optional clientType.");
   }
 

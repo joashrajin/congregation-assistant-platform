@@ -81,7 +81,10 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const body = parseJsonObject(request.body);
-  if (!body || !hasOnlyAllowedKeys(body, ["mode", "participantId", "clientType", "wpUserId"])) {
+  if (!body) {
+    return mobileError(400, "invalid_request", "Expected a JSON object with valid pairing fields.");
+  }
+  if (!hasOnlyAllowedKeys(body, ["mode", "participantId", "clientType", "wpUserId"])) {
     return mobileError(400, "invalid_request", "Expected a JSON object with valid pairing fields.");
   }
 

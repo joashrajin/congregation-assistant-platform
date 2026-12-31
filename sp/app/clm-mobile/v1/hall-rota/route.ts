@@ -15,7 +15,10 @@ export const access = "anyone";
 
 export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
   const body = parseJsonObject(request.body);
-  if (!body || !hasOnlyAllowedKeys(body, ["key"]) || !Object.hasOwn(body, "key")) {
+  if (!body) {
+    return mobileError(400, "invalid_request", "Expected a JSON object with exactly key.");
+  }
+  if (!hasOnlyAllowedKeys(body, ["key"]) || !Object.hasOwn(body, "key")) {
     return mobileError(400, "invalid_request", "Expected a JSON object with exactly key.");
   }
 
