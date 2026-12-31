@@ -7,6 +7,7 @@ import {
   encryptEnvelope,
   generateOpaqueToken,
   readConfiguredKeys,
+  readValidConfiguredKeys,
 } from "./lib/crypto";
 import {
   BRIDGE_PROTOCOL,
@@ -578,8 +579,8 @@ export const createMobilePairingCode = mutation(
   async ({ db, user }, input: CreatePairingCodeInput) => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
 
-    const keys = readConfiguredKeys();
-    if (!keys.tokenKey || !keys.dataKey || !keys.keysDistinct) {
+    const keys = readValidConfiguredKeys();
+    if (!keys) {
       throw new HttpError(503, "mobile_unavailable", "Configure CLM_DATA_KEY and CLM_TOKEN_KEY first.");
     }
 

@@ -17,6 +17,11 @@ export interface ConfiguredKeys {
   keysDistinct: boolean;
 }
 
+export interface ValidConfiguredKeys {
+  dataKey: Buffer;
+  tokenKey: Buffer;
+}
+
 export interface EnvelopeContext {
   purpose: string;
   recordId: string;
@@ -76,36 +81,29 @@ export function readConfiguredKeys(): ConfiguredKeys {
   return { dataKey, tokenKey, keysDistinct };
 }
 
-function resolveDataKey(override?: Buffer): Buffer {
-  if (override) {
-    if (override.length !== 32) {
-      throw new Error("crypto_key_invalid: CLM_DATA_KEY must be 32 bytes.");
-    }
-    return override;
-  }
+export function readValidConfiguredKeys(): ValidConfiguredKeys | null {
   const keys = readConfiguredKeys();
   if (!keys.dataKey || !keys.tokenKey || !keys.keysDistinct) {
-    throw new Error(
-      "crypto_key_unavailable: Distinct 32-byte CLM_DATA_KEY and CLM_TOKEN_KEY are required.",
-    );
+    return null;
   }
-  return keys.dataKey;
+  return { dataKey: keys.dataKey, tokenKey: keys.tokenKey };
 }
 
-function resolveTokenKey(override?: Buffer): Buffer {
+function resolveConfiguredKey(kind: "data" | "token", override?: Buffer): Buffer {
   if (override) {
     if (override.length !== 32) {
-      throw new Error("crypto_key_invalid: CLM_TOKEN_KEY must be 32 bytes.");
+      const envName = kind === "data" ? "CLM_DATA_KEY" : "CLM_TOKEN_KEY";
+      throw new Error(`crypto_key_invalid: ${envName} must be 32 bytes.`);
     }
     return override;
   }
-  const keys = readConfiguredKeys();
-  if (!keys.dataKey || !keys.tokenKey || !keys.keysDistinct) {
+  const keys = readValidConfiguredKeys();
+  if (!keys) {
     throw new Error(
       "crypto_key_unavailable: Distinct 32-byte CLM_DATA_KEY and CLM_TOKEN_KEY are required.",
     );
   }
-  return keys.tokenKey;
+  return kind === "data" ? keys.dataKey : keys.tokenKey;
 }
 
 export function deriveEnvelopeKey(masterKey: Buffer, purpose: string, keyId: string): Buffer {
@@ -134,7 +132,7 @@ export function encryptEnvelope(
   masterKeyOverride?: Buffer,
 ): string {
   const keyId = ctx.keyId ?? DEFAULT_KEY_ID;
-  const masterKey = resolveDataKey(masterKeyOverride);
+  const masterKey = resolveConfiguredKey("data", masterKeyOverride);
   if (ctx.recordId.trim() === "") {
     throw new Error("crypto_context_invalid: recordId is required.");
   }
@@ -163,7 +161,7 @@ export function decryptEnvelope(
   if (keyId === "" || ivB64 === "" || tagB64 === "" || ctB64 === "" || !KEY_ID_PATTERN.test(keyId)) {
     throw new Error("crypto_envelope_invalid: Invalid key identifier.");
   }
-  const masterKey = resolveDataKey(masterKeyOverride);
+  const masterKey = resolveConfiguredKey("data", masterKeyOverride);
   const subkey = deriveEnvelopeKey(masterKey, ctx.purpose, keyId);
   const iv = Buffer.from(ivB64, "base64");
   const authTag = Buffer.from(tagB64, "base64");
@@ -187,7 +185,7 @@ export function hashOpaqueToken(rawToken: string, tokenKeyOverride?: Buffer): st
   if (token === "") {
     throw new Error("crypto_token_invalid: Token must not be empty.");
   }
-  const tokenKey = resolveTokenKey(tokenKeyOverride);
+  const tokenKey = resolveConfiguredKey("token", tokenKeyOverride);
   return createHmac("sha256", tokenKey).update(token, "utf8").digest("hex") as string;
 }
 
