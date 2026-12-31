@@ -1,4 +1,7 @@
 import { createSign, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { transformWithOxc } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptEnvelope } from "../sp/lib/crypto";
 import { verifyBridgeSignature } from "../sp/lib/hall-bridge";
@@ -69,11 +72,24 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     hall_bridge_assignments: [...(seed?.hall_bridge_assignments ?? [])],
     audit_events: [...(seed?.audit_events ?? [])],
   };
+  const listCalls: Record<string, (ListOpts | undefined)[]> = {
+    workspace_settings: [],
+    participants: [],
+    mobile_devices: [],
+    mobile_request_nonces: [],
+    hall_bridge_peers: [],
+    hall_bridge_duties: [],
+    hall_bridge_cards: [],
+    hall_bridge_assignments: [],
+    audit_events: [],
+  };
   let nextId = 500;
 
   function makeTable(name: string) {
     return {
       list: async (opts?: ListOpts) => {
+        if (!listCalls[name]) listCalls[name] = [];
+        listCalls[name].push(opts);
         let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
         if (opts?.orderBy) {
           const [field, dir] = Object.entries(opts.orderBy)[0] ?? [];
@@ -89,6 +105,18 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         }
         if (opts?.limit !== undefined) {
           rows = rows.slice(0, opts.limit);
+        }
+        if (opts?.columns) {
+          const projectedKeys = Object.entries(opts.columns)
+            .filter(([, include]) => include === true)
+            .map(([key]) => key);
+          return rows.map((r) => {
+            const projected: Record<string, unknown> = {};
+            for (const key of projectedKeys) {
+              projected[key] = r[key];
+            }
+            return projected;
+          });
         }
         return rows.map((r) => ({ ...r }));
       },
@@ -140,6 +168,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     db: { system } as never,
     system: system as never,
     tables,
+    listCalls,
   };
 }
 
@@ -547,6 +576,13 @@ describe("mobile hall duties & maintenance parity", () => {
       { db: noCards.db } as never,
     );
     expect(jsonBody(pubResNoCards).maintenance).toBe(false);
+    expect(noCards.listCalls.hall_bridge_cards).toEqual([
+      {
+        where: { active: true },
+        limit: 1,
+        columns: { id: true },
+      },
+    ]);
 
     const adminResNoCards = await getMe(
       makeSignedRequest({
@@ -559,6 +595,8 @@ describe("mobile hall duties & maintenance parity", () => {
       { db: noCards.db } as never,
     );
     expect(jsonBody(adminResNoCards).maintenance).toBe(true);
+    // Admin devices short-circuit and do not query hall_bridge_cards at all.
+    expect(noCards.listCalls.hall_bridge_cards).toHaveLength(1);
 
     const withCards = seedBase({
       hall_bridge_cards: [
@@ -573,8 +611,8 @@ describe("mobile hall duties & maintenance parity", () => {
           scheduledMonthsJson: "[12]",
           isHighRisk: true,
           defaultHolderPeerId: "ptn-south",
-          remindersJson: "[]",
-          checklistJson: "[]",
+          remindersJson: JSON.stringify(["Large reminder payload"]),
+          checklistJson: JSON.stringify([{ heading: "TEST", items: [{ id: "1", text: "X".repeat(2000) }] }]),
           active: true,
           sortOrder: 1,
           rowVersion: 1,
@@ -593,6 +631,297 @@ describe("mobile hall duties & maintenance parity", () => {
       { db: withCards.db } as never,
     );
     expect(jsonBody(pubResWithCards).maintenance).toBe(true);
+    expect(withCards.listCalls.hall_bridge_cards).toEqual([
+      {
+        where: { active: true },
+        limit: 1,
+        columns: { id: true },
+      },
+    ]);
+  });
+
+  it("projects only rendered scalar columns in WorkspaceHallPage without fetching blobs or secrets", async () => {
+    interface VNode {
+      type: string | symbol | ((props: Record<string, unknown>) => unknown);
+      props: Record<string, unknown>;
+    }
+    const FRAGMENT = Symbol("Fragment");
+    const h = (
+      type: VNode["type"],
+      props: Record<string, unknown> | null,
+      ...children: unknown[]
+    ): VNode => ({
+      type,
+      props: {
+        ...(props ?? {}),
+        children: children.length === 1 ? children[0] : children,
+      },
+    });
+    const VOID_TAGS = new Set(["input", "br", "hr", "img", "meta", "link"]);
+    const escapeHtml = (value: string) =>
+      value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    const renderToHtml = (node: unknown): string => {
+      if (node === null || node === undefined || typeof node === "boolean") return "";
+      if (typeof node === "string" || typeof node === "number") return escapeHtml(String(node));
+      if (Array.isArray(node)) return node.map((child) => renderToHtml(child)).join("");
+      const vnode = node as VNode;
+      if (vnode.type === FRAGMENT) return renderToHtml(vnode.props.children);
+      if (typeof vnode.type === "function") return renderToHtml(vnode.type(vnode.props));
+      const tag = String(vnode.type);
+      let attrs = "";
+      for (const [rawKey, rawVal] of Object.entries(vnode.props)) {
+        if (
+          rawKey === "children" ||
+          rawKey === "key" ||
+          rawVal === undefined ||
+          rawVal === null ||
+          rawVal === false
+        ) {
+          continue;
+        }
+        const key =
+          rawKey === "className"
+            ? "class"
+            : rawKey === "defaultValue"
+              ? "value"
+              : rawKey;
+        if (rawVal === true) {
+          attrs += ` ${key}`;
+        } else if (typeof rawVal === "object") {
+          attrs += ` ${key}="${escapeHtml(String((rawVal as { __action?: string }).__action ?? ""))}"`;
+        } else {
+          attrs += ` ${key}="${escapeHtml(String(rawVal))}"`;
+        }
+      }
+      if (VOID_TAGS.has(tag)) return `<${tag}${attrs} />`;
+      return `<${tag}${attrs}>${renderToHtml(vnode.props.children)}</${tag}>`;
+    };
+
+    const filePath = resolve(process.cwd(), "sp/app/workspace/hall/page.tsx");
+    const source = readFileSync(filePath, "utf8");
+    const transformed = await transformWithOxc(source, filePath, {
+      lang: "tsx",
+      jsx: {
+        runtime: "classic",
+        pragma: "__h",
+        pragmaFrag: "__Fragment",
+      },
+    });
+    const body = transformed.code
+      .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
+      .replace(/export\s+const\s+/g, "const ")
+      .replace(
+        /export\s+default\s+async\s+function\s+WorkspaceHallPage/,
+        "async function WorkspaceHallPage",
+      );
+
+    const factory = new Function(
+      "__h",
+      "__Fragment",
+      "Link",
+      "useFormState",
+      "assignHallDutyLocalGroup",
+      "createHallBridgePairingCode",
+      "joinHallBridge",
+      "reassignHallBridgeHolder",
+      "revokeHallBridgePeer",
+      "syncHallBridgeNow",
+      "syncHallRotaLink",
+      `${body}\nreturn WorkspaceHallPage;`,
+    );
+    const Link = (props: Record<string, unknown>) => h("a", props, props.children);
+    const useFormState = () => ({ pending: false, error: null, result: null, values: {} });
+    const WorkspaceHallPage = factory(
+      h,
+      FRAGMENT,
+      Link,
+      useFormState,
+      { __action: "assignHallDutyLocalGroup" },
+      { __action: "createHallBridgePairingCode" },
+      { __action: "joinHallBridge" },
+      { __action: "reassignHallBridgeHolder" },
+      { __action: "revokeHallBridgePeer" },
+      { __action: "syncHallBridgeNow" },
+      { __action: "syncHallRotaLink" },
+    ) as (props: { db: unknown }) => Promise<unknown>;
+
+    const mock = createMockDb({
+      hall_bridge_peers: [
+        {
+          id: 30,
+          peerId: "mhill",
+          hallUid: "hall_mhill",
+          hallName: "Shared Hall",
+          displayName: "Mhill Congregation",
+          role: "host",
+          platform: "wordpress",
+          baseUrl: "https://mhill.example/wp-json/clm-hall-bridge/v1",
+          secretEncrypted: "SECRET_BLOB_SHOULD_NOT_BE_PROJECTED",
+          lastSyncAt: "2026-12-28T10:00:00.000Z",
+          revokedAt: null,
+          createdAt: "2026-12-01T00:00:00.000Z",
+        },
+        {
+          id: 31,
+          peerId: "old-peer",
+          hallUid: "hall_mhill",
+          hallName: "Shared Hall",
+          displayName: "Revoked Peer",
+          role: "partner",
+          platform: "spacefast",
+          baseUrl: "https://old.example/clm-hall-bridge/v1",
+          secretEncrypted: "REVOKED_SECRET_BLOB",
+          lastSyncAt: null,
+          revokedAt: "2026-12-15T00:00:00.000Z",
+          createdAt: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_duties: [
+        {
+          id: 40,
+          dutyKey: "2026-12-28:cleaning",
+          hallUid: "hall_mhill",
+          weekStart: "2026-12-28",
+          duty: "cleaning",
+          holderPeerId: "ptn-south",
+          localGroupLabel: "Group 1",
+          rowVersion: 3,
+          updatedAtIso: "2026-12-20T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_cards: [
+        {
+          id: 50,
+          bridgeCardId: "card_lighting",
+          hallUid: "hall_mhill",
+          code: "TIC-EL-1",
+          title: "Lighting Inspection",
+          category: "electrical",
+          frequencyMonths: 12,
+          scheduledMonthsJson: "[12]",
+          isHighRisk: true,
+          defaultHolderPeerId: "ptn-south",
+          remindersJson: "[\"REMINDER_BLOB_UNPROJECTED\"]",
+          checklistJson: "[{\"heading\":\"CHECKLIST_BLOB_UNPROJECTED\",\"items\":[]}]",
+          active: true,
+          sortOrder: 1,
+          rowVersion: 4,
+          updatedAtIso: "2026-12-20T00:00:00.000Z",
+        },
+      ],
+      hall_bridge_assignments: [
+        {
+          id: 60,
+          bridgeAssignmentId: "assign_2026_12",
+          hallUid: "hall_mhill",
+          bridgeCardId: "card_lighting",
+          code: "TIC-EL-1",
+          scheduledMonth: "2026-12",
+          holderPeerId: "mhill",
+          previousHolderPeerId: "ptn-south",
+          status: "in_progress",
+          checklistStateJson: "{\"CHECKLIST_STATE_BLOB_UNPROJECTED\":true}",
+          repairNotes: "REPAIR_NOTES_BLOB_UNPROJECTED",
+          rowVersion: 2,
+          updatedAtIso: "2026-12-21T00:00:00.000Z",
+        },
+      ],
+    });
+
+    const vnode = await WorkspaceHallPage({ db: mock.db });
+    const html = renderToHtml(vnode);
+
+    expect(mock.listCalls.hall_bridge_peers).toEqual([
+      {
+        orderBy: { createdAt: "desc" },
+        limit: 20,
+        columns: {
+          id: true,
+          peerId: true,
+          displayName: true,
+          role: true,
+          platform: true,
+          hallName: true,
+          lastSyncAt: true,
+          revokedAt: true,
+        },
+      },
+    ]);
+    expect(mock.listCalls.hall_bridge_duties).toEqual([
+      {
+        orderBy: { weekStart: "asc" },
+        limit: 100,
+        columns: {
+          id: true,
+          dutyKey: true,
+          weekStart: true,
+          duty: true,
+          holderPeerId: true,
+          localGroupLabel: true,
+          rowVersion: true,
+        },
+      },
+    ]);
+    expect(mock.listCalls.hall_bridge_cards).toEqual([
+      {
+        orderBy: { sortOrder: "asc" },
+        limit: 100,
+        columns: {
+          id: true,
+          bridgeCardId: true,
+          code: true,
+          title: true,
+          defaultHolderPeerId: true,
+          rowVersion: true,
+          isHighRisk: true,
+        },
+      },
+    ]);
+    expect(mock.listCalls.hall_bridge_assignments).toEqual([
+      {
+        orderBy: { scheduledMonth: "desc" },
+        limit: 100,
+        columns: {
+          id: true,
+          bridgeAssignmentId: true,
+          code: true,
+          scheduledMonth: true,
+          holderPeerId: true,
+          previousHolderPeerId: true,
+          rowVersion: true,
+          status: true,
+        },
+      },
+    ]);
+
+    // Ensure no blob or secret fields are requested in any projection.
+    expect(mock.listCalls.hall_bridge_peers[0]?.columns).not.toHaveProperty("secretEncrypted");
+    expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("checklistJson");
+    expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("remindersJson");
+    expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("scheduledMonthsJson");
+    expect(mock.listCalls.hall_bridge_assignments[0]?.columns).not.toHaveProperty("checklistStateJson");
+    expect(mock.listCalls.hall_bridge_assignments[0]?.columns).not.toHaveProperty("repairNotes");
+
+    // Verify rendered HTML preserves all displayed fields and omits revoked peer & blobs.
+    expect(html).toContain("Linked congregations (1)");
+    expect(html).toContain("Mhill Congregation");
+    expect(html).toContain("synced 2026-12-28T10:00:00.000Z");
+    expect(html).not.toContain("Revoked Peer");
+    expect(html).toContain("2026-12-28 · cleaning");
+    expect(html).toContain("Local: Group 1");
+    expect(html).toContain('value="2026-12-28:cleaning"');
+    expect(html).toContain("TIC-EL-1 — Lighting Inspection");
+    expect(html).toContain("High risk");
+    expect(html).toContain('value="card_lighting"');
+    expect(html).toContain("TIC-EL-1 · 2026-12");
+    expect(html).toContain("(was ptn-south)");
+    expect(html).toContain("in_progress");
+    expect(html).toContain('value="assign_2026_12"');
+    expect(html).not.toContain("undefined");
   });
 
   it("formats maintenance overview, dueCards, checklist progress, and handles checklist + complete routes", async () => {
