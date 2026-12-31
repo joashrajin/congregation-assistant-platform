@@ -1,0 +1,648 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { transformWithOxc } from "vite";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  SHEPHERDING_NOTE_PURPOSE,
+  decryptProtectedText,
+  encryptProtectedText,
+} from "../sp/lib/mobile-care-and-witnessing";
+
+interface VNode {
+  type: string | symbol | ((props: Record<string, unknown>) => unknown);
+  props: Record<string, unknown>;
+}
+
+const FRAGMENT = Symbol("Fragment");
+
+function h(
+  type: VNode["type"],
+  props: Record<string, unknown> | null,
+  ...children: unknown[]
+): VNode {
+  return {
+    type,
+    props: {
+      ...(props ?? {}),
+      children: children.length === 1 ? children[0] : children,
+    },
+  };
+}
+
+interface FormStateEntry {
+  pending: boolean;
+  error: { code: string; message: string; fields: Record<string, string> } | null;
+  result: unknown;
+  values: Record<string, string>;
+}
+
+const formStates = new Map<unknown, FormStateEntry>();
+const VOID_TAGS = new Set(["input", "br", "hr", "img", "meta", "link"]);
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderToHtml(node: unknown): string {
+  if (node === null || node === undefined || typeof node === "boolean") {
+    return "";
+  }
+  if (typeof node === "string" || typeof node === "number") {
+    return escapeHtml(String(node));
+  }
+  if (Array.isArray(node)) {
+    return node.map((child) => renderToHtml(child)).join("");
+  }
+  const vnode = node as VNode;
+  if (vnode.type === FRAGMENT) {
+    return renderToHtml(vnode.props.children);
+  }
+  if (typeof vnode.type === "function") {
+    return renderToHtml(vnode.type(vnode.props));
+  }
+  const tag = String(vnode.type);
+  let attrs = "";
+  for (const [rawKey, rawVal] of Object.entries(vnode.props)) {
+    if (
+      rawKey === "children" ||
+      rawKey === "key" ||
+      rawVal === undefined ||
+      rawVal === null ||
+      rawVal === false
+    ) {
+      continue;
+    }
+    const key =
+      rawKey === "className"
+        ? "class"
+        : rawKey === "htmlFor"
+          ? "for"
+          : rawKey === "defaultValue"
+            ? "value"
+            : rawKey === "defaultChecked"
+              ? "checked"
+              : rawKey;
+    if (key === "style") continue;
+    if (rawVal === true) {
+      attrs += ` ${key}`;
+    } else {
+      attrs += ` ${key}="${escapeHtml(String(rawVal))}"`;
+    }
+  }
+  if (VOID_TAGS.has(tag)) {
+    return `<${tag}${attrs}>`;
+  }
+  return `<${tag}${attrs}>${renderToHtml(vnode.props.children)}</${tag}>`;
+}
+
+vi.mock("spacepress", () => ({
+  mutation: (_opts: unknown, handler: unknown) => handler,
+}));
+
+vi.mock("spacepress/server", () => ({
+  HttpError: class HttpError extends Error {
+    status: number;
+    code: string;
+    constructor(status: number, code: string, message: string) {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  },
+}));
+
+vi.mock("spacepress/app", () => ({
+  Link: (props: Record<string, unknown>) => h("a", { href: props.href }, props.children),
+  useFormState: (action: unknown): FormStateEntry =>
+    formStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
+}));
+
+type ActionFn = (ctx: { db: MockDb; user: { id: number; name: string } | null }, input: unknown) => Promise<unknown>;
+
+interface CareActionsModule {
+  createWitnessingShift: ActionFn;
+  deleteWitnessingShift: ActionFn;
+  cancelWitnessingBooking: ActionFn;
+  createShepherdingCall: ActionFn;
+  deleteShepherdingCall: ActionFn;
+  resolveEmergencyDeletionRequest: ActionFn;
+  decideNoticeProposal: ActionFn;
+  markAssignmentNoticeHandled: ActionFn;
+  removeAwayDate: ActionFn;
+}
+
+type MockRow = Record<string, unknown> & { id: number };
+
+class MockTable {
+  rows: MockRow[] = [];
+  nextId = 1;
+  deletedIds: number[] = [];
+
+  constructor(seed: MockRow[] = []) {
+    this.rows = seed.map((r) => ({ ...r }));
+    const maxId = seed.reduce((m, r) => (r.id > m ? r.id : m), 0);
+    this.nextId = maxId + 1;
+  }
+
+  async list(opts?: { where?: Record<string, unknown>; limit?: number }): Promise<MockRow[]> {
+    let items = [...this.rows];
+    if (opts?.where) {
+      for (const [k, v] of Object.entries(opts.where)) {
+        items = items.filter((r) => r[k] === v);
+      }
+    }
+    if (opts?.limit !== undefined) {
+      items = items.slice(0, opts.limit);
+    }
+    return items.map((r) => ({ ...r }));
+  }
+
+  async create(data: Record<string, unknown>): Promise<MockRow> {
+    const row: MockRow = { id: this.nextId, ...data };
+    this.nextId += 1;
+    this.rows.push(row);
+    return { ...row };
+  }
+
+  async update(id: number, data: Record<string, unknown>): Promise<MockRow> {
+    const idx = this.rows.findIndex((r) => r.id === id);
+    if (idx === -1) throw new Error(`Row ${id} not found`);
+    const updated: MockRow = { ...this.rows[idx], ...data, id };
+    this.rows[idx] = updated;
+    return { ...updated };
+  }
+
+  async purge(id: number): Promise<void> {
+    this.deletedIds.push(id);
+    this.rows = this.rows.filter((r) => r.id !== id);
+  }
+}
+
+interface MockDb {
+  system: {
+    audit_events: MockTable;
+    public_witnessing_shifts: MockTable;
+    participants: MockTable;
+    shepherding_calls: MockTable;
+    emergency_families: MockTable;
+    emergency_deletion_requests: MockTable;
+    notice_proposals: MockTable;
+    notices: MockTable;
+    assignment_notices: MockTable;
+    away_dates: MockTable;
+  };
+}
+
+function makeDb(overrides: Partial<MockDb["system"]> = {}): MockDb {
+  return {
+    system: {
+      audit_events: overrides.audit_events ?? new MockTable(),
+      public_witnessing_shifts: overrides.public_witnessing_shifts ?? new MockTable(),
+      participants: overrides.participants ?? new MockTable(),
+      shepherding_calls: overrides.shepherding_calls ?? new MockTable(),
+      emergency_families: overrides.emergency_families ?? new MockTable(),
+      emergency_deletion_requests: overrides.emergency_deletion_requests ?? new MockTable(),
+      notice_proposals: overrides.notice_proposals ?? new MockTable(),
+      notices: overrides.notices ?? new MockTable(),
+      assignment_notices: overrides.assignment_notices ?? new MockTable(),
+      away_dates: overrides.away_dates ?? new MockTable(),
+    },
+  };
+}
+
+const ADMIN_USER = { id: 7, name: "Coordinator Admin" };
+
+async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => Promise<unknown>> {
+  const fullPath = resolve(process.cwd(), relPath);
+  const source = readFileSync(fullPath, "utf8");
+  const transformed = await transformWithOxc(source, fullPath, {
+    jsx: { runtime: "classic", pragma: "__h", pragmaFrag: "__Fragment" },
+  });
+  const body = transformed.code
+    .replace(/import\s+[\s\S]*?from\s+["'][^"']+["'];?/g, "")
+    .replace(/export\s+const\s+\w+\s*=\s*[\s\S]*?;/g, "")
+    .replace("export default async function ", "async function ");
+
+  const careActions = await import("../sp/care-actions");
+  const cryptoLib = await import("../sp/lib/crypto");
+  const careWitnessing = await import("../sp/lib/mobile-care-and-witnessing");
+  const requestsLib = await import("../sp/lib/mobile-requests");
+  const lookupLib = await import("../sp/lib/participant-lookup");
+
+  const fnNameMatch = /async function (\w+)/.exec(body);
+  const fnName = fnNameMatch?.[1] ?? "Page";
+
+  const factory = new Function(
+    "__h",
+    "__Fragment",
+    "Link",
+    "useFormState",
+    "createWitnessingShift",
+    "deleteWitnessingShift",
+    "cancelWitnessingBooking",
+    "createShepherdingCall",
+    "deleteShepherdingCall",
+    "resolveEmergencyDeletionRequest",
+    "decideNoticeProposal",
+    "markAssignmentNoticeHandled",
+    "removeAwayDate",
+    "readValidConfiguredKeys",
+    "SHEPHERDING_NOTE_PURPOSE",
+    "decryptProtectedText",
+    "parseStringListJson",
+    "indexParticipantsById",
+    "lookupParticipantDisplayName",
+    `${body}\nreturn ${fnName};`,
+  );
+
+  return factory(
+    h,
+    FRAGMENT,
+    (props: Record<string, unknown>) => h("a", { href: props.href }, props.children),
+    (action: unknown) =>
+      formStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
+    careActions.createWitnessingShift,
+    careActions.deleteWitnessingShift,
+    careActions.cancelWitnessingBooking,
+    careActions.createShepherdingCall,
+    careActions.deleteShepherdingCall,
+    careActions.resolveEmergencyDeletionRequest,
+    careActions.decideNoticeProposal,
+    careActions.markAssignmentNoticeHandled,
+    careActions.removeAwayDate,
+    cryptoLib.readValidConfiguredKeys,
+    careWitnessing.SHEPHERDING_NOTE_PURPOSE,
+    careWitnessing.decryptProtectedText,
+    requestsLib.parseStringListJson,
+    lookupLib.indexParticipantsById,
+    lookupLib.lookupParticipantDisplayName,
+  ) as (props: { db: MockDb }) => Promise<unknown>;
+}
+
+describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () => {
+  let actions: CareActionsModule;
+  const origDataKey = process.env.CLM_DATA_KEY;
+  const origTokenKey = process.env.CLM_TOKEN_KEY;
+
+  beforeAll(async () => {
+    actions = (await import("../sp/care-actions")) as unknown as CareActionsModule;
+  });
+
+  beforeEach(() => {
+    formStates.clear();
+    delete process.env.CLM_DATA_KEY;
+    delete process.env.CLM_TOKEN_KEY;
+  });
+
+  afterEach(() => {
+    if (origDataKey === undefined) delete process.env.CLM_DATA_KEY;
+    else process.env.CLM_DATA_KEY = origDataKey;
+    if (origTokenKey === undefined) delete process.env.CLM_TOKEN_KEY;
+    else process.env.CLM_TOKEN_KEY = origTokenKey;
+  });
+
+  function setValidKeys(): void {
+    process.env.CLM_DATA_KEY = randomBytes(32).toString("hex");
+    process.env.CLM_TOKEN_KEY = randomBytes(32).toString("hex");
+  }
+
+  it("creates, cancels booking on, and deletes a public witnessing shift without PII in audit logs", async () => {
+    const db = makeDb();
+    const created = (await actions.createWitnessingShift(
+      { db, user: ADMIN_USER },
+      {
+        shiftDate: "2027-01-15",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: "Harbour Promenade",
+        capacity: "2",
+      },
+    )) as { ok: boolean; shiftUid: string };
+
+    expect(created.ok).toBe(true);
+    expect(db.system.public_witnessing_shifts.rows).toHaveLength(1);
+
+    // Seed a booking on the shift
+    const shiftRow = db.system.public_witnessing_shifts.rows[0]!;
+    await db.system.public_witnessing_shifts.update(shiftRow.id, {
+      bookedJson: JSON.stringify(["part_alice_1234", "part_bob_5678"]),
+    });
+
+    await actions.cancelWitnessingBooking(
+      { db, user: ADMIN_USER },
+      { shiftUid: created.shiftUid, participantUid: "part_alice_1234" },
+    );
+    expect(db.system.public_witnessing_shifts.rows[0]!.bookedJson).toBe(
+      JSON.stringify(["part_bob_5678"]),
+    );
+
+    await actions.deleteWitnessingShift(
+      { db, user: ADMIN_USER },
+      { shiftUid: created.shiftUid },
+    );
+    expect(db.system.public_witnessing_shifts.rows).toHaveLength(0);
+
+    const summaries = db.system.audit_events.rows.map((r) => String(r.summary)).join(" ");
+    expect(summaries).not.toContain("Harbour Promenade");
+    expect(summaries).not.toContain("part_alice_1234");
+    expect(summaries).not.toContain("Coordinator Admin");
+  });
+
+  it("fails closed when CLM_DATA_KEY is unset and refuses to store unencrypted shepherding notes", async () => {
+    const db = makeDb();
+    await expect(
+      actions.createShepherdingCall(
+        { db, user: ADMIN_USER },
+        {
+          scheduledDate: "2027-01-20",
+          elderOneName: "Elder Alpha",
+          notes: "Very sensitive pastoral note",
+        },
+      ),
+    ).rejects.toThrow(/Encryption keys must be configured/);
+
+    expect(db.system.shepherding_calls.rows).toHaveLength(0);
+    expect(db.system.audit_events.rows).toHaveLength(0);
+  });
+
+  it("encrypts shepherding notes with SHEPHERDING_NOTE_PURPOSE and keeps zero PII in audit_events", async () => {
+    setValidKeys();
+    const db = makeDb();
+
+    const secretNote = "Private family encouragement note 9876";
+    const result = (await actions.createShepherdingCall(
+      { db, user: ADMIN_USER },
+      {
+        scheduledDate: "2027-01-21",
+        groupLabel: "Group 2",
+        status: "planned",
+        elderOneName: "Elder Alpha",
+        elderTwoName: "Elder Beta",
+        notes: secretNote,
+      },
+    )) as { ok: boolean; callUid: string };
+
+    expect(result.ok).toBe(true);
+    const saved = db.system.shepherding_calls.rows[0]!;
+    expect(String(saved.notesEncrypted)).not.toContain(secretNote);
+
+    const dec = decryptProtectedText(
+      SHEPHERDING_NOTE_PURPOSE,
+      result.callUid,
+      String(saved.notesEncrypted),
+    );
+    expect(dec.ok).toBe(true);
+    if (dec.ok) {
+      expect(dec.plaintext).toBe(secretNote);
+    }
+
+    const auditSummary = String(db.system.audit_events.rows[0]!.summary);
+    expect(auditSummary).not.toContain(secretNote);
+    expect(auditSummary).not.toContain("Elder Alpha");
+    expect(auditSummary).not.toContain("Elder Beta");
+
+    await actions.deleteShepherdingCall({ db, user: ADMIN_USER }, { callUid: result.callUid });
+    expect(db.system.shepherding_calls.rows).toHaveLength(0);
+  });
+
+  it("purges matching emergency_families row when deletion request is approved, and keeps it when declined", async () => {
+    const db = makeDb({
+      emergency_families: new MockTable([
+        {
+          id: 10,
+          familyUid: "efam_purge_1",
+          groupLabel: "Group 1",
+          householdName: "Sample Household One",
+          memberParticipantUidsJson: JSON.stringify(["part_1"]),
+          recordEncrypted: "enc_blob_secret",
+        },
+        {
+          id: 20,
+          familyUid: "efam_keep_2",
+          groupLabel: "Group 2",
+          householdName: "Sample Household Two",
+          memberParticipantUidsJson: JSON.stringify(["part_2"]),
+          recordEncrypted: "enc_blob_keep",
+        },
+      ]),
+      emergency_deletion_requests: new MockTable([
+        {
+          id: 101,
+          requestUid: "edreq_approve_1",
+          familyUid: "efam_purge_1",
+          requestedByParticipantId: 1,
+          requestedByName: "Member One",
+          reason: "Moved away",
+          status: "open",
+        },
+        {
+          id: 102,
+          requestUid: "edreq_decline_2",
+          familyUid: "efam_keep_2",
+          requestedByParticipantId: 2,
+          requestedByName: "Member Two",
+          reason: "Submitted by mistake",
+          status: "open",
+        },
+      ]),
+    });
+
+    const approved = (await actions.resolveEmergencyDeletionRequest(
+      { db, user: ADMIN_USER },
+      { requestUid: "edreq_approve_1", decision: "approve" },
+    )) as { ok: boolean; status: string; purged: boolean };
+
+    expect(approved).toEqual({
+      ok: true,
+      requestUid: "edreq_approve_1",
+      status: "resolved_deleted",
+      purged: true,
+    });
+    expect(db.system.emergency_families.deletedIds).toEqual([10]);
+    expect(db.system.emergency_families.rows.map((r) => r.familyUid)).toEqual(["efam_keep_2"]);
+
+    const declined = (await actions.resolveEmergencyDeletionRequest(
+      { db, user: ADMIN_USER },
+      { requestUid: "edreq_decline_2", decision: "decline" },
+    )) as { ok: boolean; status: string; purged: boolean };
+
+    expect(declined).toEqual({
+      ok: true,
+      requestUid: "edreq_decline_2",
+      status: "resolved_kept",
+      purged: false,
+    });
+    expect(db.system.emergency_families.rows.map((r) => r.familyUid)).toEqual(["efam_keep_2"]);
+
+    const summaries = db.system.audit_events.rows.map((r) => String(r.summary)).join(" ");
+    expect(summaries).not.toContain("Sample Household");
+    expect(summaries).not.toContain("Member One");
+    expect(summaries).not.toContain("Moved away");
+  });
+
+  it("approves/declines notice proposals, marks assignment notices handled, and removes away dates", async () => {
+    const db = makeDb({
+      notice_proposals: new MockTable([
+        {
+          id: 1,
+          proposalUid: "prop_approve_1",
+          authorParticipantId: 5,
+          authorName: "Proposer One",
+          title: "Meeting time update",
+          body: "Please arrive 10 minutes early.",
+          category: "schedules",
+          audienceType: "all",
+          isStanding: false,
+          expiryDays: 14,
+          status: "waiting",
+        },
+        {
+          id: 2,
+          proposalUid: "prop_decline_2",
+          authorParticipantId: 6,
+          authorName: "Proposer Two",
+          title: "Draft announcement",
+          body: "Internal draft.",
+          category: "general",
+          audienceType: "all",
+          isStanding: false,
+          expiryDays: 7,
+          status: "waiting",
+        },
+      ]),
+      assignment_notices: new MockTable([
+        {
+          id: 11,
+          noticeUid: "anotice_open_1",
+          participantId: 5,
+          participantName: "Publisher Five",
+          kind: "midweek",
+          target: "2027-02-01",
+          part: "Bible Reading",
+          role: "student",
+          reason: "Travelling",
+          status: "open",
+          sentAt: "2027-01-10T08:00:00.000Z",
+        },
+      ]),
+      away_dates: new MockTable([
+        {
+          id: 21,
+          awayKey: "away_item_1",
+          participantId: 5,
+          startDate: "2027-02-01",
+          endDate: "2027-02-07",
+          note: "Family trip",
+        },
+      ]),
+    });
+
+    await actions.decideNoticeProposal(
+      { db, user: ADMIN_USER },
+      { proposalUid: "prop_approve_1", decision: "approve" },
+    );
+    expect(db.system.notices.rows).toHaveLength(1);
+    expect(db.system.notices.rows[0]!.title).toBe("Meeting time update");
+    expect(db.system.notice_proposals.rows.find((r) => r.id === 1)!.status).toBe("approved");
+
+    await actions.decideNoticeProposal(
+      { db, user: ADMIN_USER },
+      { proposalUid: "prop_decline_2", decision: "decline", decisionNote: "Already announced" },
+    );
+    expect(db.system.notice_proposals.rows.find((r) => r.id === 2)!.status).toBe("declined");
+    expect(db.system.notice_proposals.rows.find((r) => r.id === 2)!.decisionNote).toBe(
+      "Already announced",
+    );
+
+    await actions.markAssignmentNoticeHandled(
+      { db, user: ADMIN_USER },
+      { noticeUid: "anotice_open_1" },
+    );
+    expect(db.system.assignment_notices.rows[0]!.status).toBe("handled");
+
+    await actions.removeAwayDate({ db, user: ADMIN_USER }, { awayKey: "away_item_1" });
+    expect(db.system.away_dates.rows).toHaveLength(0);
+  });
+
+  it("renders /workspace/care fail-closed banner without leaking ciphertext when keys are unset", async () => {
+    setValidKeys();
+    const encrypted = encryptProtectedText(
+      SHEPHERDING_NOTE_PURPOSE,
+      "shep_locked_1",
+      "Top secret pastoral note",
+    );
+    expect(encrypted.ok).toBe(true);
+    const ciphertext = encrypted.ok ? encrypted.ciphertext : "";
+
+    // Now clear keys so page renders fail-closed
+    delete process.env.CLM_DATA_KEY;
+
+    const db = makeDb({
+      shepherding_calls: new MockTable([
+        {
+          id: 1,
+          callUid: "shep_locked_1",
+          scheduledDate: "2027-01-22",
+          status: "planned",
+          notesEncrypted: ciphertext,
+        },
+      ]),
+    });
+
+    const CarePage = await loadPageFn("sp/app/workspace/care/page.tsx");
+    const html = renderToHtml(await CarePage({ db }));
+    expect(html).toContain("Encryption unavailable (fail closed)");
+    expect(html).toContain("Encrypted note locked");
+    expect(html).not.toContain("Top secret pastoral note");
+    expect(html).not.toContain(ciphertext);
+    expect(html).toContain('href="/workspace"');
+  });
+
+  it("renders /workspace/witnessing and /workspace/requests with back link to /workspace", async () => {
+    const db = makeDb({
+      participants: new MockTable([
+        { id: 5, participantUid: "part_five", displayName: "Publisher Five" },
+      ]),
+      public_witnessing_shifts: new MockTable([
+        {
+          id: 1,
+          shiftUid: "shift_abc1",
+          shiftDate: "2027-01-18",
+          startTime: "09:00",
+          endTime: "11:00",
+          locationLabel: "Library Plaza",
+          capacity: 2,
+          bookedJson: JSON.stringify(["part_five"]),
+          active: true,
+        },
+      ]),
+      away_dates: new MockTable([
+        {
+          id: 2,
+          awayKey: "away_abc1",
+          participantId: 5,
+          startDate: "2027-03-01",
+          endDate: "2027-03-05",
+          note: "Away",
+        },
+      ]),
+    });
+
+    const WitnessingPage = await loadPageFn("sp/app/workspace/witnessing/page.tsx");
+    const witnessingHtml = renderToHtml(await WitnessingPage({ db }));
+    expect(witnessingHtml).toContain("Library Plaza");
+    expect(witnessingHtml).toContain("Publisher Five");
+    expect(witnessingHtml).toContain('href="/workspace"');
+
+    const RequestsPage = await loadPageFn("sp/app/workspace/requests/page.tsx");
+    const requestsHtml = renderToHtml(await RequestsPage({ db }));
+    expect(requestsHtml).toContain("Publisher Five");
+    expect(requestsHtml).toContain("2027-03-01");
+    expect(requestsHtml).toContain('href="/workspace"');
+  });
+});
