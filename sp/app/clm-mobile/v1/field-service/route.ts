@@ -23,6 +23,13 @@ import {
 
 export const access = "anyone";
 
+interface ParticipantLookupRow {
+  id: number;
+  participantUid: string;
+  groupLabel: string | null;
+  active: boolean;
+}
+
 function parseMonthYear(
   monthRaw: string | null | undefined,
   yearRaw: string | null | undefined,
@@ -71,12 +78,13 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const parsed = parseMonthYear(auth.query.month, auth.query.year, today);
+  const query = auth.query ?? {};
+  const parsed = parseMonthYear(query.month, query.year, today);
   if (!parsed.ok) {
     return mobileError(400, "invalid_request", "Provide valid month (1-12) and year.");
   }
 
-  const groupIdRaw = (auth.query.groupId ?? "").trim();
+  const groupIdRaw = (query.groupId ?? "").trim();
   const requestedGroupId = groupIdRaw !== "" ? Number(groupIdRaw) : null;
   if (requestedGroupId !== null && (!Number.isInteger(requestedGroupId) || requestedGroupId < 1)) {
     return mobileError(400, "invalid_request", "Invalid groupId.");
@@ -274,12 +282,6 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.service_reports.list({ where: { year, month }, limit: 500 }),
   ]);
 
-  interface ParticipantLookupRow {
-    id: number;
-    participantUid: string;
-    groupLabel: string | null;
-    active: boolean;
-  }
   const partByUid: Record<string, ParticipantLookupRow> = {};
   for (let i = 0; i < participants.length; i += 1) {
     const p = participants[i];
