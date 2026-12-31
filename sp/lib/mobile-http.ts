@@ -9,8 +9,10 @@ import {
   computeInboxVersion,
   defaultPlanForParticipant,
   deriveInboxVersionToken,
+  formatDayLabel,
   formatMobileDateTime,
   hashMobileSecret,
+  isValidIsoDate,
   parseMobileDateTimeMs,
   parseScopesJson,
   verifyMobileSignature,
@@ -22,6 +24,96 @@ export const MOBILE_NONCE_PRUNE_THRESHOLD = 10;
 
 export interface QueryLike {
   entries(): [string, string][];
+}
+
+export interface QueryGetter {
+  get(name: string): string | null | undefined;
+}
+
+export interface MobileDateRange {
+  today: string;
+  fromDate: string;
+  toDate: string;
+}
+
+export type MobileDateRangeResult =
+  | { ok: true; range: MobileDateRange; error: null }
+  | { ok: false; range: null; error: RouteResponse };
+
+export interface MobileTerminologySettings {
+  midweekMeetingDay: string;
+  weekendMeetingDay: string;
+  publicTalkLabel: string;
+}
+
+export interface MobileTerminology {
+  midweekMeetingDay: string;
+  midweekMeetingDayLabel: string;
+  midweekMeetingLabel: string;
+  weekendMeetingDay: string;
+  weekendMeetingDayLabel: string;
+  weekendMeetingLabel: string;
+  publicTalkLabel: string;
+}
+
+const DEFAULT_DATE_RANGE_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function parseMobileDateRange(
+  query: QueryGetter,
+  nowMs?: number,
+): MobileDateRangeResult {
+  const referenceMs = typeof nowMs === "number" ? nowMs : Date.now();
+  const today = new Date(referenceMs).toISOString().slice(0, 10);
+  const fromParam = (query.get("from") ?? "").trim();
+  const toParam = (query.get("to") ?? "").trim();
+  const fromDate = fromParam !== "" ? fromParam : today;
+  const toDate =
+    toParam !== ""
+      ? toParam
+      : new Date(referenceMs + DEFAULT_DATE_RANGE_DAYS * DAY_MS).toISOString().slice(0, 10);
+
+  if (!isValidIsoDate(fromDate) || !isValidIsoDate(toDate) || fromDate > toDate) {
+    return {
+      ok: false,
+      range: null,
+      error: mobileError(
+        400,
+        "invalid_date_range",
+        "from and to must be valid YYYY-MM-DD dates with from <= to.",
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    range: {
+      today,
+      fromDate,
+      toDate,
+    },
+    error: null,
+  };
+}
+
+export function buildMobileTerminology(
+  settings?: MobileTerminologySettings | null,
+): MobileTerminology {
+  const midweekDay = settings ? settings.midweekMeetingDay : "thursday";
+  const weekendDay = settings ? settings.weekendMeetingDay : "sunday";
+  const midweekLabel = formatDayLabel(midweekDay);
+  const weekendLabel = formatDayLabel(weekendDay);
+  const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
+
+  return {
+    midweekMeetingDay: midweekDay,
+    midweekMeetingDayLabel: midweekLabel,
+    midweekMeetingLabel: `${midweekLabel} meeting`,
+    weekendMeetingDay: weekendDay,
+    weekendMeetingDayLabel: weekendLabel,
+    weekendMeetingLabel: `${weekendLabel} meeting`,
+    publicTalkLabel,
+  };
 }
 
 export const MOBILE_SECURITY_HEADERS: Record<string, string> = {

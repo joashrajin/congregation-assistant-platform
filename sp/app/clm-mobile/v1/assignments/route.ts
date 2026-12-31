@@ -4,12 +4,14 @@ import {
   type GroupedRecords,
   type IndexedMeetingPart,
 } from "../../../../lib/collections";
+import { roleLabelForRole } from "../../../../lib/mobile-auth";
 import {
-  formatDayLabel,
-  isValidIsoDate,
-  roleLabelForRole,
-} from "../../../../lib/mobile-auth";
-import { authenticateMobileRequest, mobileError, mobileJson } from "../../../../lib/mobile-http";
+  authenticateMobileRequest,
+  buildMobileTerminology,
+  mobileError,
+  mobileJson,
+  parseMobileDateRange,
+} from "../../../../lib/mobile-http";
 
 export const access = "anyone";
 
@@ -28,22 +30,19 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  const fromParam = (request.query.get("from") ?? "").trim();
-  const toParam = (request.query.get("to") ?? "").trim();
-  const fromDate = fromParam !== "" ? fromParam : today;
-  const toDate =
-    toParam !== ""
-      ? toParam
-      : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-  if (!isValidIsoDate(fromDate) || !isValidIsoDate(toDate) || fromDate > toDate) {
-    return mobileError(
-      400,
-      "invalid_date_range",
-      "from and to must be valid YYYY-MM-DD dates with from <= to.",
+  const dateRange = parseMobileDateRange(request.query);
+  const range = dateRange.range;
+  if (!dateRange.ok || !range) {
+    return (
+      dateRange.error ??
+      mobileError(
+        400,
+        "invalid_date_range",
+        "from and to must be valid YYYY-MM-DD dates with from <= to.",
+      )
     );
   }
+  const { fromDate, toDate } = range;
 
   const [settingsRows, allWeeks] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
@@ -77,12 +76,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         })
       : [];
 
-  const settings = settingsRows[0];
-  const midweekDay = settings ? settings.midweekMeetingDay : "thursday";
-  const weekendDay = settings ? settings.weekendMeetingDay : "sunday";
-  const midweekLabel = formatDayLabel(midweekDay);
-  const weekendLabel = formatDayLabel(weekendDay);
-  const publicTalkLabel = settings ? settings.publicTalkLabel : "Public talk";
+  const terminology = buildMobileTerminology(settingsRows[0]);
 
   const partsByWeekId = groupByWeekId(allParts) as GroupedRecords<IndexedMeetingPart>;
   const emptyParts: IndexedMeetingPart[] = [];
@@ -143,15 +137,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     contractVersion: 2,
     from: fromDate,
     to: toDate,
-    terminology: {
-      midweekMeetingDay: midweekDay,
-      midweekMeetingDayLabel: midweekLabel,
-      midweekMeetingLabel: `${midweekLabel} meeting`,
-      weekendMeetingDay: weekendDay,
-      weekendMeetingDayLabel: weekendLabel,
-      weekendMeetingLabel: `${weekendLabel} meeting`,
-      publicTalkLabel,
-    },
+    terminology,
     assignments: assignmentsOut,
     supportAssignments: [],
     serviceAssignments: [],
