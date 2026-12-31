@@ -110,8 +110,8 @@ describe("print formatters", () => {
         },
       ],
       {
-        "100": { id: 100, displayName: "Alex Example" },
-        "101": { id: 101, displayName: "Sam Sample" },
+        "100": { id: 100, participantUid: "p_alex", displayName: "Alex Example" },
+        "101": { id: 101, participantUid: "p_sam", displayName: "Sam Sample" },
       },
     );
 
