@@ -4,14 +4,17 @@ Open-source multi-congregation platform and onboarding portal for **Congregation
 
 This repository runs on **Spacefast** for managed multi-congregation hosting (each approved congregation isolated in its own Space and database) and compiles to standard **PHP 8 WordPress plugins** (`npx spacepress build`) so any single congregation can self-host on WordPress.
 
-## Current scope (Milestones 1–3)
+## Current scope
 
 - **Control plane (`CLM_APP_MODE=platform`, default):** Public onboarding landing page (`/`), Coordinator / Secretary application form (`/apply`), POST-confirmed email verification (`/verify`), operator review queue (`/admin/applications`), and WordPress self-hosting guide (`/self-host`).
-- **Congregation mode (`CLM_APP_MODE=congregation`):** Disables onboarding pages/mutations (`404`) and turns `/` and the mobile navigation directly into the congregation's workspace (`Workspace`, `Schedule`, `Devices`, `Account`).
-- **Mobile-first workspace:** People & settings (`/workspace`), meeting week scheduling (`/workspace/schedule`), and device pairing with scannable pure-TS ISO/IEC 18004 QR SVG codes (`/workspace/devices`).
-- **Native `/clm-mobile/v1` API parity:** Canonical `CLM-MOBILE-V1` P-256 ECDSA-signed endpoints supporting pairing v2, token refresh, disconnect, privacy notice acknowledgement, personal assignments (`GET /assignments`), interactive admin schedules (`GET /schedule`), candidate lookups with same-week conflict tokens (`GET /parts/{id}/candidates`), slot swaps (`PUT /assignment-slots`), connected device list/revoke (`GET /devices`, `POST /devices/{id}/revoke`), and inbox polling (`GET /inbox`, `POST /inbox/read-all`, `POST /inbox/{id}/read`, `POST /inbox/version`). Both Spacefast and self-hosted WordPress serve `/clm-mobile/v1/*` directly with zero redirects. Because SpacePress reserves `/wp-json/*` for WordPress core REST (bypassing `functions/` Workers), Spacefast local `rewrites` drop query strings, and proxy rules allow only `GET`/`HEAD`, migrated WordPress-paired devices calling `/wp-json/clm-mobile/v1/*` should either sit behind a thin reverse-proxy/Cloudflare path rewrite (`/wp-json/clm-mobile/v1/*` → `/clm-mobile/v1/*`, preserving method, body, headers, and query string) or re-pair once to `/clm-mobile/v1`.
+- **Congregation mode (`CLM_APP_MODE=congregation`):** Disables onboarding pages/mutations (`404`) and turns `/` and the mobile navigation directly into the congregation's workspace.
+- **Mobile-first workspace (`/workspace/*`):** People & settings (`/workspace`), meeting week scheduling (`/workspace/schedule`), notices & special events (`/workspace/notices`), meeting attendance & memorial (`/workspace/attendance`), field service reports & S-1 summary (`/workspace/reports`), shared hall bridge, maintenance cards & view-only rota link controls (`/workspace/hall`, `/workspace/hall/cards`), device pairing with scannable pure-TS ISO/IEC 18004 QR SVG codes (`/workspace/devices`), and bi-directional encrypted migration import/export (`/workspace/import`, `/workspace/export`).
+- **Native `/clm-mobile/v1` API parity (111 routes):** Canonical `CLM-MOBILE-V1` P-256 ECDSA-signed endpoints covering pairing v2, token refresh, disconnect, privacy notice acknowledgement, assignments, schedules, drafts & optimistic publish, slot swaps, devices & connect links (`GET/POST/DELETE /mobile/*`, `/connect-links/*`), inbox polling, notices & proposals, special events, attendance & memorial, field service reports & group overseer views, pioneer hours & auxiliary pioneer applications, public talks/speakers/away talks, field service meetings, group visits, shepherding calls, public witnessing, territories, encrypted emergency contacts/deletion requests, shared hall duties & maintenance v2, view-only `/hall-rota`, and RFC 8291/8292 Web Push subscriptions & test delivery.
+- **Shared Kingdom Hall Bridge (`/clm-hall-bridge/v1`, 7 routes):** Signed peer-to-peer bridge for cleaning/gardening rotas and shared maintenance task cards between Spacefast and WordPress congregations without sharing publisher PII (see [`docs/HALL-BRIDGE-V1.md`](docs/HALL-BRIDGE-V1.md)).
+- **Companion PWA (`/app/client`):** Installable, CSP-safe (`script-src 'self'`, `textContent`-only DOM) companion web app supporting WebCrypto P-256 pairing, live tabs (Home, Schedule, Notices, Reports, Hall), field service report submission, Web Push opt-in/out + test, and admin notice quick-post.
+- **Bi-directional encrypted migration (`clm-migration-v1`):** Dry-run preview and idempotent upsert importer/exporter covering core records plus optional non-encrypted `extended` modules (`fieldServiceReports`, `meetingAttendance`, `notices`, `specialEvents`, `publicTalks`, `territories`, `fieldServiceArrangements`, `groupVisits`), while keeping encrypted/key-bound tables (`shepherding_calls`, `emergency_families`, `push_subscriptions`) strictly in `deferredModules` (see [`docs/MIGRATION-BUNDLE-V1.md`](docs/MIGRATION-BUNDLE-V1.md)).
 - **Legacy WordPress hash & key parity:** Domain-separated HMAC-SHA256 digests use the legacy `purpose + "\0" + raw_secret` separator (`mobile.nonce` hashes `deviceUid + "\0" + nonce`), deterministic `mobile.inbox-check-token` / `mobile.inbox-check` derivation, and `CLM_DATA_KEY` / `CLM_TOKEN_KEY` accept optional `hex:` / `base64:` prefixes.
-- **Encrypted migration importer (`/workspace/import`):** Dry-run preview and idempotent upsert importer for `clm-migration-v1` encrypted backups (see [`docs/MIGRATION-BUNDLE-V1.md`](docs/MIGRATION-BUNDLE-V1.md)).
+- **`/wp-json/clm-mobile/v1/*` routing boundary:** New devices connect directly to `/clm-mobile/v1/*`. For zero-re-pair cutover of legacy WordPress-paired devices still calling `/wp-json/clm-mobile/v1/*`, place a thin reverse-proxy/Cloudflare path rewrite (`/wp-json/clm-mobile/v1/*` → `/clm-mobile/v1/*`, preserving method, body, headers, and query string) in front of the custom domain.
 
 ## Environment variables
 
@@ -20,10 +23,13 @@ Set two distinct 32-byte random keys (64-character hex or 44-character canonical
 | Variable | Purpose |
 | --- | --- |
 | `CLM_DATA_KEY` | Master key for `AES-256-GCM` + `HKDF-SHA256` envelope encryption of sensitive records. |
-| `CLM_TOKEN_KEY` | Separate key for HMAC-SHA256 digests of opaque verification, pairing, and session tokens. |
+| `CLM_TOKEN_KEY` | Separate key for HMAC-SHA256 digests of opaque verification, pairing, hall-bridge, rota, and session tokens. |
 | `CLM_APP_MODE` | Optional mode switch: `platform` (default onboarding control plane + workspace) or `congregation` (isolated congregation workspace only). |
+| `CLM_VAPID_PUBLIC_KEY` | Optional base64url P-256 VAPID public key for RFC 8291/8292 Web Push delivery. |
+| `CLM_VAPID_PRIVATE_KEY` | Optional base64url P-256 VAPID private key for RFC 8291/8292 Web Push delivery (fails closed / skips fan-out when unset). |
+| `CLM_VAPID_SUBJECT` | Optional `mailto:` or `https:` VAPID contact subject. |
 
-Both keys must be present and distinct. The platform fails closed (never falls back to WordPress salts, database rows, or default values).
+Both `CLM_DATA_KEY` and `CLM_TOKEN_KEY` must be present and distinct. The platform fails closed (never falls back to WordPress salts, database rows, or default values).
 
 Example generation:
 
@@ -36,7 +42,7 @@ openssl rand -hex 32   # use a second, distinct value for CLM_TOKEN_KEY
 
 ```bash
 npm install
-npm test            # Vitest unit tests (crypto, validation, mobile-auth, app-mode, QR decode via jsqr, migration bundle)
+npm test            # Vitest unit tests (43 test files, 294 tests)
 npm run wp:build    # Generate SpacePress declarations and compile standalone PHP 8 WordPress plugins to sp/dist/
 npm run typecheck   # Generate SpacePress declarations before running TypeScript type check (tsc --noEmit)
 npm run check       # SpacePress compiler check
@@ -48,9 +54,11 @@ npm run sf:check    # Spacefast deployment check
 - **Spacefast:** Push to a GitHub-connected Space or run `npx sf publish --space <id> --wait --api-url https://api.spacefast.com`.
 - **Self-hosted WordPress:** Run `npm run wp:build` and deploy the generated plugins in `sp/dist/wp-content/plugins/` (WordPress 7.2+, PHP 8.5+, MySQL 8.0+ / MariaDB 10.11+ / SQLite 3.37+).
 
-## Roadmap
+## Next steps
 
-- **Next:** Companion `wp clm export-migration` CLI exporter in the legacy WordPress plugin, automated Space provisioning after approval, and additional congregation modules (web push / `/clm/app/`, support roster, service schedule, public talks, field service, attendance).
+- Live end-to-end verification against physical Android devices and a paired WordPress site using [`docs/LIVE-TESTING-CHECKLIST.md`](docs/LIVE-TESTING-CHECKLIST.md).
+- Optional `/app/**` public path grant in Spacefast to expose `/app/client` for browser pairing, and optional VAPID keys to enable live Web Push fan-out.
+- Optional future additions: automated Space provisioning after approval, desktop `/workspace/*` pages for Cluster 1 modules, and printable PDF/HTML export sheets (S-1, S-89, S-13, hall rota).
 
 ## License
 

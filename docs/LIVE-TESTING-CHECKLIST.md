@@ -40,7 +40,15 @@ Use generic test congregations (for example **Riverside** and **Lakeside**) and 
 4. Update one cleaning week or run **fill** via `/clm-mobile/v1/hall-duties/fill` and confirm the peer receives the push update.
 5. Verify a partner peer receives `403 clm_bridge_forbidden` if attempting to overwrite host-owned duties or cards.
 
-## 4. Push Notifications (Optional)
+## 4. View-Only Hall Rota Link & Extended Migration
 
-1. Confirm `POST /clm-mobile/v1/push/subscribe` returns `503 clm_push_not_configured` when `CLM_VAPID_PUBLIC_KEY` and `CLM_VAPID_PRIVATE_KEY` are unset.
-2. After setting both VAPID environment variables, confirm `GET /clm-mobile/v1/push/status` exposes `vapidPublicKey` and `reportRemindersAvailable: true`.
+1. Open `/workspace/hall`, click **Create / rotate rota link**, copy the one-time key, and verify `POST /clm-mobile/v1/hall-rota` with `{ "key": "<key>" }` returns `200` with congregation names only and strict `no-store`/`noindex` headers.
+2. Rotate the link and verify the old key returns `404`; turn it off and verify the current key returns `404`.
+3. Open `/workspace/export`, generate an encrypted `clm-migration-v1` backup, and verify `/workspace/import` dry-run preview shows both core and `extended` module counts (with encrypted/key-bound tables listed strictly under `deferredModules`).
+
+## 5. Push Notifications & Companion PWA (Optional)
+
+1. Confirm `POST /clm-mobile/v1/push/subscribe` and `PUT /clm-mobile/v1/web-push/subscription` return `503` when `CLM_VAPID_PUBLIC_KEY` and `CLM_VAPID_PRIVATE_KEY` are unset.
+2. After setting both VAPID environment variables, confirm `GET /clm-mobile/v1/push/status` and `GET /clm-mobile/v1/web-push/subscription` expose `vapidPublicKey` and `reportRemindersAvailable: true`, and test delivery via `POST /clm-mobile/v1/web-push/test`.
+3. If you grant public access to `/app/**` in Spacefast, open `/app/client`, pair a test device, verify all 5 tabs load cleanly, submit a test field service report, toggle Web Push, and (as admin) post a test notice.
+4. Confirm unsigned requests to Phase 2 admin/pairing routes (`/mobile/participants`, `/mobile/devices`, `/mobile/pairing-people`, `/mobile/pairing-targets`, `/mobile/pairings`, `/mobile/connect-links`, `/connect-links`) return `401`.
