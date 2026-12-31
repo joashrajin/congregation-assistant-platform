@@ -55,6 +55,12 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         <Link className="pill-link" href="/workspace/schedule">
           Schedule
         </Link>
+        <Link className="pill-link" href="/workspace/notices">
+          Notices &amp; events
+        </Link>
+        <Link className="pill-link" href="/workspace/attendance">
+          Attendance
+        </Link>
         <Link className="pill-link" href="/workspace/devices">
           Mobile devices
         </Link>
@@ -99,8 +105,8 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       {syncResult && (
         <div className="notice notice-ok" role="status">
           <p>
-            Synced with <code>{syncResult.hostPeerId ?? ""}</code>: {syncResult.applied ?? 0}{" "}
-            updated, {syncResult.skipped ?? 0} unchanged.
+            Synced with <code>{syncResult?.hostPeerId ?? ""}</code>:{" "}
+            {syncResult?.applied ?? 0} updated, {syncResult?.skipped ?? 0} unchanged.
           </p>
         </div>
       )}

@@ -455,6 +455,9 @@ function makeMockDb(initial: {
       meeting_parts: {
         list: () => recordOp("meeting_parts.list", () => []),
       },
+      special_events: {
+        list: () => recordOp("special_events.list", () => []),
+      },
     },
   } as unknown as Db;
 
@@ -673,6 +676,7 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
       "workspace_settings.list",
       "meeting_weeks.list",
       "participants.list",
+      "special_events.list",
     ]);
   });
 
