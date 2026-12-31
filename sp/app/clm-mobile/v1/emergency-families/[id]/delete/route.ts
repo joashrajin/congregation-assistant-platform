@@ -17,8 +17,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(403, "forbidden", "Emergency records are restricted to authorized coordinators.");
   }
   const rows = await db.system.emergency_families.list({ where: { familyUid: id }, limit: 1 });
-  if (rows[0]) {
-    await db.system.emergency_families.purge(rows[0].id);
+  const fam = rows[0];
+  if (fam) {
+    await db.system.emergency_families.purge(fam.id);
   }
   return mobileJson(200, { deleted: true, id });
 }

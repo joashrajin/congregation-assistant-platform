@@ -63,13 +63,11 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const rawEnd = typeof body.endDate === "string" ? body.endDate.trim() : "";
   const endDate = rawEnd !== "" && isValidIsoDate(rawEnd) ? rawEnd : undefined;
   const overseerName =
-    typeof body.overseerName === "string" && body.overseerName.trim() !== ""
-      ? body.overseerName.trim().slice(0, 120)
+    (typeof body.overseerName === "string" ? body.overseerName.trim() : "") !== "" ? (typeof body.overseerName === "string" ? body.overseerName.trim() : "").slice(0, 120)
       : undefined;
   const status = parseGroupVisitStatus(typeof body.status === "string" ? body.status.trim() : "scheduled");
   const notes =
-    typeof body.notes === "string" && body.notes.trim() !== ""
-      ? body.notes.trim().slice(0, 1000)
+    (typeof body.notes === "string" ? body.notes.trim() : "") !== "" ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 1000)
       : undefined;
   const nowIso = new Date().toISOString();
 
@@ -77,8 +75,9 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     where: { visitUid },
     limit: 1,
   });
-  if (existing[0]) {
-    await db.system.group_visits.update(existing[0].id, {
+  const existingRow = existing[0];
+  if (existingRow) {
+    await db.system.group_visits.update(existingRow.id, {
       groupLabel,
       visitDate,
       endDate,

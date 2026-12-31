@@ -19,8 +19,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const body = parseJsonObject(request.body);
   if (!body) return mobileError(400, "invalid_request", "Request body must be a JSON object.");
   const territoryUid =
-    typeof body.territoryId === "string" && body.territoryId.trim() !== ""
-      ? body.territoryId.trim().slice(0, 64)
+    (typeof body.territoryId === "string" ? body.territoryId.trim() : "") !== "" ? (typeof body.territoryId === "string" ? body.territoryId.trim() : "").slice(0, 64)
       : undefined;
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
   const device = auth.device!;

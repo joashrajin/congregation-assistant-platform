@@ -29,11 +29,11 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.participants.list({ limit: 500 }),
   ]);
 
-  const nameById: Record<number, string> = {};
+  const nameById: Record<string, string> = {};
   for (let i = 0; i < participants.length; i += 1) {
     const p = participants[i];
     if (!p) continue;
-    nameById[p.id] = p.displayName;
+    nameById[String(p.id)] = p.displayName;
   }
 
   const open: unknown[] = [];
@@ -41,19 +41,23 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   for (let i = 0; i < apps.length; i += 1) {
     const a = apps[i];
     if (!a) continue;
-    const participantName = nameById[a.participantId] ?? "Publisher";
+    const pKey = String(a.participantId);
+    const participantName = Object.hasOwn(nameById, pKey) ? nameById[pKey] ?? "Publisher" : "Publisher";
     const isOwn = a.participantId === device.participantRowId;
     if (a.status === "open") {
       if (a.year < currentYear || (a.year === currentYear && a.month < currentMonth)) continue;
-      open.push({
+      const item: Record<string, unknown> = {
         id: a.applicationUid,
         participantName,
         year: a.year,
         month: a.month,
         continuous: a.continuous,
         status: a.status,
-        ...(isOwn ? { own: true } : {}),
-      });
+      };
+      if (isOwn) {
+        item.own = true;
+      }
+      open.push(item);
     } else if (a.status === "approved" || a.status === "declined") {
       recent.push({
         id: a.applicationUid,

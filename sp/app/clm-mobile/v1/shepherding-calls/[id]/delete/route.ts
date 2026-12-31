@@ -17,8 +17,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(403, "forbidden", "Shepherding records are restricted to elders.");
   }
   const rows = await db.system.shepherding_calls.list({ where: { callUid: id }, limit: 1 });
-  if (rows[0]) {
-    await db.system.shepherding_calls.purge(rows[0].id);
+  const row = rows[0];
+  if (row) {
+    await db.system.shepherding_calls.purge(row.id);
   }
   return mobileJson(200, { deleted: true, id });
 }

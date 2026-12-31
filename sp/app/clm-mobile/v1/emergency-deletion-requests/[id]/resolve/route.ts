@@ -34,8 +34,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       where: { familyUid: req.familyUid },
       limit: 1,
     });
-    if (famRows[0]) {
-      await db.system.emergency_families.update(famRows[0].id, {
+    const fam = famRows[0];
+    if (fam) {
+      await db.system.emergency_families.update(fam.id, {
         recordEncrypted: undefined,
         recordUpdatedAt: undefined,
         updatedAt: new Date().toISOString(),

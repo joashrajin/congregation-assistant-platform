@@ -46,7 +46,7 @@ export interface AuxiliaryApplicationRowLike {
 export function isValidIsoDate(raw: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
   const parsed = Date.parse(`${raw}T00:00:00Z`);
-  return !Number.isNaN(parsed);
+  return !isNaN(parsed);
 }
 
 export function isValidPeriod(raw: string): boolean {
@@ -76,7 +76,7 @@ export function buildPioneerGoalKey(participantUid: string, period: string): str
 export function serviceYearForDate(isoDate: string): number {
   const year = Number.parseInt(isoDate.slice(0, 4), 10);
   const month = Number.parseInt(isoDate.slice(5, 7), 10);
-  if (Number.isNaN(year) || Number.isNaN(month)) return new Date().getUTCFullYear();
+  if (isNaN(year) || isNaN(month)) return new Date().getUTCFullYear();
   return month >= 9 ? year + 1 : year;
 }
 
@@ -135,7 +135,7 @@ export function auxiliaryOpenMonths(todayIso: string): { year: number; month: nu
   const year = Number.parseInt(todayIso.slice(0, 4), 10);
   const month = Number.parseInt(todayIso.slice(5, 7), 10);
   const day = Number.parseInt(todayIso.slice(8, 10), 10);
-  if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) return [];
+  if (isNaN(year) || isNaN(month) || isNaN(day)) return [];
 
   const out: { year: number; month: number }[] = [];
   if (day <= AUX_CURRENT_MONTH_LAST_DAY) {

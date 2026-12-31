@@ -24,10 +24,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const device = auth.device!;
   const query = auth.query!;
   const todayIso = new Date().toISOString().slice(0, 10);
-  const rawYear = readQueryParam(query, "serviceYear");
+  const rawYear = readQueryParam(query, "serviceYear") ?? "";
   const parsedYear = rawYear !== "" ? Number.parseInt(rawYear, 10) : serviceYearForDate(todayIso);
   const serviceYear =
-    !Number.isNaN(parsedYear) && parsedYear >= 2020 && parsedYear <= 2100
+    !isNaN(parsedYear) && parsedYear >= 2020 && parsedYear <= 2100
       ? parsedYear
       : serviceYearForDate(todayIso);
   const bounds = serviceYearBounds(serviceYear);

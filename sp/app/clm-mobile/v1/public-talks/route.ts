@@ -83,17 +83,14 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const speakerCongregation =
     typeof body.speakerCongregation === "string" ? body.speakerCongregation.trim().slice(0, 120) : "";
   const chairmanName =
-    typeof body.chairmanName === "string" && body.chairmanName.trim() !== ""
-      ? body.chairmanName.trim().slice(0, 120)
+    (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "") !== "" ? (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "").slice(0, 120)
       : undefined;
   const watchtowerReaderName =
-    typeof body.watchtowerReaderName === "string" && body.watchtowerReaderName.trim() !== ""
-      ? body.watchtowerReaderName.trim().slice(0, 120)
+    (typeof body.watchtowerReaderName === "string" ? body.watchtowerReaderName.trim() : "") !== "" ? (typeof body.watchtowerReaderName === "string" ? body.watchtowerReaderName.trim() : "").slice(0, 120)
       : undefined;
   const isDraft = body.isDraft === true;
   const notes =
-    typeof body.notes === "string" && body.notes.trim() !== ""
-      ? body.notes.trim().slice(0, 1000)
+    (typeof body.notes === "string" ? body.notes.trim() : "") !== "" ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 1000)
       : undefined;
 
   await db.system.public_talks.create({

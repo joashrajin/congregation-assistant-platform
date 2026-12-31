@@ -79,20 +79,16 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const status: "planned" | "completed" | "skipped" =
     statusRaw === "completed" ? "completed" : statusRaw === "skipped" ? "skipped" : "planned";
   const groupLabel =
-    typeof body.groupLabel === "string" && body.groupLabel.trim() !== ""
-      ? body.groupLabel.trim().slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : undefined;
   const elderOneName =
-    typeof body.elderOneName === "string" && body.elderOneName.trim() !== ""
-      ? body.elderOneName.trim().slice(0, 120)
+    (typeof body.elderOneName === "string" ? body.elderOneName.trim() : "") !== "" ? (typeof body.elderOneName === "string" ? body.elderOneName.trim() : "").slice(0, 120)
       : undefined;
   const elderTwoName =
-    typeof body.elderTwoName === "string" && body.elderTwoName.trim() !== ""
-      ? body.elderTwoName.trim().slice(0, 120)
+    (typeof body.elderTwoName === "string" ? body.elderTwoName.trim() : "") !== "" ? (typeof body.elderTwoName === "string" ? body.elderTwoName.trim() : "").slice(0, 120)
       : undefined;
   const skipReason =
-    typeof body.skipReason === "string" && body.skipReason.trim() !== ""
-      ? body.skipReason.trim().slice(0, 240)
+    (typeof body.skipReason === "string" ? body.skipReason.trim() : "") !== "" ? (typeof body.skipReason === "string" ? body.skipReason.trim() : "").slice(0, 240)
       : undefined;
   const notesRaw = typeof body.notes === "string" ? body.notes.trim().slice(0, 2000) : "";
 
@@ -114,8 +110,9 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     where: { callUid },
     limit: 1,
   });
-  if (existing[0]) {
-    await db.system.shepherding_calls.update(existing[0].id, {
+  const existingRow = existing[0];
+  if (existingRow) {
+    await db.system.shepherding_calls.update(existingRow.id, {
       groupLabel,
       scheduledDate,
       status,

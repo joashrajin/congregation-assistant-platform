@@ -20,8 +20,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     where: { arrangementUid: id },
     limit: 1,
   });
-  if (rows[0]) {
-    await db.system.field_service_arrangements.update(rows[0].id, {
+  const row = rows[0];
+  if (row) {
+    await db.system.field_service_arrangements.update(row.id, {
       active: false,
       updatedAt: new Date().toISOString(),
     });

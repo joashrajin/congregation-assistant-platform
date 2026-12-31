@@ -39,8 +39,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "startTime (HH:MM) and locationLabel are required.");
   }
   const groupLabel =
-    typeof body.groupLabel === "string" && body.groupLabel.trim() !== ""
-      ? body.groupLabel.trim().slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : "Congregation";
   const weekday = typeof body.weekday === "number" ? Math.floor(body.weekday) : 6;
   if (weekday < 1 || weekday > 7) {
@@ -52,8 +51,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const meetingType = parseMeetingType(typeRaw);
   const locationNotes =
-    typeof body.locationNotes === "string" && body.locationNotes.trim() !== ""
-      ? body.locationNotes.trim().slice(0, 500)
+    (typeof body.locationNotes === "string" ? body.locationNotes.trim() : "") !== "" ? (typeof body.locationNotes === "string" ? body.locationNotes.trim() : "").slice(0, 500)
       : undefined;
   const zoomUrlRaw = typeof body.zoomUrl === "string" ? body.zoomUrl.trim() : "";
   const zoomUrl = sanitizeHttpsUrl(zoomUrlRaw) ?? undefined;
@@ -63,8 +61,9 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     where: { arrangementUid },
     limit: 1,
   });
-  if (existing[0]) {
-    await db.system.field_service_arrangements.update(existing[0].id, {
+  const existingRow = existing[0];
+  if (existingRow) {
+    await db.system.field_service_arrangements.update(existingRow.id, {
       groupLabel,
       weekday,
       startTime,

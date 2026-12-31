@@ -32,7 +32,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (!body || !body.payload || typeof body.payload !== "object") {
     return mobileError(400, "invalid_request", "payload object is required.");
   }
-  const serialized = JSON.stringify(body.payload);
+  const serialized = JSON.stringify(body.payload) ?? "";
   if (serialized.length > 8000) {
     return mobileError(400, "invalid_request", "Emergency payload is too large.");
   }

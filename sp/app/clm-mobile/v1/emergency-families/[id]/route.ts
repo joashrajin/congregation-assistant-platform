@@ -77,12 +77,10 @@ export async function PATCH(request: RouteRequest, { db }: RouteCtx): Promise<Ro
   const body = parseJsonObject(request.body);
   if (!body) return mobileError(400, "invalid_request", "Request body must be a JSON object.");
   const householdName =
-    typeof body.name === "string" && body.name.trim() !== ""
-      ? body.name.trim().slice(0, 160)
+    (typeof body.name === "string" ? body.name.trim() : "") !== "" ? (typeof body.name === "string" ? body.name.trim() : "").slice(0, 160)
       : fam.householdName;
   const groupLabel =
-    typeof body.groupLabel === "string" && body.groupLabel.trim() !== ""
-      ? body.groupLabel.trim().slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : fam.groupLabel;
   await db.system.emergency_families.update(fam.id, {
     householdName,

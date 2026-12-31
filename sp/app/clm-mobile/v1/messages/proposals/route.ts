@@ -63,17 +63,21 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         status: p.status,
       });
     } else if ((p.status === "approved" || p.status === "declined") && answered.length < PROPOSAL_ANSWERED_LIMIT) {
-      answered.push({
+      const answeredItem: Record<string, unknown> = {
         id: p.proposalUid,
         authorName: p.authorName,
         noticeId: p.noticeUid ?? null,
         revises: p.revisesProposalUid ?? null,
         title: p.title,
-        ...(p.status === "declined" ? { body: p.body, decisionNote: p.decisionNote ?? null } : {}),
         status: p.status,
         decidedByName: p.decidedByName ?? null,
         decidedAt: p.decidedAt ?? null,
-      });
+      };
+      if (p.status === "declined") {
+        answeredItem.body = p.body;
+        answeredItem.decisionNote = p.decisionNote ?? null;
+      }
+      answered.push(answeredItem);
     }
   }
 
@@ -119,20 +123,16 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     typeof body.audienceType === "string" ? body.audienceType.trim() : "all",
   );
   const audienceGroupLabel =
-    typeof body.audienceGroupLabel === "string" && body.audienceGroupLabel.trim() !== ""
-      ? body.audienceGroupLabel.trim().slice(0, 60)
+    (typeof body.audienceGroupLabel === "string" ? body.audienceGroupLabel.trim() : "") !== "" ? (typeof body.audienceGroupLabel === "string" ? body.audienceGroupLabel.trim() : "").slice(0, 60)
       : undefined;
   const noticeUid =
-    typeof body.noticeId === "string" && body.noticeId.trim() !== ""
-      ? body.noticeId.trim().slice(0, 64)
+    (typeof body.noticeId === "string" ? body.noticeId.trim() : "") !== "" ? (typeof body.noticeId === "string" ? body.noticeId.trim() : "").slice(0, 64)
       : undefined;
   const baseRevision =
-    typeof body.revision === "string" && body.revision.trim() !== ""
-      ? body.revision.trim().slice(0, 64)
+    (typeof body.revision === "string" ? body.revision.trim() : "") !== "" ? (typeof body.revision === "string" ? body.revision.trim() : "").slice(0, 64)
       : undefined;
   const revisesProposalUid =
-    typeof body.revises === "string" && body.revises.trim() !== ""
-      ? body.revises.trim().slice(0, 64)
+    (typeof body.revises === "string" ? body.revises.trim() : "") !== "" ? (typeof body.revises === "string" ? body.revises.trim() : "").slice(0, 64)
       : undefined;
   const isStanding = body.isStanding === true;
   const expiryDays =
@@ -144,8 +144,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     where: { proposalUid },
     limit: 1,
   });
-  if (existing[0]) {
-    return mobileJson(200, { id: proposalUid, status: existing[0].status });
+  const existingProp = existing[0];
+  if (existingProp) {
+    return mobileJson(200, { id: proposalUid, status: existingProp.status });
   }
 
   const waitingForAuthor = await db.system.notice_proposals.list({

@@ -38,15 +38,13 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileJson(200, { id: row.talkUid, hospitalityHostName: null });
   }
 
+  const rawHostName = typeof body.hostName === "string" ? body.hostName.trim() : "";
   const hostName =
-    canManagePublicTalks(device.mode, device.participantRoleKind) &&
-    typeof body.hostName === "string" &&
-    body.hostName.trim() !== ""
-      ? body.hostName.trim().slice(0, 120)
+    canManagePublicTalks(device.mode, device.participantRoleKind) && rawHostName !== ""
+      ? rawHostName.slice(0, 120)
       : device.participantDisplayName;
   const hospitalityGroup =
-    typeof body.groupLabel === "string" && body.groupLabel.trim() !== ""
-      ? body.groupLabel.trim().slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : row.hospitalityGroup;
 
   await db.system.public_talks.update(row.id, {

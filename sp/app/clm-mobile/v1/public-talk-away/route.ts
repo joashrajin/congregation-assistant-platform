@@ -35,8 +35,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const outlineNumber = typeof body.outlineNumber === "number" ? Math.floor(body.outlineNumber) : undefined;
   const title = typeof body.title === "string" ? body.title.trim().slice(0, 240) : "";
   const notes =
-    typeof body.notes === "string" && body.notes.trim() !== ""
-      ? body.notes.trim().slice(0, 500)
+    (typeof body.notes === "string" ? body.notes.trim() : "") !== "" ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 500)
       : undefined;
 
   await db.system.away_talks.create({

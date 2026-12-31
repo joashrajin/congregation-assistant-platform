@@ -53,8 +53,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(400, "invalid_request", "Household name is required.");
   }
   const groupLabel =
-    typeof body.groupLabel === "string" && body.groupLabel.trim() !== ""
-      ? body.groupLabel.trim().slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : "Group 1";
   const membersRaw = body.memberParticipantIds;
   const members: string[] = [];

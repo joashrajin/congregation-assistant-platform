@@ -50,7 +50,7 @@ export function sanitizeHttpsUrl(raw: string): string | null {
 
 export function addDaysIso(isoDate: string, days: number): string {
   const parsed = Date.parse(`${isoDate}T00:00:00Z`);
-  if (Number.isNaN(parsed)) return isoDate;
+  if (isNaN(parsed)) return isoDate;
   const next = new Date(parsed + days * 86_400_000);
   return next.toISOString().slice(0, 10);
 }

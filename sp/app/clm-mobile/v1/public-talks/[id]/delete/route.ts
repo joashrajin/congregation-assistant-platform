@@ -17,8 +17,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(403, "forbidden", "Deleting public talks requires authorization.");
   }
   const rows = await db.system.public_talks.list({ where: { talkUid: id }, limit: 1 });
-  if (rows[0]) {
-    await db.system.public_talks.purge(rows[0].id);
+  const row = rows[0];
+  if (row) {
+    await db.system.public_talks.purge(row.id);
   }
   return mobileJson(200, { deleted: true, id });
 }

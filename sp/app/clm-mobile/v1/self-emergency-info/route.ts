@@ -83,7 +83,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (!mine) {
     return mobileError(404, "not_found", "No household emergency profile is linked to your account.");
   }
-  const serialized = JSON.stringify(body.payload);
+  const serialized = JSON.stringify(body.payload) ?? "";
   if (serialized.length > 8000) {
     return mobileError(400, "invalid_request", "Emergency payload is too large.");
   }

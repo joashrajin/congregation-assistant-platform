@@ -20,8 +20,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     where: { dateUid: id },
     limit: 1,
   });
-  if (rows[0]) {
-    await db.system.field_service_dates.purge(rows[0].id);
+  const row = rows[0];
+  if (row) {
+    await db.system.field_service_dates.purge(row.id);
   }
   return mobileJson(200, { deleted: true, id });
 }
