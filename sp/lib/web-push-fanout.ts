@@ -39,7 +39,7 @@ export interface WebPushFanoutOptions {
   sendFn?: (
     target: PushSubscriptionTarget,
     payload: Record<string, unknown>,
-    vapidOverride?: VapidConfig,
+    vapidOverride: VapidConfig,
   ) => Promise<PushSendResult>;
 }
 

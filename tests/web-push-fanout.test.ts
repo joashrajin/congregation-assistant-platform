@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fanOutWebPush,
@@ -43,8 +44,8 @@ describe("fanOutWebPush", () => {
   const prevPriv = process.env.CLM_VAPID_PRIVATE_KEY;
 
   beforeEach(() => {
-    process.env.CLM_VAPID_PUBLIC_KEY = "test-public-key-b64u";
-    process.env.CLM_VAPID_PRIVATE_KEY = "test-private-key-b64u";
+    process.env.CLM_VAPID_PUBLIC_KEY = randomBytes(16).toString("base64url");
+    process.env.CLM_VAPID_PRIVATE_KEY = randomBytes(16).toString("base64url");
   });
 
   afterEach(() => {
