@@ -117,27 +117,27 @@ describe("sp/lib/outbound-http validation", () => {
 
   it("validates public https:// URLs on port 443 and rejects SSRF vectors", () => {
     expect(
-      validateOutboundHttpsUrl("https://mhill.example.org/clm-hall-bridge/v1"),
+      validateOutboundHttpsUrl("https://riverside.example.org/clm-hall-bridge/v1"),
     ).toMatchObject({
-      origin: "https://mhill.example.org",
-      hostname: "mhill.example.org",
+      origin: "https://riverside.example.org",
+      hostname: "riverside.example.org",
       pathname: "/clm-hall-bridge/v1",
       isIpLiteral: false,
     });
     expect(
-      isValidOutboundHttpsUrl("https://mhill.example.org:443/wp-json/clm-hall-bridge/v1"),
+      isValidOutboundHttpsUrl("https://riverside.example.org:443/wp-json/clm-hall-bridge/v1"),
     ).toBe(true);
     expect(isValidOutboundHttpsUrl("https://93.184.216.34/clm-hall-bridge/v1")).toBe(true);
 
     const invalidUrls = [
       "",
       "not-a-url",
-      "http://mhill.example.org/clm-hall-bridge/v1",
-      "https://user:pass@mhill.example.org/clm-hall-bridge/v1",
-      "https://user@mhill.example.org/clm-hall-bridge/v1",
-      "https://:pass@mhill.example.org/clm-hall-bridge/v1",
-      "https://mhill.example.org:8443/clm-hall-bridge/v1",
-      "https://mhill.example.org:80/clm-hall-bridge/v1",
+      "http://riverside.example.org/clm-hall-bridge/v1",
+      "https://user:pass@riverside.example.org/clm-hall-bridge/v1",
+      "https://user@riverside.example.org/clm-hall-bridge/v1",
+      "https://:pass@riverside.example.org/clm-hall-bridge/v1",
+      "https://riverside.example.org:8443/clm-hall-bridge/v1",
+      "https://riverside.example.org:80/clm-hall-bridge/v1",
       "https://localhost/clm-hall-bridge/v1",
       "https://LOCALHOST./clm-hall-bridge/v1",
       "https://sub.localhost/clm-hall-bridge/v1",
@@ -171,9 +171,9 @@ describe("sp/lib/outbound-http validation", () => {
     const makePayload = (hostBaseUrl: string) =>
       JSON.stringify({
         hostBaseUrl,
-        hostPeerId: "mhill",
-        hallUid: "hall_mhill_001",
-        hallName: "Mhill Hall",
+        hostPeerId: "riverside",
+        hallUid: "hall_riverside_001",
+        hallName: "Riverside Hall",
         token: "abcdefghijklmnopqrstuvwxyz012345",
       });
 
@@ -185,8 +185,8 @@ describe("sp/lib/outbound-http validation", () => {
       "https://169.254.169.254/clm-hall-bridge/v1",
       "https://10.0.0.2/clm-hall-bridge/v1",
       "https://192.168.1.2/clm-hall-bridge/v1",
-      "https://user:pass@mhill.example.org/clm-hall-bridge/v1",
-      "https://mhill.example.org:8443/clm-hall-bridge/v1",
+      "https://user:pass@riverside.example.org/clm-hall-bridge/v1",
+      "https://riverside.example.org:8443/clm-hall-bridge/v1",
       "https://hall.internal/clm-hall-bridge/v1",
       "https://hall.local/clm-hall-bridge/v1",
     ];
@@ -197,9 +197,9 @@ describe("sp/lib/outbound-http validation", () => {
     }
 
     expect(parseHallRotaLink(`https://169.254.169.254/clm/hall-rota/#k=${key}`)).toBeNull();
-    expect(parseHallRotaLink(`https://mhill.example.org:443/clm/hall-rota/#k=${key}`)).toEqual({
-      origin: "https://mhill.example.org",
-      endpointUrl: "https://mhill.example.org/wp-json/clm-mobile/v1/hall-rota",
+    expect(parseHallRotaLink(`https://riverside.example.org:443/clm/hall-rota/#k=${key}`)).toEqual({
+      origin: "https://riverside.example.org",
+      endpointUrl: "https://riverside.example.org/wp-json/clm-mobile/v1/hall-rota",
       key,
     });
   });
@@ -374,9 +374,9 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
             {
               id: 1,
               tokenHash,
-              hallUid: "hall_mhill_001",
-              hallName: "Mhill Hall",
-              hostPeerId: "mhill",
+              hallUid: "hall_riverside_001",
+              hallName: "Riverside Hall",
+              hostPeerId: "riverside",
               expiresAt: new Date(Date.now() + 60_000).toISOString(),
               consumedAt: null,
               revokedAt: null,
@@ -441,7 +441,7 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
           {
             id: 1,
             peerId: "probe-partner",
-            hallUid: "hall_mhill_001",
+            hallUid: "hall_riverside_001",
             baseUrl: `https://127.0.0.1:${httpsPort}/clm-hall-bridge/v1`,
             secretEncrypted,
             revokedAt: null,
@@ -454,9 +454,9 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
       pushBridgeChangesToPeers(
         mockSystemDb as never,
         dataKey,
-        "mhill",
+        "riverside",
         decryptEnvelope,
-        { hallUid: "hall_mhill_001", hallDuties: [] },
+        { hallUid: "hall_riverside_001", hallDuties: [] },
       ),
     ).rejects.toThrow(/Bridge push failed/);
 
@@ -478,13 +478,13 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
         {
           pairingPayload: JSON.stringify({
             hostBaseUrl: `https://127.0.0.1:${httpsPort}/clm-hall-bridge/v1`,
-            hostPeerId: "mhill",
-            hallUid: "hall_mhill_001",
-            hallName: "Mhill Hall",
+            hostPeerId: "riverside",
+            hallUid: "hall_riverside_001",
+            hallName: "Riverside Hall",
             token: "abcdefghijklmnopqrstuvwxyz012345",
           }),
-          partnerPeerId: "ptn-south",
-          partnerName: "Ptn South",
+          partnerPeerId: "lakeside-south",
+          partnerName: "Lakeside South",
         },
       ),
     ).rejects.toMatchObject({ status: 422, code: "invalid_input" });
@@ -496,7 +496,7 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
   it("blocks pullChangesFromHost for loopback targets and 302 redirect downgrades to local HTTP", async () => {
     const secretEncrypted = encryptEnvelope(
       "shared-secret-value-for-pull-test",
-      { purpose: BRIDGE_SECRET_PURPOSE, recordId: "mhill" },
+      { purpose: BRIDGE_SECRET_PURPOSE, recordId: "riverside" },
       dataKey,
     );
 
@@ -512,14 +512,14 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
         mockSystemDb as never,
         {
           id: 1,
-          peerId: "mhill",
-          hallUid: "hall_mhill_001",
+          peerId: "riverside",
+          hallUid: "hall_riverside_001",
           baseUrl: `https://127.0.0.1:${httpsPort}/clm-hall-bridge/v1`,
           secretEncrypted,
           lastWatermark: null,
         },
         dataKey,
-        "ptn-south",
+        "lakeside-south",
         decryptEnvelope,
       ),
     ).rejects.toThrow(/valid public https:\/\//i);
@@ -540,14 +540,14 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
         mockSystemDb as never,
         {
           id: 1,
-          peerId: "mhill",
-          hallUid: "hall_mhill_001",
+          peerId: "riverside",
+          hallUid: "hall_riverside_001",
           baseUrl: "https://redirecting-host.example.org/clm-hall-bridge/v1",
           secretEncrypted,
           lastWatermark: null,
         },
         dataKey,
-        "ptn-south",
+        "lakeside-south",
         decryptEnvelope,
       ),
     ).rejects.toBeInstanceOf(OutboundHttpError);

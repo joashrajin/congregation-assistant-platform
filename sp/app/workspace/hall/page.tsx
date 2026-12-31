@@ -206,16 +206,16 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
               name="pairingPayload"
               rows={4}
               required
-              placeholder='{"hostBaseUrl":"https://...","hostPeerId":"mhill","hallUid":"hall_mhill","token":"..."}'
+              placeholder='{"hostBaseUrl":"https://...","hostPeerId":"riverside","hallUid":"hall_riverside","token":"..."}'
             />
           </label>
           <label className="field">
             <span>This congregation&apos;s peer ID</span>
-            <input name="partnerPeerId" type="text" required placeholder="ptn-south" />
+            <input name="partnerPeerId" type="text" required placeholder="lakeside-south" />
           </label>
           <label className="field">
             <span>This congregation&apos;s name</span>
-            <input name="partnerName" type="text" required placeholder="Ptn South" />
+            <input name="partnerName" type="text" required placeholder="Lakeside South" />
           </label>
           <button type="submit" className="button button-full">
             Join shared hall
@@ -236,7 +236,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
               name="rotaLinkUrl"
               type="url"
               required
-              placeholder="https://mhill.example.org/clm/hall-rota/#k=..."
+              placeholder="https://riverside.example.org/clm/hall-rota/#k=..."
             />
           </label>
           <button type="submit" className="button button-secondary button-full">
@@ -254,15 +254,15 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         <form action={createHallBridgePairingCode} className="form-stack">
           <label className="field">
             <span>Kingdom Hall name</span>
-            <input name="hallName" type="text" required placeholder="Mhill Kingdom Hall" />
+            <input name="hallName" type="text" required placeholder="Riverside Kingdom Hall" />
           </label>
           <label className="field">
             <span>This congregation&apos;s peer ID</span>
-            <input name="hostPeerId" type="text" required placeholder="mhill" />
+            <input name="hostPeerId" type="text" required placeholder="riverside" />
           </label>
           <label className="field">
             <span>Hall ID (optional)</span>
-            <input name="hallUid" type="text" placeholder="hall_mhill" />
+            <input name="hallUid" type="text" placeholder="hall_riverside" />
           </label>
           <button type="submit" className="button button-full">
             Generate pairing code

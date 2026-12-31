@@ -249,7 +249,7 @@ describe("mobile hall duties & maintenance parity", () => {
   let pubKey: { privateKey: KeyObject; spkiB64: string };
   const adminToken = randomBytes(16).toString("hex");
   const pubToken = randomBytes(16).toString("hex");
-  const mhillBridgeSecret = randomBytes(16).toString("hex");
+  const riversideBridgeSecret = randomBytes(16).toString("hex");
   const westBridgeSecret = randomBytes(16).toString("hex");
 
   beforeEach(() => {
@@ -283,7 +283,7 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 1,
           singletonKey: "default",
-          congregationName: "Ptn South",
+          congregationName: "Lakeside South",
           privacyNoticeEnabled: false,
           privacyNoticeRevision: 1,
           privacyNoticeText: null,
@@ -352,20 +352,20 @@ describe("mobile hall duties & maintenance parity", () => {
       hall_bridge_peers: [
         {
           id: 30,
-          peerId: "mhill",
-          hallUid: "hall_mhill",
+          peerId: "riverside",
+          hallUid: "hall_riverside",
           hallName: "Shared Hall",
-          displayName: "Mhill Congregation",
+          displayName: "Riverside Congregation",
           role: "host",
           platform: "wordpress",
-          baseUrl: "https://mhill.example/wp-json/clm-hall-bridge/v1",
-          secretEncrypted: encryptEnvelope(mhillBridgeSecret, { purpose: "hall-bridge.secret", recordId: "mhill" }, dataKeyBuf),
+          baseUrl: "https://riverside.example/wp-json/clm-hall-bridge/v1",
+          secretEncrypted: encryptEnvelope(riversideBridgeSecret, { purpose: "hall-bridge.secret", recordId: "riverside" }, dataKeyBuf),
           revokedAt: null,
         },
         {
           id: 31,
           peerId: "westside",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           hallName: "Shared Hall",
           displayName: "Westside Congregation",
           role: "partner",
@@ -387,8 +387,8 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(addDaysIso("2026-12-28", 7)).toBe("2027-01-04");
 
     expect(legacySharedLabel([])).toBe("Other congregation");
-    expect(legacySharedLabel([{ id: 1, name: "Mhill" }])).toBe("Mhill");
-    expect(legacySharedLabel([{ id: 1, name: "Mhill" }, { id: 2, name: "West" }])).toBe(
+    expect(legacySharedLabel([{ id: 1, name: "Riverside" }])).toBe("Riverside");
+    expect(legacySharedLabel([{ id: 1, name: "Riverside" }, { id: 2, name: "West" }])).toBe(
       "Another congregation (update the app)",
     );
 
@@ -401,20 +401,20 @@ describe("mobile hall duties & maintenance parity", () => {
     const congIndex = buildHallCongregations(
       [
         { peerId: "west", displayName: "Westside", revokedAt: null },
-        { peerId: "mhill", displayName: "Mhill", revokedAt: null },
-        { peerId: "ptn-south", displayName: "Ptn South", revokedAt: null },
+        { peerId: "riverside", displayName: "Riverside", revokedAt: null },
+        { peerId: "lakeside-south", displayName: "Lakeside South", revokedAt: null },
         { peerId: "old", displayName: "Revoked", revokedAt: "2026-01-01T00:00:00Z" },
       ],
-      "ptn-south",
+      "lakeside-south",
     );
     expect(congIndex.items).toHaveLength(2);
-    expect(congIndex.items[0]).toEqual({ id: 1, name: "Mhill", peerId: "mhill" });
+    expect(congIndex.items[0]).toEqual({ id: 1, name: "Riverside", peerId: "riverside" });
     expect(congIndex.items[1]).toEqual({ id: 2, name: "Westside", peerId: "west" });
 
     const plan = buildHallDutyPlanResponse({
       canEdit: true,
-      ownPeerId: "ptn-south",
-      ownCongName: "Ptn South",
+      ownPeerId: "lakeside-south",
+      ownCongName: "Lakeside South",
       participantGroupLabel: "Group 2",
       from: "2026-10-14",
       thisWeek: "2026-10-18",
@@ -422,9 +422,9 @@ describe("mobile hall duties & maintenance parity", () => {
       groups,
       congIndex,
       dutyRows: [
-        { weekStart: "2026-10-12", duty: "cleaning", holderPeerId: "ptn-south", localGroupLabel: null },
-        { weekStart: "2026-10-12", duty: "gardening", holderPeerId: "mhill", localGroupLabel: null },
-        { weekStart: "2026-10-19", duty: "cleaning", holderPeerId: "ptn-south", localGroupLabel: "Group 1" },
+        { weekStart: "2026-10-12", duty: "cleaning", holderPeerId: "lakeside-south", localGroupLabel: null },
+        { weekStart: "2026-10-12", duty: "gardening", holderPeerId: "riverside", localGroupLabel: null },
+        { weekStart: "2026-10-19", duty: "cleaning", holderPeerId: "lakeside-south", localGroupLabel: "Group 1" },
       ],
     });
 
@@ -436,13 +436,13 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(plan.weeks[0]?.cleaning).toEqual({
       groupId: UNASSIGNED_OWN_GROUP_ID,
       shared: false,
-      label: "Ptn South (unassigned)",
+      label: "Lakeside South (unassigned)",
       congregationId: null,
     });
     expect(plan.weeks[0]?.gardening).toEqual({
       groupId: null,
       shared: true,
-      label: "Mhill",
+      label: "Riverside",
       congregationId: 1,
     });
     expect(plan.weeks[1]?.cleaning).toEqual({
@@ -460,10 +460,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 40,
           dutyKey: "2026-10-12:gardening",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: "2026-10-12",
           duty: "gardening",
-          holderPeerId: "mhill",
+          holderPeerId: "riverside",
           localGroupLabel: null,
           rowVersion: 1,
           updatedAtIso: "2026-10-01T00:00:00.000Z",
@@ -533,7 +533,7 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(jsonBody(conflictPut).code).toBe("clm_app_update_required");
     expect(mock.tables.hall_bridge_duties).toHaveLength(1);
 
-    // Valid PUT: assign cleaning to group 1, keep gardening as "shared" (mhill)
+    // Valid PUT: assign cleaning to group 1, keep gardening as "shared" (riverside)
     const okPut = await putHallDuties(
       makeSignedRequest({
         method: "PUT",
@@ -609,14 +609,14 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 50,
           bridgeCardId: "card_lighting",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           code: "TIC-EL-1",
           title: "Lighting",
           category: "electrical",
           frequencyMonths: 12,
           scheduledMonthsJson: "[12]",
           isHighRisk: true,
-          defaultHolderPeerId: "ptn-south",
+          defaultHolderPeerId: "lakeside-south",
           remindersJson: JSON.stringify(["Large reminder payload"]),
           checklistJson: JSON.stringify([{ heading: "TEST", items: [{ id: "1", text: "X".repeat(2000) }] }]),
           active: true,
@@ -763,13 +763,13 @@ describe("mobile hall duties & maintenance parity", () => {
       hall_bridge_peers: [
         {
           id: 30,
-          peerId: "mhill",
-          hallUid: "hall_mhill",
+          peerId: "riverside",
+          hallUid: "hall_riverside",
           hallName: "Shared Hall",
-          displayName: "Mhill Congregation",
+          displayName: "Riverside Congregation",
           role: "host",
           platform: "wordpress",
-          baseUrl: "https://mhill.example/wp-json/clm-hall-bridge/v1",
+          baseUrl: "https://riverside.example/wp-json/clm-hall-bridge/v1",
           secretEncrypted: "SECRET_BLOB_SHOULD_NOT_BE_PROJECTED",
           lastSyncAt: "2026-12-28T10:00:00.000Z",
           revokedAt: null,
@@ -778,7 +778,7 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 31,
           peerId: "old-peer",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           hallName: "Shared Hall",
           displayName: "Revoked Peer",
           role: "partner",
@@ -794,10 +794,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 40,
           dutyKey: "2026-12-28:cleaning",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: "2026-12-28",
           duty: "cleaning",
-          holderPeerId: "ptn-south",
+          holderPeerId: "lakeside-south",
           localGroupLabel: "Group 1",
           rowVersion: 3,
           updatedAtIso: "2026-12-20T00:00:00.000Z",
@@ -807,14 +807,14 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 50,
           bridgeCardId: "card_lighting",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           code: "TIC-EL-1",
           title: "Lighting Inspection",
           category: "electrical",
           frequencyMonths: 12,
           scheduledMonthsJson: "[12]",
           isHighRisk: true,
-          defaultHolderPeerId: "ptn-south",
+          defaultHolderPeerId: "lakeside-south",
           remindersJson: "[\"REMINDER_BLOB_UNPROJECTED\"]",
           checklistJson: "[{\"heading\":\"CHECKLIST_BLOB_UNPROJECTED\",\"items\":[]}]",
           active: true,
@@ -827,12 +827,12 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 60,
           bridgeAssignmentId: "assign_2026_12",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           bridgeCardId: "card_lighting",
           code: "TIC-EL-1",
           scheduledMonth: "2026-12",
-          holderPeerId: "mhill",
-          previousHolderPeerId: "ptn-south",
+          holderPeerId: "riverside",
+          previousHolderPeerId: "lakeside-south",
           status: "in_progress",
           checklistStateJson: "{\"CHECKLIST_STATE_BLOB_UNPROJECTED\":true}",
           repairNotes: "REPAIR_NOTES_BLOB_UNPROJECTED",
@@ -919,7 +919,7 @@ describe("mobile hall duties & maintenance parity", () => {
 
     // Verify rendered HTML preserves all displayed fields and omits revoked peer & blobs.
     expect(html).toContain("Linked congregations (1)");
-    expect(html).toContain("Mhill Congregation");
+    expect(html).toContain("Riverside Congregation");
     expect(html).toContain("synced 2026-12-28T10:00:00.000Z");
     expect(html).not.toContain("Revoked Peer");
     expect(html).toContain("2026-12-28 · cleaning");
@@ -929,7 +929,7 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(html).toContain("High risk");
     expect(html).toContain('value="card_lighting"');
     expect(html).toContain("TIC-EL-1 · 2026-12");
-    expect(html).toContain("(was ptn-south)");
+    expect(html).toContain("(was lakeside-south)");
     expect(html).toContain("in_progress");
     expect(html).toContain('value="assign_2026_12"');
     expect(html).not.toContain("undefined");
@@ -942,14 +942,14 @@ describe("mobile hall duties & maintenance parity", () => {
     const cardRow = {
       id: 60,
       bridgeCardId: "card-lighting",
-      hallUid: "hall_mhill",
+      hallUid: "hall_riverside",
       code: "TIC-EL-1",
       title: "Lighting",
       category: "electrical",
       frequencyMonths: 12,
       scheduledMonthsJson: JSON.stringify([currentMonthNum]),
       isHighRisk: true,
-      defaultHolderPeerId: "ptn-south",
+      defaultHolderPeerId: "lakeside-south",
       remindersJson: JSON.stringify(["Turn off breaker"]),
       checklistJson: JSON.stringify([
         {
@@ -981,12 +981,12 @@ describe("mobile hall duties & maintenance parity", () => {
     const asgRow = {
       id: 70,
       bridgeAssignmentId: "asg-1",
-      hallUid: "hall_mhill",
+      hallUid: "hall_riverside",
       bridgeCardId: "card-lighting",
       code: "TIC-EL-1",
       scheduledMonth: currentMonth,
       dueDate: `${currentMonth}-28`,
-      holderPeerId: "ptn-south",
+      holderPeerId: "lakeside-south",
       previousHolderPeerId: null,
       status: "assigned" as const,
       checklistStateJson: "{}",
@@ -1000,10 +1000,10 @@ describe("mobile hall duties & maintenance parity", () => {
       updatedAtIso: "2026-12-01T09:05:00.000Z",
     };
 
-    const congIndex = buildHallCongregations([], "ptn-south");
+    const congIndex = buildHallCongregations([], "lakeside-south");
     expect(MAINTENANCE_CATEGORIES).toHaveLength(8);
-    expect(formatMaintenanceCard(cardRow, congIndex, "ptn-south").categoryLabel).toBe("Electrical");
-    expect(formatMaintenanceAssignment(asgRow, cardRow, { ownPeerId: "ptn-south", ownCongName: "Ptn South", isManager: true, congIndex }).progressTotal).toBe(2);
+    expect(formatMaintenanceCard(cardRow, congIndex, "lakeside-south").categoryLabel).toBe("Electrical");
+    expect(formatMaintenanceAssignment(asgRow, cardRow, { ownPeerId: "lakeside-south", ownCongName: "Lakeside South", isManager: true, congIndex }).progressTotal).toBe(2);
     expect(computeDueCards([cardRow, dueCardRow], [asgRow], currentMonth).map((d) => d.cardId)).toEqual(["card-carpets"]);
 
     const mock = seedBase({
@@ -1102,14 +1102,14 @@ describe("mobile hall duties & maintenance parity", () => {
     const sampleCard = {
       id: 200,
       bridgeCardId: "card-parity",
-      hallUid: "hall_mhill",
+      hallUid: "hall_riverside",
       code: "TIC-EL-9",
       title: "Panel Check",
       category: "Electrical",
       frequencyMonths: 6,
       scheduledMonthsJson: JSON.stringify([currentMonthNum]),
       isHighRisk: true,
-      defaultHolderPeerId: "ptn-south",
+      defaultHolderPeerId: "lakeside-south",
       remindersJson: JSON.stringify(["Lock out breaker"]),
       checklistJson: JSON.stringify([
         {
@@ -1126,12 +1126,12 @@ describe("mobile hall duties & maintenance parity", () => {
     const sampleAsg = {
       id: 201,
       bridgeAssignmentId: "asg-parity",
-      hallUid: "hall_mhill",
+      hallUid: "hall_riverside",
       bridgeCardId: "card-parity",
       code: "TIC-EL-9",
       scheduledMonth: currentMonth,
       dueDate: `${currentMonth}-28`,
-      holderPeerId: "ptn-south",
+      holderPeerId: "lakeside-south",
       previousHolderPeerId: null,
       status: "in_progress" as const,
       checklistStateJson: JSON.stringify({
@@ -1146,18 +1146,18 @@ describe("mobile hall duties & maintenance parity", () => {
       rowVersion: 1,
       updatedAtIso: "2026-12-02T10:00:00.000Z",
     };
-    const congIndex = buildHallCongregations([], "ptn-south");
-    const formattedCard = formatMaintenanceCard(sampleCard, congIndex, "ptn-south");
+    const congIndex = buildHallCongregations([], "lakeside-south");
+    const formattedCard = formatMaintenanceCard(sampleCard, congIndex, "lakeside-south");
     const fromCardRow = formatMaintenanceAssignment(sampleAsg, sampleCard, {
-      ownPeerId: "ptn-south",
-      ownCongName: "Ptn South",
+      ownPeerId: "lakeside-south",
+      ownCongName: "Lakeside South",
       isManager: true,
       congIndex,
     });
     const unitParseSpy = vi.spyOn(JSON, "parse");
     const fromParsedCard = formatMaintenanceAssignment(sampleAsg, null, {
-      ownPeerId: "ptn-south",
-      ownCongName: "Ptn South",
+      ownPeerId: "lakeside-south",
+      ownCongName: "Lakeside South",
       isManager: true,
       congIndex,
       parsedCard: formattedCard,
@@ -1180,14 +1180,14 @@ describe("mobile hall duties & maintenance parity", () => {
     const cards: Row[] = Array.from({ length: 100 }, (_, i) => ({
       id: 300 + i,
       bridgeCardId: `card-${String(i + 1).padStart(3, "0")}`,
-      hallUid: "hall_mhill",
+      hallUid: "hall_riverside",
       code: `TIC-M-${i + 1}`,
       title: `Card ${i + 1}`,
       category: i % 2 === 0 ? "electrical" : "building",
       frequencyMonths: 12,
       scheduledMonthsJson: JSON.stringify([currentMonthNum]),
       isHighRisk: i % 4 === 0,
-      defaultHolderPeerId: i % 2 === 0 ? "ptn-south" : "mhill",
+      defaultHolderPeerId: i % 2 === 0 ? "lakeside-south" : "riverside",
       remindersJson: JSON.stringify([`Reminder ${i + 1}`]),
       checklistJson: JSON.stringify([
         {
@@ -1212,20 +1212,20 @@ describe("mobile hall duties & maintenance parity", () => {
     const assignments: Row[] = Array.from({ length: 200 }, (_, i) => {
       const isOwnOpen = i < 4;
       const isCancelled = !isOwnOpen && i < 54;
-      const holderPeerId = isOwnOpen ? "ptn-south" : i < 120 ? "mhill" : "ptn-south";
+      const holderPeerId = isOwnOpen ? "lakeside-south" : i < 120 ? "riverside" : "lakeside-south";
       const status = isOwnOpen
         ? i % 2 === 0
           ? "assigned"
           : "in_progress"
         : isCancelled
           ? "cancelled"
-          : holderPeerId === "ptn-south"
+          : holderPeerId === "lakeside-south"
             ? "completed"
             : "assigned";
       return {
         id: 1000 + i,
         bridgeAssignmentId: `asg-${String(i + 1).padStart(3, "0")}`,
-        hallUid: "hall_mhill",
+        hallUid: "hall_riverside",
         bridgeCardId: `card-${String((i % 100) + 1).padStart(3, "0")}`,
         code: `TIC-M-${(i % 100) + 1}`,
         scheduledMonth: i < 40 ? currentMonth : "2026-11",
@@ -1278,7 +1278,7 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(listAssignmentsSpy).toHaveBeenCalledTimes(1);
     expect(listAssignmentsSpy).toHaveBeenLastCalledWith({
       where: {
-        holderPeerId: "ptn-south",
+        holderPeerId: "lakeside-south",
         status: { in: ["assigned", "in_progress"] },
       },
       orderBy: { scheduledMonth: "desc" },
@@ -1334,10 +1334,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 80,
           dutyKey: "2026-10-12:cleaning",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: "2026-10-12",
           duty: "cleaning",
-          holderPeerId: "mhill",
+          holderPeerId: "riverside",
           localGroupLabel: null,
           rowVersion: 3,
           updatedAtIso: "2026-10-10T00:00:00.000Z",
@@ -1345,10 +1345,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 81,
           dutyKey: "2026-10-12:gardening",
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: "2026-10-12",
           duty: "gardening",
-          holderPeerId: "ptn-south",
+          holderPeerId: "lakeside-south",
           localGroupLabel: null,
           rowVersion: 1,
           updatedAtIso: "2026-10-10T00:00:00.000Z",
@@ -1359,13 +1359,13 @@ describe("mobile hall duties & maintenance parity", () => {
     // trackConflicts: true records stale rowVersion conflict
     const pushApply = await applyBridgeBatchToDb(
       mock.system,
-      "hall_mhill",
+      "hall_riverside",
       {
         hallDuties: [
           {
             weekStart: "2026-10-12",
             duty: "cleaning",
-            holderPeerId: "ptn-south",
+            holderPeerId: "lakeside-south",
             rowVersion: 2,
             updatedAt: "2026-10-11T00:00:00.000Z",
           },
@@ -1378,12 +1378,12 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(pushApply.conflicts[0]?.key).toBe("2026-10-12:cleaning");
 
     // trackConflicts: false skips cleanly without conflict
-    const pullApply = await applyBridgeBatchToDb(mock.system, "hall_mhill", {
+    const pullApply = await applyBridgeBatchToDb(mock.system, "hall_riverside", {
       hallDuties: [
         {
           weekStart: "2026-10-12",
           duty: "cleaning",
-          holderPeerId: "ptn-south",
+          holderPeerId: "lakeside-south",
           rowVersion: 2,
           updatedAt: "2026-10-11T00:00:00.000Z",
         },
@@ -1406,32 +1406,32 @@ describe("mobile hall duties & maintenance parity", () => {
     const pushResult = await pushBridgeChangesToPeers(
       mock.system,
       dataKeyBuf,
-      "ptn-south",
+      "lakeside-south",
       (payload, ctx, key) => {
-        const expected = ctx.recordId === "mhill" ? mhillBridgeSecret : westBridgeSecret;
+        const expected = ctx.recordId === "riverside" ? riversideBridgeSecret : westBridgeSecret;
         expect(payload.length).toBeGreaterThan(0);
         expect(key.length).toBe(32);
         return expected;
       },
       {
-        hallUid: "hall_mhill",
+        hallUid: "hall_riverside",
         hallDuties: [
-          { weekStart: "2026-10-12", duty: "cleaning", holderPeerId: "ptn-south", rowVersion: 4, updatedAt: "2026-10-12T00:00:00.000Z" },
+          { weekStart: "2026-10-12", duty: "cleaning", holderPeerId: "lakeside-south", rowVersion: 4, updatedAt: "2026-10-12T00:00:00.000Z" },
         ],
       },
     );
     expect(pushResult).toEqual({ pushed: 1, conflicts: 1 });
     expect(fetchCalls).toHaveLength(2);
-    const mhillCall = fetchCalls.find((c) => c.url.includes("mhill.example"))!;
+    const riversideCall = fetchCalls.find((c) => c.url.includes("riverside.example"))!;
     expect(
       verifyBridgeSignature(
-        mhillBridgeSecret,
+        riversideBridgeSecret,
         "POST",
         "/wp-json/clm-hall-bridge/v1/sync/push",
-        mhillCall.headers["x-clm-bridge-timestamp"] ?? "",
-        mhillCall.headers["x-clm-bridge-nonce"] ?? "",
-        mhillCall.body,
-        mhillCall.headers["x-clm-bridge-signature"] ?? "",
+        riversideCall.headers["x-clm-bridge-timestamp"] ?? "",
+        riversideCall.headers["x-clm-bridge-nonce"] ?? "",
+        riversideCall.body,
+        riversideCall.headers["x-clm-bridge-signature"] ?? "",
       ),
     ).toBe(true);
 
@@ -1441,9 +1441,9 @@ describe("mobile hall duties & maintenance parity", () => {
       pushBridgeChangesToPeers(
         mock.system,
         dataKeyBuf,
-        "ptn-south",
-        () => mhillBridgeSecret,
-        { hallUid: "hall_mhill", hallDuties: [] },
+        "lakeside-south",
+        () => riversideBridgeSecret,
+        { hallUid: "hall_riverside", hallDuties: [] },
       ),
     ).rejects.toThrow(/HTTP 500/);
 
@@ -1452,8 +1452,8 @@ describe("mobile hall duties & maintenance parity", () => {
       ok: true,
       status: 200,
       json: async () => ({
-        congregation: "Mhill",
-        weeks: [{ weekStart: "2026-10-12", cleaning: "Mhill", gardening: null }],
+        congregation: "Riverside",
+        weeks: [{ weekStart: "2026-10-12", cleaning: "Riverside", gardening: null }],
       }),
     }));
     const runSync = syncHallRotaLink as unknown as (
@@ -1462,7 +1462,7 @@ describe("mobile hall duties & maintenance parity", () => {
     ) => Promise<{ ok: boolean; removed: number }>;
     const syncRes = await runSync(
       { db: mock.db, user: { id: 1 } },
-      { rotaLinkUrl: `https://mhill.example/clm/hall-rota/#k=${"A".repeat(43)}` },
+      { rotaLinkUrl: `https://riverside.example/clm/hall-rota/#k=${"A".repeat(43)}` },
     );
     expect(syncRes.ok).toBe(true);
     expect(syncRes.removed).toBe(1);
@@ -1480,10 +1480,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: rowId++,
           dutyKey: `${ws}:cleaning`,
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: ws,
           duty: "cleaning",
-          holderPeerId: "ptn-south",
+          holderPeerId: "lakeside-south",
           localGroupLabel: "Group 1",
           rowVersion: 1,
           updatedAtIso: "2026-01-01T00:00:00.000Z",
@@ -1491,10 +1491,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: rowId++,
           dutyKey: `${ws}:gardening`,
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: ws,
           duty: "gardening",
-          holderPeerId: "mhill",
+          holderPeerId: "riverside",
           localGroupLabel: null,
           rowVersion: 1,
           updatedAtIso: "2026-01-01T00:00:00.000Z",
@@ -1510,10 +1510,10 @@ describe("mobile hall duties & maintenance parity", () => {
       {
         id: rowId++,
         dutyKey: `${targetFrom}:cleaning`,
-        hallUid: "hall_mhill",
+        hallUid: "hall_riverside",
         weekStart: targetFrom,
         duty: "cleaning",
-        holderPeerId: "ptn-south",
+        holderPeerId: "lakeside-south",
         localGroupLabel: "Group 2",
         rowVersion: 2,
         updatedAtIso: "2026-10-01T00:00:00.000Z",
@@ -1521,7 +1521,7 @@ describe("mobile hall duties & maintenance parity", () => {
       {
         id: rowId++,
         dutyKey: `${targetWeek3}:gardening`,
-        hallUid: "hall_mhill",
+        hallUid: "hall_riverside",
         weekStart: targetWeek3,
         duty: "gardening",
         holderPeerId: "westside",
@@ -1532,10 +1532,10 @@ describe("mobile hall duties & maintenance parity", () => {
       {
         id: rowId++,
         dutyKey: `${afterWindow}:cleaning`,
-        hallUid: "hall_mhill",
+        hallUid: "hall_riverside",
         weekStart: afterWindow,
         duty: "cleaning",
-        holderPeerId: "mhill",
+        holderPeerId: "riverside",
         localGroupLabel: null,
         rowVersion: 1,
         updatedAtIso: "2026-10-01T00:00:00.000Z",
@@ -1621,10 +1621,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: rowId++,
           dutyKey: `${ws}:cleaning`,
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: ws,
           duty: "cleaning",
-          holderPeerId: "ptn-south",
+          holderPeerId: "lakeside-south",
           localGroupLabel: "Group 1",
           rowVersion: 1,
           updatedAtIso: "2025-01-01T00:00:00.000Z",
@@ -1632,10 +1632,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: rowId++,
           dutyKey: `${ws}:gardening`,
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: ws,
           duty: "gardening",
-          holderPeerId: "mhill",
+          holderPeerId: "riverside",
           localGroupLabel: null,
           rowVersion: 1,
           updatedAtIso: "2025-01-01T00:00:00.000Z",
@@ -1646,10 +1646,10 @@ describe("mobile hall duties & maintenance parity", () => {
       {
         id: 3001,
         dutyKey: `${thisWeek}:cleaning`,
-        hallUid: "hall_mhill",
+        hallUid: "hall_riverside",
         weekStart: thisWeek,
         duty: "cleaning",
-        holderPeerId: "ptn-south",
+        holderPeerId: "lakeside-south",
         localGroupLabel: "Group 1",
         rowVersion: 2,
         updatedAtIso: "2026-10-01T00:00:00.000Z",
@@ -1657,10 +1657,10 @@ describe("mobile hall duties & maintenance parity", () => {
       {
         id: 3002,
         dutyKey: `${thisWeek}:gardening`,
-        hallUid: "hall_mhill",
+        hallUid: "hall_riverside",
         weekStart: thisWeek,
         duty: "gardening",
-        holderPeerId: "mhill",
+        holderPeerId: "riverside",
         localGroupLabel: null,
         rowVersion: 2,
         updatedAtIso: "2026-10-01T00:00:00.000Z",
@@ -1719,7 +1719,7 @@ describe("mobile hall duties & maintenance parity", () => {
     const noopBody = jsonBody(noopRes);
     expect(noopBody.weeks[0]?.weekStart).toBe(thisWeek);
     expect(noopBody.weeks[0]?.cleaning?.label).toBe("Group 1");
-    expect(noopBody.weeks[0]?.gardening?.label).toBe("Mhill Congregation");
+    expect(noopBody.weeks[0]?.gardening?.label).toBe("Riverside Congregation");
 
     // Duplicate weekStart entries: first sets Group 2 + creates nextWeek, second reverts thisWeek cleaning to Group 2 and sets nextWeek cleaning to Group 1
     updateSpy.mockClear();
@@ -1748,7 +1748,7 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(createSpy).toHaveBeenCalledTimes(1);
     expect(enqueueSpy).toHaveBeenCalledTimes(1);
     expect(enqueueSpy).toHaveBeenCalledWith({
-      hallUid: "hall_mhill",
+      hallUid: "hall_riverside",
       dutyKeys: [`${nextWeek}:cleaning`],
     });
     const dupBody = jsonBody(dupRes);
@@ -1765,7 +1765,7 @@ describe("mobile hall duties & maintenance parity", () => {
           hallUid: "hall_preserved_existing",
           weekStart: oldStart,
           duty: "cleaning",
-          holderPeerId: "ptn-south",
+          holderPeerId: "lakeside-south",
           localGroupLabel: "Group 1",
           rowVersion: 1,
           updatedAtIso: "2025-01-01T00:00:00.000Z",
@@ -1881,7 +1881,7 @@ describe("mobile hall duties & maintenance parity", () => {
     // Exactly 1 batched enqueue for the single hallUid carrying all 120 dutyKeys
     expect(enqueueSpy).toHaveBeenCalledTimes(1);
     expect(enqueueSpy).toHaveBeenCalledWith({
-      hallUid: "hall_mhill",
+      hallUid: "hall_riverside",
       dutyKeys: expect.arrayContaining([
         `${startWeek}:cleaning`,
         `${startWeek}:gardening`,
@@ -1900,7 +1900,7 @@ describe("mobile hall duties & maintenance parity", () => {
           hallUid: "hall_alpha",
           weekStart: startWeek,
           duty: "cleaning",
-          holderPeerId: "mhill",
+          holderPeerId: "riverside",
           localGroupLabel: null,
           rowVersion: 1,
           updatedAtIso: "2026-10-01T00:00:00.000Z",
@@ -1911,7 +1911,7 @@ describe("mobile hall duties & maintenance parity", () => {
           hallUid: "hall_beta",
           weekStart: startWeek,
           duty: "gardening",
-          holderPeerId: "mhill",
+          holderPeerId: "riverside",
           localGroupLabel: null,
           rowVersion: 1,
           updatedAtIso: "2026-10-01T00:00:00.000Z",
@@ -1957,10 +1957,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 6000 + w * 2,
           dutyKey: cleaningKey,
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: ws,
           duty: "cleaning",
-          holderPeerId: "ptn-south",
+          holderPeerId: "lakeside-south",
           localGroupLabel: "Group 1",
           rowVersion: 1,
           updatedAtIso: "2026-10-12T00:00:00.000Z",
@@ -1968,10 +1968,10 @@ describe("mobile hall duties & maintenance parity", () => {
         {
           id: 6001 + w * 2,
           dutyKey: gardeningKey,
-          hallUid: "hall_mhill",
+          hallUid: "hall_riverside",
           weekStart: ws,
           duty: "gardening",
-          holderPeerId: "mhill",
+          holderPeerId: "riverside",
           localGroupLabel: null,
           rowVersion: 1,
           updatedAtIso: "2026-10-12T00:00:00.000Z",
@@ -2001,7 +2001,7 @@ describe("mobile hall duties & maintenance parity", () => {
     }).handler;
 
     // 1. Backward-compatible single dutyKey
-    await runPushJob({ db: mock.system }, { hallUid: "hall_mhill", dutyKey: allDutyKeys[0] });
+    await runPushJob({ db: mock.system }, { hallUid: "hall_riverside", dutyKey: allDutyKeys[0] });
     expect(fetchCalls).toHaveLength(2); // 2 active peers
     expect(fetchCalls[0]?.body.hallDuties).toHaveLength(1);
     expect(settingsSpy.mock.calls.length + dutiesSpy.mock.calls.length + peersSpy.mock.calls.length).toBe(3);
@@ -2015,7 +2015,7 @@ describe("mobile hall duties & maintenance parity", () => {
     const batch120 = allDutyKeys.slice(0, 120);
     await runPushJob(
       { db: mock.system },
-      { hallUid: "hall_mhill", dutyKey: batch120[0], dutyKeys: [...batch120, batch120[1]!] },
+      { hallUid: "hall_riverside", dutyKey: batch120[0], dutyKeys: [...batch120, batch120[1]!] },
     );
     expect(settingsSpy).toHaveBeenCalledTimes(1);
     expect(dutiesSpy).toHaveBeenCalledTimes(1);
@@ -2028,7 +2028,7 @@ describe("mobile hall duties & maintenance parity", () => {
     dutiesSpy.mockClear();
     fetchCalls.length = 0;
 
-    await runPushJob({ db: mock.system }, { hallUid: "hall_mhill", dutyKeys: allDutyKeys });
+    await runPushJob({ db: mock.system }, { hallUid: "hall_riverside", dutyKeys: allDutyKeys });
     expect(dutiesSpy).toHaveBeenCalledTimes(2);
     expect((dutiesSpy.mock.calls[0]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(250);
     expect((dutiesSpy.mock.calls[1]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(10);

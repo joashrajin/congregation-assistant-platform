@@ -508,3 +508,25 @@ export const branch_report_submissions = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 );
+
+// Forward-only Web/Android Push Subscriptions table (fails closed without VAPID keys)
+
+export const push_subscriptions = table(
+  {
+    deviceId: f.ref(mobile_devices),
+    deviceUid: f.text().min(4).max(64).unique(),
+    participantId: f.ref(participants),
+    endpoint: f.text().min(8).max(1024),
+    p256dh: f.text().min(16).max(256),
+    authSecret: f.text().min(8).max(128),
+    notifyMessages: f.boolean().default(true),
+    notifyAssignments: f.boolean().default(true),
+    notifyInbox: f.boolean().default(true),
+    notifyReports: f.boolean().default(false),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["participantId"]);
+

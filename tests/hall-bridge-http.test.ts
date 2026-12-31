@@ -208,12 +208,12 @@ function makeSignedBridgeFixture(opts: {
   queryEntries?: [string, string][];
   body?: string;
 }) {
-  const peerId = opts.peerId ?? "ptn-south";
+  const peerId = opts.peerId ?? "lakeside-south";
   const sharedSecret = `bridge_secret_${realRandomBytes(16).toString("hex")}`;
   const method = opts.method ?? "POST";
   const routePath = opts.routePath ?? "/clm-hall-bridge/v1/sync/push";
   const queryEntries = opts.queryEntries ?? [];
-  const body = opts.body ?? JSON.stringify({ hallUid: "hall_mhill_001" });
+  const body = opts.body ?? JSON.stringify({ hallUid: "hall_riverside_001" });
   const timestamp = String(Math.floor(Date.now() / 1000));
   const nonce = opts.nonce ?? `bridge_nonce_${realRandomBytes(12).toString("hex")}`;
 
@@ -223,7 +223,7 @@ function makeSignedBridgeFixture(opts: {
   const peer: BridgePeerRow = {
     id: 7,
     peerId,
-    hallUid: "hall_mhill_001",
+    hallUid: "hall_riverside_001",
     hallName: "Maple Hill Kingdom Hall",
     displayName: "South Congregation",
     role: "partner",
@@ -390,7 +390,7 @@ describe("authenticateBridgeRequest single-query nonce insert and lazy pruning",
     for (let i = 1; i <= 25; i += 1) {
       seedNonces.push({
         id: i,
-        peerId: "ptn-south",
+        peerId: "lakeside-south",
         nonceHash: `expired_${i}`.padEnd(64, "0"),
         expiresAt: "2026-12-30T17:00:00.000Z",
       });
@@ -398,7 +398,7 @@ describe("authenticateBridgeRequest single-query nonce insert and lazy pruning",
     for (let i = 26; i <= 30; i += 1) {
       seedNonces.push({
         id: i,
-        peerId: "ptn-south",
+        peerId: "lakeside-south",
         nonceHash: `fresh_${i}`.padEnd(64, "0"),
         expiresAt: "2026-12-30T19:00:00.000Z",
       });
@@ -427,19 +427,19 @@ describe("authenticateBridgeRequest single-query nonce insert and lazy pruning",
       nonces: [
         {
           id: 1,
-          peerId: "ptn-south",
+          peerId: "lakeside-south",
           nonceHash: "a".repeat(64),
           expiresAt: "2026-12-30T17:00:00.000Z",
         },
         {
           id: 2,
-          peerId: "ptn-south",
+          peerId: "lakeside-south",
           nonceHash: "b".repeat(64),
           expiresAt: "2026-12-30T17:00:00.000Z",
         },
         {
           id: 3,
-          peerId: "ptn-south",
+          peerId: "lakeside-south",
           nonceHash: "c".repeat(64),
           expiresAt: "2026-12-30T17:00:00.000Z",
         },

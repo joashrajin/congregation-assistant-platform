@@ -73,7 +73,7 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
   let nonceCounter = 0;
 
   const peerSecrets: Record<string, string> = {
-    "host-mhill": "secret-host-mhill-0000000000000001",
+    "host-riverside": "secret-host-riverside-0000000000000001",
     "partner-a": "secret-partner-a-0000000000000002",
     "partner-b": "secret-partner-b-0000000000000003",
   };
@@ -107,19 +107,19 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
   }
 
   function makeSeededDb() {
-    const hallUid = "hall_mhill_001";
+    const hallUid = "hall_riverside_001";
     const peers: MockRow[] = [
       {
         id: 1,
-        peerId: "host-mhill",
+        peerId: "host-riverside",
         hallUid,
-        hallName: "Mhill Kingdom Hall",
-        displayName: "Mhill",
+        hallName: "Riverside Kingdom Hall",
+        displayName: "Riverside",
         role: "host",
         platform: "spacefast",
         secretEncrypted: encryptEnvelope(
-          peerSecrets["host-mhill"]!,
-          { purpose: BRIDGE_SECRET_PURPOSE, recordId: "host-mhill" },
+          peerSecrets["host-riverside"]!,
+          { purpose: BRIDGE_SECRET_PURPOSE, recordId: "host-riverside" },
           dataKeyBuf,
         ),
         revokedAt: null,
@@ -128,7 +128,7 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
         id: 2,
         peerId: "partner-a",
         hallUid,
-        hallName: "Mhill Kingdom Hall",
+        hallName: "Riverside Kingdom Hall",
         displayName: "Partner A",
         role: "partner",
         platform: "spacefast",
@@ -143,7 +143,7 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
         id: 3,
         peerId: "partner-b",
         hallUid,
-        hallName: "Mhill Kingdom Hall",
+        hallName: "Riverside Kingdom Hall",
         displayName: "Partner B",
         role: "partner",
         platform: "spacefast",
@@ -375,7 +375,7 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
 
     // Host on recorded assignment via /complete
     const resHostRecordedComplete = await postBridgeComplete(
-      makeSignedRequest("host-mhill", "asgn-a-recorded", "complete", {
+      makeSignedRequest("host-riverside", "asgn-a-recorded", "complete", {
         completedDate: "2026-05-15",
         repairNotes: "HOST-REOPEN",
       }),
@@ -389,7 +389,7 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
 
     // Host on cancelled assignment via /checklist
     const resHostCancelledChecklist = await postBridgeChecklist(
-      makeSignedRequest("host-mhill", "asgn-a-cancelled", "checklist", {
+      makeSignedRequest("host-riverside", "asgn-a-cancelled", "checklist", {
         itemId: "item-1",
         status: "na",
       }),
@@ -467,7 +467,7 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
     const { db } = makeSeededDb();
 
     const resChecklist = await postBridgeChecklist(
-      makeSignedRequest("host-mhill", "asgn-a-assigned", "checklist", {
+      makeSignedRequest("host-riverside", "asgn-a-assigned", "checklist", {
         itemId: "item-host",
         status: "na",
         updatedAt: "2026-05-04T11:00:00.000Z",
@@ -485,7 +485,7 @@ describe("clm-hall-bridge/v1 maintenance assignment authorization & closed-state
     });
 
     const resComplete = await postBridgeComplete(
-      makeSignedRequest("host-mhill", "asgn-a-assigned", "complete", {
+      makeSignedRequest("host-riverside", "asgn-a-assigned", "complete", {
         completedDate: "2026-05-07",
         repairNotes: "Completed on behalf of partner",
       }),

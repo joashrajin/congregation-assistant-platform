@@ -204,8 +204,8 @@ describe("clm-hall-bridge/v1 contract fixture", () => {
       (assignment) => assignment.previousHolderPeerId !== null,
     );
     expect(reassigned).toBeDefined();
-    expect(reassigned?.holderPeerId).toBe("ptn-south");
-    expect(reassigned?.previousHolderPeerId).toBe("mhill");
+    expect(reassigned?.holderPeerId).toBe("lakeside-south");
+    expect(reassigned?.previousHolderPeerId).toBe("riverside");
 
     expect(fixture.conflictResponseExample.error).toBe("bridge_version_conflict");
     expect(fixture.conflictResponseExample.currentVersion).toBeGreaterThan(
