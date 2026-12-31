@@ -86,7 +86,11 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
 
   const activePeers = peers.filter((p) => !p.revokedAt);
   const pairingResult = pairingState.result;
-  const syncResult = syncState.result;
+  const syncResult = syncState.result as {
+    hostPeerId?: string;
+    applied?: number;
+    skipped?: number;
+  } | null;
   const rotaResult = rotaState.result;
   const joinResult = joinState.result;
 

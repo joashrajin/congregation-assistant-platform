@@ -569,6 +569,7 @@ export async function authenticateMobileRequest(params: {
     return {
       ok: false,
       device: null,
+      query: null,
       error: mobileError(
         403,
         "privacy_notice_required",
