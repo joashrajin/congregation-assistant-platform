@@ -415,13 +415,32 @@ export async function safeOutboundFetch(
 
   let response: Response | null = null;
   try {
-    response = await fetch(validated.href, {
-      method: init?.method ?? "GET",
-      headers: init?.headers,
-      body: init?.body,
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    if (typeof init?.body === "string") {
+      response = await fetch(validated.href, {
+        method: init?.method ?? "GET",
+        headers: init?.headers,
+        body: init.body,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } else if (init?.body) {
+      const copy = new Uint8Array(init.body.byteLength);
+      copy.set(init.body);
+      response = await fetch(validated.href, {
+        method: init?.method ?? "GET",
+        headers: init?.headers,
+        body: copy,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } else {
+      response = await fetch(validated.href, {
+        method: init?.method ?? "GET",
+        headers: init?.headers,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
   } catch (err) {
     if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
       throw new OutboundHttpError("timeout", "Outbound request timed out.");
