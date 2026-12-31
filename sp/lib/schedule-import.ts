@@ -168,7 +168,7 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
     seenMeetingDates[dateKey] = true;
 
     const weekendDateProp = weekObj.weekendDate;
-    let weekendDate: string;
+    let weekendDate = "";
     if (weekendDateProp === undefined || weekendDateProp === null || weekendDateProp === "") {
       weekendDate = addDaysIso(meetingDate, 3);
     } else if (typeof weekendDateProp === "string") {
@@ -182,7 +182,7 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
     }
 
     const scheduleMonthProp = weekObj.scheduleMonth;
-    let scheduleMonth: string;
+    let scheduleMonth = "";
     if (scheduleMonthProp === undefined || scheduleMonthProp === null || scheduleMonthProp === "") {
       scheduleMonth = meetingDate.slice(0, 7);
     } else if (typeof scheduleMonthProp === "string") {

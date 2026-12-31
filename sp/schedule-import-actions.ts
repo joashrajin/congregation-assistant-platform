@@ -237,7 +237,7 @@ export const applyScheduleImport = mutation(
       if (!week) continue;
       const wKey = uidKey(week.weekUid);
       const rowVersion = randomBytes(12).toString("hex") as string;
-      let weekId: number;
+      let weekId = 0;
 
       if (Object.hasOwn(existingWeekIdByUid, wKey)) {
         const existingId = existingWeekIdByUid[wKey];
