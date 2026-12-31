@@ -41,7 +41,14 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   ) {
     return mobileError(400, "invalid_request", "Valid kind and month (YYYY-MM) are required.");
   }
-  const kind: "midweek" | "support" | "service" | "publicTalks" = kindRaw;
+  const kind: "midweek" | "support" | "service" | "publicTalks" =
+    kindRaw === "midweek"
+      ? "midweek"
+      : kindRaw === "support"
+        ? "support"
+        : kindRaw === "service"
+          ? "service"
+          : "publicTalks";
   const draftKey = `${kind}|${month}`;
 
   const [pubRows, talkRows] = await Promise.all([

@@ -1,10 +1,10 @@
 import {
   createCipheriv,
-  createECDH,
   createPrivateKey,
   createSign,
   hkdfSync,
   randomBytes,
+  webcrypto,
 } from "node:crypto";
 import { safeOutboundFetch } from "./outbound-http";
 
@@ -46,14 +46,14 @@ export function readVapidConfig(): VapidConfig | null {
 
 /**
  * Encrypts a UTF-8 Web Push payload using RFC 8291 (`aes128gcm`) with zero
- * external dependencies, interoperable with WordPress `Web_Push::encrypt_payload`
- * and all modern Android/iOS/desktop push services.
+ * external dependencies via WebCrypto ECDH P-256, interoperable with WordPress
+ * `Web_Push::encrypt_payload` and all modern Android/iOS/desktop push services.
  */
-export function encryptWebPushPayload(
+export async function encryptWebPushPayload(
   plaintextUtf8: string,
   subscriberP256dhB64u: string,
   subscriberAuthB64u: string,
-): Buffer {
+): Promise<Buffer> {
   const uaPublic = base64UrlDecode(subscriberP256dhB64u);
   const authSecret = base64UrlDecode(subscriberAuthB64u);
   if (uaPublic.length !== 65 || uaPublic[0] !== 0x04) {
@@ -64,10 +64,26 @@ export function encryptWebPushPayload(
   }
 
   const salt = randomBytes(16);
-  const serverEcdh = createECDH("prime256v1");
-  serverEcdh.generateKeys();
-  const asPublic = serverEcdh.getPublicKey();
-  const sharedSecret = serverEcdh.computeSecret(uaPublic);
+  const serverKeyPair = await webcrypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  );
+  const uaCryptoKey = await webcrypto.subtle.importKey(
+    "raw",
+    new Uint8Array(uaPublic),
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const asPublicRaw = await webcrypto.subtle.exportKey("raw", serverKeyPair.publicKey);
+  const asPublic = Buffer.from(asPublicRaw);
+  const sharedBits = await webcrypto.subtle.deriveBits(
+    { name: "ECDH", public: uaCryptoKey },
+    serverKeyPair.privateKey,
+    256,
+  );
+  const sharedSecret = Buffer.from(sharedBits);
 
   const keyInfo = Buffer.concat([
     Buffer.from("WebPush: info\0", "utf8"),
@@ -158,7 +174,7 @@ export async function sendWebPushNotification(
   }
 
   try {
-    const body = encryptWebPushPayload(
+    const body = await encryptWebPushPayload(
       JSON.stringify(payload) ?? "{}",
       target.p256dh,
       target.authSecret,

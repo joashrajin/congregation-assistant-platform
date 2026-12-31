@@ -30,14 +30,14 @@ function makeVapidPair() {
 }
 
 describe("web-push-sender (RFC 8291 aes128gcm & RFC 8292 VAPID)", () => {
-  it("encrypts payloads that the subscriber ECDH key decrypts cleanly", () => {
+  it("encrypts payloads that the subscriber ECDH key decrypts cleanly", async () => {
     const subscriber = createECDH("prime256v1");
     subscriber.generateKeys();
     const uaPublic = subscriber.getPublicKey();
     const authSecret = randomBytes(16);
     const plaintext = JSON.stringify({ type: "test", tag: "clm-test", url: "/app" });
 
-    const body = encryptWebPushPayload(
+    const body = await encryptWebPushPayload(
       plaintext,
       uaPublic.toString("base64url"),
       authSecret.toString("base64url"),

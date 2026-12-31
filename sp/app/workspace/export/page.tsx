@@ -41,7 +41,7 @@ export default function WorkspaceExportPage(_props: PageProps) {
           </button>
           {exportState.error && (
             <p className="form-error" role="alert">
-              {exportState.error}
+              {exportState.error.message}
             </p>
           )}
         </form>
