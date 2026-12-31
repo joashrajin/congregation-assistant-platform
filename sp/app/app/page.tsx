@@ -25,8 +25,11 @@ export default function MobileWebAppShellPage() {
           one-time pairing link or QR code. Paired devices authenticate directly with{" "}
           <code>/clm-mobile/v1</code> using per-device P-256 keys.
         </p>
-        <p style={{ marginBottom: 0 }}>
-          <Link className="btn" href="/workspace/devices">
+        <p style={{ marginBottom: 0, display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <Link className="btn" href="/app/client">
+            Launch interactive companion
+          </Link>
+          <Link className="pill-link" href="/workspace/devices">
             Open pairing console
           </Link>
         </p>

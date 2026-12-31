@@ -37,7 +37,7 @@ export interface ValidatedOutboundUrl {
 export interface SafeOutboundFetchInit {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   timeoutMs?: number;
   resolveHost?: OutboundDnsResolver;
 }

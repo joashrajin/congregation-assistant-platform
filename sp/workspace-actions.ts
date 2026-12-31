@@ -40,10 +40,12 @@ import {
 import {
   chunkUids,
   decryptAndValidateMigrationBundle,
+  encryptMigrationBundle,
   hasMigrationUid,
   migrationUidKey,
   type MigrationBundleV1,
 } from "./lib/migration-bundle";
+import { buildMigrationBundleFromDb } from "./lib/migration-export";
 import { renderQrDataUri } from "./lib/qr-svg";
 import { OutboundHttpError, safeOutboundFetch } from "./lib/outbound-http";
 import { normalizeAndValidateTimezone } from "./lib/validation";
@@ -2060,5 +2062,47 @@ export const syncHallRotaLink = mutation(
     };
   },
 );
+
+export interface ExportMigrationBundleInput {
+  transferKey?: string;
+}
+
+export const exportMigrationBundle = mutation(
+  { access: "admin" },
+  async ({ db, user }, input: ExportMigrationBundleInput) => {
+    const rawKeyInput = typeof input.transferKey === "string" ? input.transferKey.trim() : "";
+    const transferKey = rawKeyInput !== "" ? rawKeyInput : randomBytes(32).toString("hex");
+    const generatedKey = rawKeyInput === "";
+
+    const { bundle, counts } = await buildMigrationBundleFromDb(db.system);
+    let envelopeJson = "";
+    try {
+      envelopeJson = encryptMigrationBundle(bundle, transferKey);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not encrypt migration bundle.";
+      throw new Error(message);
+    }
+
+    await db.system.audit_events.create({
+      action: "migration.bundle_exported",
+      targetType: "congregation",
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: `Exported clm-migration-v1 backup (${counts.participants} participants, ${counts.meetingWeeks} weeks, ${counts.meetingParts} parts, ${counts.mobileDevices} active devices; skipped ${counts.skippedRevokedDevices} revoked).`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return {
+      ok: true,
+      exportedAt: bundle.exportedAt,
+      envelopeJson,
+      transferKey,
+      generatedKey,
+      counts,
+      deferredModules: bundle.deferredModules,
+    };
+  },
+);
+
 
 

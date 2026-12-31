@@ -877,5 +877,21 @@ export const pioneer_profiles = table(
   },
 );
 
+export const schedule_draft_publications = table(
+  {
+    draftKey: f.text().min(8).max(32).unique(),
+    kind: f.select(["midweek", "support", "service", "publicTalks"]),
+    month: f.text().min(7).max(7),
+    published: f.boolean().default(false),
+    publishedAt: f.text().max(40).optional(),
+    stateToken: f.text().min(8).max(64),
+    updatedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+).index(["kind", "month"]);
+
+
 
 
