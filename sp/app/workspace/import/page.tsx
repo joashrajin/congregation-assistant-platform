@@ -117,6 +117,18 @@ export default function WorkspaceImportPage(_props: PageProps) {
               </ul>
             </div>
           )}
+          {previewState.result.extendedCounts && (
+            <p className="eyebrow-note">
+              Extended modules included: reports ({previewState.result.extendedCounts.fieldServiceReports}),{" "}
+              attendance ({previewState.result.extendedCounts.meetingAttendance}),{" "}
+              notices ({previewState.result.extendedCounts.notices}),{" "}
+              events ({previewState.result.extendedCounts.specialEvents}),{" "}
+              public talks ({previewState.result.extendedCounts.publicTalks}),{" "}
+              territories ({previewState.result.extendedCounts.territories}),{" "}
+              field service ({previewState.result.extendedCounts.fieldServiceArrangements}),{" "}
+              group visits ({previewState.result.extendedCounts.groupVisits}).
+            </p>
+          )}
         </section>
       )}
 
@@ -135,6 +147,26 @@ export default function WorkspaceImportPage(_props: PageProps) {
             {applyState.result.partsCreated} / ~{applyState.result.partsUpdated} · Devices: +
             {applyState.result.devicesCreated} / ~{applyState.result.devicesUpdated}.
           </p>
+          {applyState.result.extendedApplied && (
+            <p className="eyebrow-note">
+              Extended modules imported — Reports: +{applyState.result.extendedApplied.fieldServiceReports.created}/~
+              {applyState.result.extendedApplied.fieldServiceReports.updated} · Attendance: +
+              {applyState.result.extendedApplied.meetingAttendance.created}/~
+              {applyState.result.extendedApplied.meetingAttendance.updated} · Notices: +
+              {applyState.result.extendedApplied.notices.created}/~
+              {applyState.result.extendedApplied.notices.updated} · Events: +
+              {applyState.result.extendedApplied.specialEvents.created}/~
+              {applyState.result.extendedApplied.specialEvents.updated} · Talks: +
+              {applyState.result.extendedApplied.publicTalks.created}/~
+              {applyState.result.extendedApplied.publicTalks.updated} · Territories: +
+              {applyState.result.extendedApplied.territories.created}/~
+              {applyState.result.extendedApplied.territories.updated} · Field service: +
+              {applyState.result.extendedApplied.fieldServiceArrangements.created}/~
+              {applyState.result.extendedApplied.fieldServiceArrangements.updated} · Group visits: +
+              {applyState.result.extendedApplied.groupVisits.created}/~
+              {applyState.result.extendedApplied.groupVisits.updated}.
+            </p>
+          )}
           {applyState.result.devicesSkippedRevoked > 0 && (
             <p className="eyebrow-note">
               {applyState.result.devicesSkippedRevoked} previously revoked device(s) were skipped
