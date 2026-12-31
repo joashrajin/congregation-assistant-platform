@@ -142,6 +142,7 @@ export const mobile_devices = table(
   {
     deviceUid: f.text().min(8).max(64).unique(),
     participantId: f.ref(participants),
+    pairingGrantId: f.ref(mobile_pairing_grants).optional(),
     mode: f.select(["participant", "admin"]),
     platform: f.select(["android", "web"]),
     deviceName: f.text().min(1).max(120),
@@ -162,7 +163,8 @@ export const mobile_devices = table(
   },
 )
   .index(["participantId"])
-  .index(["inboxVersionTokenHash"]);
+  .index(["inboxVersionTokenHash"])
+  .index(["pairingGrantId"], { unique: true });
 
 export const mobile_request_nonces = table(
   {
