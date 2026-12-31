@@ -232,13 +232,15 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
         };
       }
 
-      const partNumber = partObj.partNumber;
-      if (
-        typeof partNumber !== "number" ||
-        !Number.isInteger(partNumber) ||
-        partNumber < 0 ||
-        partNumber > 999
-      ) {
+      const partNumberProp = partObj.partNumber;
+      if (typeof partNumberProp !== "number") {
+        return {
+          ok: false,
+          error: `${partCtx}: "partNumber" must be an integer between 0 and 999.`,
+        };
+      }
+      const partNumber = partNumberProp as number;
+      if (!Number.isInteger(partNumber) || partNumber < 0 || partNumber > 999) {
         return {
           ok: false,
           error: `${partCtx}: "partNumber" must be an integer between 0 and 999.`,
@@ -266,18 +268,20 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
       const durationProp = partObj.duration;
       let duration: number | null = null;
       if (durationProp !== undefined && durationProp !== null) {
-        if (
-          typeof durationProp !== "number" ||
-          !Number.isInteger(durationProp) ||
-          durationProp < 1 ||
-          durationProp > 180
-        ) {
+        if (typeof durationProp !== "number") {
           return {
             ok: false,
             error: `${partCtx}: "duration" must be an integer between 1 and 180 minutes.`,
           };
         }
-        duration = durationProp;
+        const durationNum = durationProp as number;
+        if (!Number.isInteger(durationNum) || durationNum < 1 || durationNum > 180) {
+          return {
+            ok: false,
+            error: `${partCtx}: "duration" must be an integer between 1 and 180 minutes.`,
+          };
+        }
+        duration = durationNum;
       }
 
       const partTypeRes = readOptionalTrimmedString(partObj.partType, 60, `${partCtx}: "partType"`);

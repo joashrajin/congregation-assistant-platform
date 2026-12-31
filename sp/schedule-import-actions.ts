@@ -157,7 +157,8 @@ export const previewScheduleImport = mutation(
 );
 
 export interface ApplyScheduleImportResult {
-  ok: true;
+  totalWeeks: number;
+  totalParts: number;
   weeksCreated: number;
   weeksUpdated: number;
   partsCreated: number;

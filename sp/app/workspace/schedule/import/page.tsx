@@ -6,6 +6,8 @@ import {
 import {
   applyScheduleImport,
   previewScheduleImport,
+  type ApplyScheduleImportResult,
+  type PreviewScheduleImportResult,
 } from "../../../../schedule-import-actions";
 
 export const access = "admin";
@@ -38,6 +40,12 @@ const EXAMPLE_PAYLOAD = `{
 export default function WorkspaceScheduleImportPage(_props: PageProps) {
   const previewState = useFormState(previewScheduleImport);
   const applyState = useFormState(applyScheduleImport);
+  const previewResult = previewState.result
+    ? (previewState.result as PreviewScheduleImportResult)
+    : null;
+  const applyResult = applyState.result
+    ? (applyState.result as ApplyScheduleImportResult)
+    : null;
 
   const applyJsonDefault =
     applyState.values.scheduleJson ?? previewState.values.scheduleJson ?? "";
@@ -68,13 +76,13 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
         </p>
       </div>
 
-      {previewState.error && (
+      {previewState.error ? (
         <div className="notice notice-error" role="alert">
           <p>{previewState.error.message}</p>
         </div>
-      )}
+      ) : null}
 
-      {previewState.result && (
+      {previewResult ? (
         <section className="card card-highlight" role="status">
           <h3>Dry-run preview</h3>
           <p className="eyebrow-note">
@@ -83,19 +91,19 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
           <div className="stat-grid">
             <div className="stat-card">
               <span className="stat-label">Weeks to create</span>
-              <span className="stat-value">+{previewState.result.weeksToCreate}</span>
+              <span className="stat-value">+{previewResult.weeksToCreate}</span>
             </div>
             <div className="stat-card">
               <span className="stat-label">Weeks to update</span>
-              <span className="stat-value">~{previewState.result.weeksToUpdate}</span>
+              <span className="stat-value">~{previewResult.weeksToUpdate}</span>
             </div>
             <div className="stat-card">
               <span className="stat-label">Parts to create</span>
-              <span className="stat-value">+{previewState.result.partsToCreate}</span>
+              <span className="stat-value">+{previewResult.partsToCreate}</span>
             </div>
             <div className="stat-card">
               <span className="stat-label">Parts to update</span>
-              <span className="stat-value">~{previewState.result.partsToUpdate}</span>
+              <span className="stat-value">~{previewResult.partsToUpdate}</span>
             </div>
           </div>
 
@@ -111,7 +119,7 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
                 </tr>
               </thead>
               <tbody>
-                {previewState.result.weeks.map((week) => (
+                {previewResult.weeks.map((week) => (
                   <tr key={week.weekUid}>
                     <td>
                       <span
@@ -134,23 +142,23 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
             </table>
           </div>
         </section>
-      )}
+      ) : null}
 
-      {applyState.error && (
+      {applyState.error ? (
         <div className="notice notice-error" role="alert">
           <p>{applyState.error.message}</p>
         </div>
-      )}
+      ) : null}
 
-      {applyState.result && (
+      {applyResult ? (
         <section className="notice notice-ok" role="status">
           <p>
-            <strong>Schedule import complete.</strong> Weeks: +{applyState.result.weeksCreated} / ~
-            {applyState.result.weeksUpdated} · Parts: +{applyState.result.partsCreated} / ~
-            {applyState.result.partsUpdated}.
+            <strong>Schedule import complete.</strong> Weeks: +{applyResult.weeksCreated} / ~
+            {applyResult.weeksUpdated} · Parts: +{applyResult.partsCreated} / ~
+            {applyResult.partsUpdated}.
           </p>
         </section>
-      )}
+      ) : null}
 
       <section className="section">
         <h2>1. Preview schedule JSON (dry run)</h2>
