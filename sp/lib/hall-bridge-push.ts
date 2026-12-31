@@ -8,6 +8,7 @@ import {
   type BridgeCardPayload,
   type BridgeDutyPayload,
 } from "./hall-bridge";
+import { isValidOutboundHttpsUrl, safeOutboundFetch } from "./outbound-http";
 
 export function extractBridgePath(baseUrl: string, subPath: string): string {
   const cleanBase = baseUrl.trim().replace(/\/+$/, "");
@@ -84,7 +85,11 @@ export async function pushBridgeChangesToPeers(
     const peer = peers[i];
     if (!peer || peer.revokedAt) continue;
     const baseUrl = (peer.baseUrl ?? "").trim().replace(/\/+$/, "");
-    if (!baseUrl.startsWith("https://")) continue;
+    if (baseUrl === "") continue;
+    if (!isValidOutboundHttpsUrl(baseUrl)) {
+      failures.push(`${peer.peerId}: invalid outbound URL`);
+      continue;
+    }
 
     try {
       const secret = decryptFn(
@@ -100,7 +105,7 @@ export async function pushBridgeChangesToPeers(
         pathAndQuery,
         rawBody,
       });
-      const response = await fetch(`${baseUrl}/sync/push`, {
+      const response = await safeOutboundFetch(`${baseUrl}/sync/push`, {
         method: "POST",
         headers,
         body: rawBody,

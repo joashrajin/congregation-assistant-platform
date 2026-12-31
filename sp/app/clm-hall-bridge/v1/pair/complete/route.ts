@@ -9,6 +9,7 @@ import {
 } from "../../../../../lib/hall-bridge";
 import { bridgeError, bridgeJson } from "../../../../../lib/hall-bridge-http";
 import { parseJsonObject } from "../../../../../lib/mobile-http";
+import { isValidOutboundHttpsUrl } from "../../../../../lib/outbound-http";
 
 export const access = "anyone";
 
@@ -42,8 +43,12 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return bridgeError(400, "invalid_request", "Valid pairing token, partnerPeerId, and partnerName are required.");
   }
 
-  if (partnerBaseUrl !== "" && !partnerBaseUrl.startsWith("https://")) {
-    return bridgeError(400, "invalid_request", "partnerBaseUrl must use https://.");
+  if (partnerBaseUrl !== "" && !isValidOutboundHttpsUrl(partnerBaseUrl)) {
+    return bridgeError(
+      400,
+      "invalid_request",
+      "partnerBaseUrl must be a public https:// URL on port 443.",
+    );
   }
 
   const tokenHash = hashBridgePairingToken(rawToken, tokenKey);

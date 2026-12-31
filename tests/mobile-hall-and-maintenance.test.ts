@@ -5,6 +5,8 @@ import { transformWithOxc } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptEnvelope } from "../sp/lib/crypto";
 import { verifyBridgeSignature } from "../sp/lib/hall-bridge";
+import { setOutboundDnsResolver } from "../sp/lib/outbound-http";
+import { resolveNodeDnsRecords } from "./setup-outbound-dns";
 import {
   applyBridgeBatchToDb,
   pushBridgeChangesToPeers,
@@ -267,6 +269,7 @@ describe("mobile hall duties & maintenance parity", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    setOutboundDnsResolver(resolveNodeDnsRecords);
     if (originalDataKey === undefined) delete process.env.CLM_DATA_KEY;
     else process.env.CLM_DATA_KEY = originalDataKey;
     if (originalTokenKey === undefined) delete process.env.CLM_TOKEN_KEY;
@@ -1385,6 +1388,7 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(pullApply.conflicts).toHaveLength(0);
 
     // pushBridgeChangesToPeers signs requests properly and treats 409 as delivered, 500 as throw
+    setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const fetchCalls: { url: string; headers: Record<string, string>; body: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { headers?: Record<string, string>; body?: string }) => {
       fetchCalls.push({ url, headers: init?.headers ?? {}, body: init?.body ?? "" });
