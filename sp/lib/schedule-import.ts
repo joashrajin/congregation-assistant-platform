@@ -197,8 +197,9 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
 
     const bibleReadingRes = readOptionalTrimmedString(weekObj.bibleReading, 120, `${weekCtx}: "bibleReading"`);
     if (!bibleReadingRes.ok) {
-      return bibleReadingRes;
+      return { ok: false, error: bibleReadingRes.error ?? `${weekCtx}: invalid "bibleReading".` };
     }
+    const bibleReading = bibleReadingRes.value ?? null;
 
     const partsProp = weekObj.parts;
     if (!Array.isArray(partsProp)) {
@@ -281,7 +282,7 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
 
       const partTypeRes = readOptionalTrimmedString(partObj.partType, 60, `${partCtx}: "partType"`);
       if (!partTypeRes.ok) {
-        return partTypeRes;
+        return { ok: false, error: partTypeRes.error ?? `${partCtx}: invalid "partType".` };
       }
       const partType = partTypeRes.value ?? "standard";
 
@@ -309,7 +310,7 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
       meetingDate,
       weekendDate,
       scheduleMonth,
-      bibleReading: bibleReadingRes.value,
+      bibleReading,
       parts,
     });
   }
