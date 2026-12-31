@@ -7,7 +7,7 @@ This repository holds **Congregation Assistant Platform**, built with **SpacePre
 Every change must pass all five local checks before commit, in the same dependency-safe order run by CI (`.github/workflows/ci.yml`):
 
 1. `npm run wp:build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/` and generates gitignored `sp/_generated/*.d.ts` and `sp/_generated/types/**/*.d.ts` required by TypeScript on clean checkouts)
-2. `npm run typecheck` (`spacepress build && tsc --noEmit` — safe standalone; generates declarations before type-checking)
+2. `npm run typecheck` (`tsc --noEmit` — run after `npm run wp:build` on clean checkouts)
 3. `npm run check` (`spacepress check`)
 4. `npm test` (Vitest unit tests)
 5. `npm run sf:check` (`sf check --api-url https://api.spacefast.com` — verifies Spacefast deployment readiness; requires outbound HTTPS access to `api.spacefast.com`)

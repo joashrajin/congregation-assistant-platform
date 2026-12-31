@@ -8,7 +8,7 @@
     "check": "spacepress check",
     "wp:build": "spacepress build",
     "sf:check": "sf check --api-url https://api.spacefast.com",
-    "typecheck": "spacepress build && tsc --noEmit",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
