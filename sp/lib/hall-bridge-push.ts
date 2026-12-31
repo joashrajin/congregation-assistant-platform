@@ -50,6 +50,20 @@ export function buildSignedBridgeHeaders(params: {
   };
 }
 
+const PEER_PUSH_BATCH_SIZE = 5;
+const PEER_FETCH_TIMEOUT_MS = 10_000;
+
+interface ActivePushPeer {
+  peerId: string;
+  baseUrl: string;
+  secretEncrypted: string;
+}
+
+type PeerPushOutcome =
+  | { status: "pushed" }
+  | { status: "conflict" }
+  | { status: "failed"; error: string };
+
 export async function pushBridgeChangesToPeers(
   db: SystemDb,
   dataKey: Buffer,
@@ -68,6 +82,19 @@ export async function pushBridgeChangesToPeers(
     limit: 20,
   });
 
+  const activePeers: ActivePushPeer[] = [];
+  for (let i = 0; i < peers.length; i += 1) {
+    const peer = peers[i];
+    if (!peer || peer.revokedAt) continue;
+    const baseUrl = (peer.baseUrl ?? "").trim().replace(/\/+$/, "");
+    if (!baseUrl.startsWith("https://")) continue;
+    activePeers.push({
+      peerId: peer.peerId,
+      baseUrl,
+      secretEncrypted: peer.secretEncrypted,
+    });
+  }
+
   const rawBody = JSON.stringify({
     hallUid: payload.hallUid,
     hallDuties: payload.hallDuties ?? [],
@@ -80,41 +107,60 @@ export async function pushBridgeChangesToPeers(
   let conflicts = 0;
   const failures: string[] = [];
 
-  for (let i = 0; i < peers.length; i += 1) {
-    const peer = peers[i];
-    if (!peer || peer.revokedAt) continue;
-    const baseUrl = (peer.baseUrl ?? "").trim().replace(/\/+$/, "");
-    if (!baseUrl.startsWith("https://")) continue;
+  for (let offset = 0; offset < activePeers.length; offset += PEER_PUSH_BATCH_SIZE) {
+    const batch = activePeers.slice(offset, offset + PEER_PUSH_BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map(async (peer): Promise<PeerPushOutcome> => {
+        try {
+          const secret = decryptFn(
+            peer.secretEncrypted,
+            { purpose: BRIDGE_SECRET_PURPOSE, recordId: peer.peerId },
+            dataKey,
+          );
+          const pathAndQuery = extractBridgePath(peer.baseUrl, "/sync/push");
+          const headers = buildSignedBridgeHeaders({
+            secret,
+            peerId: localPeerId,
+            method: "POST",
+            pathAndQuery,
+            rawBody,
+          });
+          const response = await fetch(`${peer.baseUrl}/sync/push`, {
+            method: "POST",
+            headers,
+            body: rawBody,
+            signal: AbortSignal.timeout(PEER_FETCH_TIMEOUT_MS),
+          });
+          if (response.status === 409) {
+            return { status: "conflict" };
+          }
+          if (!response.ok) {
+            return { status: "failed", error: `${peer.peerId}: HTTP ${response.status}` };
+          }
+          return { status: "pushed" };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "network error";
+          return { status: "failed", error: `${peer.peerId}: ${msg}` };
+        }
+      }),
+    );
 
-    try {
-      const secret = decryptFn(
-        peer.secretEncrypted,
-        { purpose: BRIDGE_SECRET_PURPOSE, recordId: peer.peerId },
-        dataKey,
-      );
-      const pathAndQuery = extractBridgePath(baseUrl, "/sync/push");
-      const headers = buildSignedBridgeHeaders({
-        secret,
-        peerId: localPeerId,
-        method: "POST",
-        pathAndQuery,
-        rawBody,
-      });
-      const response = await fetch(`${baseUrl}/sync/push`, {
-        method: "POST",
-        headers,
-        body: rawBody,
-      });
-      if (response.status === 409) {
-        conflicts += 1;
-      } else if (!response.ok) {
-        failures.push(`${peer.peerId}: HTTP ${response.status}`);
+    for (let j = 0; j < results.length; j += 1) {
+      const result = results[j];
+      const peer = batch[j];
+      if (!result || !peer) continue;
+      if (result.status === "fulfilled") {
+        const outcome = result.value;
+        if (outcome.status === "conflict") {
+          conflicts += 1;
+        } else if (outcome.status === "pushed") {
+          pushed += 1;
+        } else {
+          failures.push(outcome.error);
+        }
       } else {
-        pushed += 1;
+        failures.push(`${peer.peerId}: network error`);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "network error";
-      failures.push(`${peer.peerId}: ${msg}`);
     }
   }
 

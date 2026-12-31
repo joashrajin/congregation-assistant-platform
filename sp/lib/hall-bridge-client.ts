@@ -544,6 +544,7 @@ export async function pullChangesFromHost(
   const response = await fetch(targetUrl, {
     method: "GET",
     headers,
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
     throw new Error(`Bridge sync failed with HTTP ${response.status}.`);

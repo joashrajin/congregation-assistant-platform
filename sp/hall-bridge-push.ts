@@ -32,10 +32,53 @@ export const hallBridgePushJob = job(
       return;
     }
 
-    const settingsRows = await db.workspace_settings.list({
-      where: { singletonKey: "default" },
-      limit: 1,
-    });
+    const dutyKey = (input.dutyKey ?? "").trim();
+    const bridgeCardId = (input.bridgeCardId ?? "").trim();
+    const bridgeAssignmentId = (input.bridgeAssignmentId ?? "").trim();
+    if (dutyKey === "" && bridgeCardId === "" && bridgeAssignmentId === "") {
+      return;
+    }
+
+    const loadDuty = async (): Promise<BridgeDutyPayload | null> => {
+      if (dutyKey === "") return null;
+      const rows = await db.hall_bridge_duties.list({
+        where: { dutyKey },
+        limit: 1,
+      });
+      const row = rows[0];
+      return row ? serializeDutyRow(row) : null;
+    };
+
+    const loadCard = async (): Promise<BridgeCardPayload | null> => {
+      if (bridgeCardId === "") return null;
+      const rows = await db.hall_bridge_cards.list({
+        where: { bridgeCardId },
+        limit: 1,
+      });
+      const row = rows[0];
+      return row ? serializeCardRow(row) : null;
+    };
+
+    const loadAssignment = async (): Promise<BridgeAssignmentPayload | null> => {
+      if (bridgeAssignmentId === "") return null;
+      const rows = await db.hall_bridge_assignments.list({
+        where: { bridgeAssignmentId },
+        limit: 1,
+      });
+      const row = rows[0];
+      return row ? serializeAssignmentRow(row) : null;
+    };
+
+    const [settingsRows, dutyPayload, cardPayload, assignmentPayload] = await Promise.all([
+      db.workspace_settings.list({
+        where: { singletonKey: "default" },
+        limit: 1,
+      }),
+      loadDuty(),
+      loadCard(),
+      loadAssignment(),
+    ]);
+
     const settings = settingsRows[0];
     const localPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
 
@@ -43,40 +86,14 @@ export const hallBridgePushJob = job(
     const maintenanceCards: BridgeCardPayload[] = [];
     const maintenanceAssignments: BridgeAssignmentPayload[] = [];
 
-    const dutyKey = (input.dutyKey ?? "").trim();
-    if (dutyKey !== "") {
-      const rows = await db.hall_bridge_duties.list({
-        where: { dutyKey },
-        limit: 1,
-      });
-      const row = rows[0];
-      if (row) {
-        hallDuties.push(serializeDutyRow(row));
-      }
+    if (dutyPayload) {
+      hallDuties.push(dutyPayload);
     }
-
-    const bridgeCardId = (input.bridgeCardId ?? "").trim();
-    if (bridgeCardId !== "") {
-      const rows = await db.hall_bridge_cards.list({
-        where: { bridgeCardId },
-        limit: 1,
-      });
-      const row = rows[0];
-      if (row) {
-        maintenanceCards.push(serializeCardRow(row));
-      }
+    if (cardPayload) {
+      maintenanceCards.push(cardPayload);
     }
-
-    const bridgeAssignmentId = (input.bridgeAssignmentId ?? "").trim();
-    if (bridgeAssignmentId !== "") {
-      const rows = await db.hall_bridge_assignments.list({
-        where: { bridgeAssignmentId },
-        limit: 1,
-      });
-      const row = rows[0];
-      if (row) {
-        maintenanceAssignments.push(serializeAssignmentRow(row));
-      }
+    if (assignmentPayload) {
+      maintenanceAssignments.push(assignmentPayload);
     }
 
     if (
