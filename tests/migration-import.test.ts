@@ -78,6 +78,7 @@ function makeFakeDb(seed?: {
   meeting_parts?: Row[];
   mobile_devices?: Row[];
   mobile_request_nonces?: Row[];
+  hall_bridge_cards?: Row[];
   audit_events?: Row[];
 }) {
   return {
@@ -88,6 +89,7 @@ function makeFakeDb(seed?: {
       meeting_parts: new InMemoryTable(seed?.meeting_parts ?? []),
       mobile_devices: new InMemoryTable(seed?.mobile_devices ?? []),
       mobile_request_nonces: new InMemoryTable(seed?.mobile_request_nonces ?? []),
+      hall_bridge_cards: new InMemoryTable(seed?.hall_bridge_cards ?? []),
       audit_events: new InMemoryTable(seed?.audit_events ?? []),
     },
   };
