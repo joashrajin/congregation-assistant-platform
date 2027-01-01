@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   findParticipantById,
-  findParticipantDisplayName,
   indexParticipantsById,
   lookupParticipantById,
   lookupParticipantDisplayName,
@@ -14,23 +13,20 @@ describe("participant lookup helpers", () => {
     { id: 3, participantUid: "p-3", displayName: "Mark Example" },
   ];
 
-  it("finds a matching participant row and display name by ID", () => {
+  it("finds a matching participant row by ID", () => {
     expect(findParticipantById(participants, 2)).toEqual({
       id: 2,
       participantUid: "p-2",
       displayName: "Sarah Example",
     });
-    expect(findParticipantDisplayName(participants, 2)).toBe("Sarah Example");
   });
 
   it("returns null when the participant ID is missing", () => {
     expect(findParticipantById(participants, 99)).toBeNull();
-    expect(findParticipantDisplayName(participants, 99)).toBeNull();
   });
 
   it("returns null safely for empty participant arrays", () => {
     expect(findParticipantById([], 1)).toBeNull();
-    expect(findParticipantDisplayName([], 1)).toBeNull();
   });
 
   it("preserves first-match order when duplicate IDs appear", () => {
@@ -44,7 +40,6 @@ describe("participant lookup helpers", () => {
       participantUid: "p-7-first",
       displayName: "First Match",
     });
-    expect(findParticipantDisplayName(withDuplicates, 7)).toBe("First Match");
   });
 
   it("supports O(1) indexed participant lookups for matched, missing, and empty inputs", () => {

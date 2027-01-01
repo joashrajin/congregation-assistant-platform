@@ -36,11 +36,3 @@ export function findParticipantById(
   }
   return null;
 }
-
-export function findParticipantDisplayName(
-  participants: readonly ParticipantRecord[],
-  participantId: number,
-): string | null {
-  const participant = findParticipantById(participants, participantId);
-  return participant ? participant.displayName : null;
-}
