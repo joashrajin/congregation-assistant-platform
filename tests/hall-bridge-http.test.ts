@@ -110,17 +110,20 @@ function makeNonceMockDb(initial: {
   nonces?: BridgeNonceRow[];
   onNonceCreate?: (data: { peerId: string; nonceHash: string; expiresAt: string }) => void;
   onNonceList?: () => void;
-  onNoncePurge?: (id: number) => void;
+  onNoncePurge?: (id: number) => void | Promise<void>;
 }) {
   const peers = (initial.peers ?? []).map((p) => ({ ...p }));
   const nonces = (initial.nonces ?? []).map((n) => ({ ...n }));
   let nextNonceId = nonces.reduce((max, n) => Math.max(max, n.id), 0) + 1;
 
   const ops: string[] = [];
+  const nonceListOpts: Array<Record<string, unknown> | undefined> = [];
   let nonceListCalls = 0;
   let nonceCreateCalls = 0;
   let nonceDeleteCalls = 0;
   let noncePurgeCalls = 0;
+  let inFlightNoncePurges = 0;
+  let maxInFlightNoncePurges = 0;
 
   const db = {
     system: {
@@ -141,9 +144,11 @@ function makeNonceMockDb(initial: {
         list: async (opts?: {
           where?: { peerId?: string; nonceHash?: string; expiresAt?: { lt?: string } };
           limit?: number;
+          columns?: { id?: boolean };
         }) => {
           ops.push("hall_bridge_nonces.list");
           nonceListCalls += 1;
+          nonceListOpts.push(opts);
           if (initial.onNonceList) {
             initial.onNonceList();
           }
@@ -161,7 +166,7 @@ function makeNonceMockDb(initial: {
           if (typeof opts?.limit === "number") {
             rows = rows.slice(0, opts.limit);
           }
-          return rows.map((n) => ({ ...n }));
+          return opts?.columns?.id ? rows.map((n) => ({ id: n.id })) : rows.map((n) => ({ ...n }));
         },
         create: async (data: { peerId: string; nonceHash: string; expiresAt: string }) => {
           ops.push("hall_bridge_nonces.create");
@@ -200,15 +205,23 @@ function makeNonceMockDb(initial: {
         purge: async (id: number) => {
           ops.push("hall_bridge_nonces.purge");
           noncePurgeCalls += 1;
-          if (initial.onNoncePurge) {
-            initial.onNoncePurge(id);
+          inFlightNoncePurges += 1;
+          if (inFlightNoncePurges > maxInFlightNoncePurges) {
+            maxInFlightNoncePurges = inFlightNoncePurges;
           }
-          const idx = nonces.findIndex((n) => n.id === id);
-          if (idx === -1) {
-            throw new MockHttpError(404, "not_found", "Nonce not found");
+          try {
+            if (initial.onNoncePurge) {
+              await initial.onNoncePurge(id);
+            }
+            const idx = nonces.findIndex((n) => n.id === id);
+            if (idx === -1) {
+              throw new MockHttpError(404, "not_found", "Nonce not found");
+            }
+            const [removed] = nonces.splice(idx, 1);
+            return removed;
+          } finally {
+            inFlightNoncePurges -= 1;
           }
-          const [removed] = nonces.splice(idx, 1);
-          return removed;
         },
       },
     },
@@ -219,10 +232,12 @@ function makeNonceMockDb(initial: {
     peers,
     nonces,
     ops,
+    nonceListOpts,
     getNonceListCalls: () => nonceListCalls,
     getNonceCreateCalls: () => nonceCreateCalls,
     getNonceDeleteCalls: () => nonceDeleteCalls,
     getNoncePurgeCalls: () => noncePurgeCalls,
+    getMaxInFlightNoncePurges: () => maxInFlightNoncePurges,
   };
 }
 
@@ -435,6 +450,11 @@ describe("authenticateBridgeRequest single-query nonce insert and lazy pruning",
     const purgedCount = await pruneExpiredBridgeNonces(mock.db, nowIso);
 
     expect(purgedCount).toBe(BRIDGE_NONCE_PRUNE_BATCH_SIZE);
+    expect(mock.nonceListOpts[0]).toEqual({
+      where: { expiresAt: { lt: nowIso } },
+      limit: BRIDGE_NONCE_PRUNE_BATCH_SIZE,
+      columns: { id: true },
+    });
     expect(mock.getNoncePurgeCalls()).toBe(20);
     expect(mock.getNonceDeleteCalls()).toBe(0);
     // 5 expired + 5 fresh remain
@@ -446,6 +466,68 @@ describe("authenticateBridgeRequest single-query nonce insert and lazy pruning",
     expect(secondPurged).toBe(5);
     expect(mock.nonces).toHaveLength(5);
     expect(mock.nonces.every((n) => n.expiresAt >= nowIso)).toBe(true);
+  });
+
+  it("skips purge waves and returns 0 when no bridge nonces are expired", async () => {
+    const nowIso = "2026-12-30T18:00:00.000Z";
+    const mock = makeNonceMockDb({
+      nonces: [
+        {
+          id: 1,
+          peerId: "lakeside-south",
+          nonceHash: "a".repeat(64),
+          expiresAt: "2026-12-30T19:00:00.000Z",
+        },
+      ],
+    });
+
+    const purgedCount = await pruneExpiredBridgeNonces(mock.db, nowIso);
+    expect(purgedCount).toBe(0);
+    expect(mock.nonceListOpts).toEqual([
+      {
+        where: { expiresAt: { lt: nowIso } },
+        limit: BRIDGE_NONCE_PRUNE_BATCH_SIZE,
+        columns: { id: true },
+      },
+    ]);
+    expect(mock.getNonceListCalls()).toBe(1);
+    expect(mock.getNoncePurgeCalls()).toBe(0);
+  });
+
+  it("runs a 20-row bridge nonce prune batch with concurrent in-flight purges capped at 5", async () => {
+    const nowIso = "2026-12-30T18:00:00.000Z";
+    const seedNonces: BridgeNonceRow[] = [];
+    for (let i = 1; i <= 20; i += 1) {
+      seedNonces.push({
+        id: i,
+        peerId: "lakeside-south",
+        nonceHash: `expired_${i}`.padEnd(64, "0"),
+        expiresAt: "2026-12-30T17:00:00.000Z",
+      });
+    }
+
+    const waveStarts: number[] = [];
+    let currentInFlight = 0;
+    const mock = makeNonceMockDb({
+      nonces: seedNonces,
+      onNoncePurge: async () => {
+        if (currentInFlight === 0) {
+          waveStarts.push(1);
+        } else {
+          waveStarts[waveStarts.length - 1] = (waveStarts[waveStarts.length - 1] ?? 0) + 1;
+        }
+        currentInFlight += 1;
+        await Promise.resolve();
+        currentInFlight -= 1;
+      },
+    });
+
+    const purgedCount = await pruneExpiredBridgeNonces(mock.db, nowIso);
+    expect(purgedCount).toBe(20);
+    expect(mock.getNonceListCalls()).toBe(1);
+    expect(mock.getNoncePurgeCalls()).toBe(20);
+    expect(mock.getMaxInFlightNoncePurges()).toBe(5);
+    expect(waveStarts).toEqual([5, 5, 5, 5]);
   });
 
   it("ignores individual purge errors during concurrent cleanup and continues purging remaining rows", async () => {

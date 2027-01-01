@@ -29,6 +29,7 @@ export { MOBILE_SECURITY_HEADERS as BRIDGE_SECURITY_HEADERS } from "./mobile-htt
 
 export const BRIDGE_NONCE_PRUNE_BATCH_SIZE = 20;
 export const BRIDGE_NONCE_PRUNE_THRESHOLD = 26;
+const BRIDGE_NONCE_PRUNE_CONCURRENCY = 5;
 
 export function bridgeJson(status: number, payload: unknown): RouteResponse {
   return mobileJson(status, payload);
@@ -109,16 +110,25 @@ export async function pruneExpiredBridgeNonces(db: Db, nowIso: string): Promise<
   const expired = await db.system.hall_bridge_nonces.list({
     where: { expiresAt: { lt: nowIso } },
     limit: BRIDGE_NONCE_PRUNE_BATCH_SIZE,
+    columns: { id: true },
   });
+  if (expired.length === 0) {
+    return 0;
+  }
   let purged = 0;
-  for (let i = 0; i < expired.length; i += 1) {
-    const row = expired[i];
-    if (!row) continue;
-    try {
-      await db.system.hall_bridge_nonces.purge(row.id);
-      purged += 1;
-    } catch {
-      // Ignore individual purge failures (e.g. concurrent cleanup of the same row).
+  for (let offset = 0; offset < expired.length; offset += BRIDGE_NONCE_PRUNE_CONCURRENCY) {
+    const batch = expired.slice(offset, offset + BRIDGE_NONCE_PRUNE_CONCURRENCY);
+    const results = await Promise.allSettled(
+      batch.map(async (row) => {
+        await db.system.hall_bridge_nonces.purge(row.id);
+      }),
+    );
+    for (let i = 0; i < results.length; i += 1) {
+      const result = results[i];
+      if (!result) continue;
+      if (result.status === "fulfilled") {
+        purged += 1;
+      }
     }
   }
   return purged;

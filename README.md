@@ -65,7 +65,17 @@ See [`docs/SPACEPRESS-COMPILER-NOTES.md`](docs/SPACEPRESS-COMPILER-NOTES.md) for
 ## Dual-target deployment
 
 - **Spacefast:** Push to a GitHub-connected Space or run `npx sf publish --space <id> --wait --api-url https://api.spacefast.com`.
-- **Self-hosted WordPress:** Run `npm run wp:build` and deploy the generated plugins in `sp/dist/wp-content/plugins/` (WordPress 7.2+, PHP 8.5+, MySQL 8.0+ / MariaDB 10.11+ / SQLite 3.37+).
+- **Self-hosted WordPress (recommended — verified GitHub Releases):** Download the four plugin ZIP archives (`spacepress-app-congregation-assistant.zip`, `spacepress-runtime.zip`, `spacepress-admin.zip`, and `spacepress-identity.zip`) and `SHA256SUMS.txt` from the [latest GitHub Release](https://github.com/joashrajin/congregation-assistant-platform/releases/latest) (WordPress 7.2+, PHP 8.5+, MySQL 8.0+ / MariaDB 10.11+ / SQLite 3.37+). Verify checksums and GitHub build provenance attestations before installing:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+for file in spacepress-*.zip SHA256SUMS.txt; do
+  gh attestation verify "$file" --repo joashrajin/congregation-assistant-platform
+done
+```
+
+  Then install the four ZIPs into your WordPress site's `wp-content/plugins/` directory and activate them via `wp plugin activate --context=cli`.
+- **Self-hosted WordPress (optional fallback — build from source):** If you prefer to compile locally instead of using a GitHub Release bundle, run `npm run wp:build` and deploy the generated plugins from `sp/dist/wp-content/plugins/`.
 
 ## Next steps
 

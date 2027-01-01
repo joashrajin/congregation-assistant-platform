@@ -326,6 +326,9 @@ function makeMockDb(initial: {
   let deviceUpdateCalls = 0;
   let nonceDeleteCalls = 0;
   let noncePurgeCalls = 0;
+  let inFlightNoncePurges = 0;
+  let maxInFlightNoncePurges = 0;
+  const nonceListOpts: Array<Record<string, unknown> | undefined> = [];
 
   function recordOp<T>(label: string, fn: () => T): Promise<T> {
     if (!currentWave) {
@@ -373,8 +376,10 @@ function makeMockDb(initial: {
         list: (opts?: {
           where?: { deviceUid?: string; nonceHash?: string; expiresAt?: { lt?: string } };
           limit?: number;
+          columns?: { id?: boolean };
         }) =>
           recordOp("mobile_request_nonces.list", () => {
+            nonceListOpts.push(opts);
             if (initial.onNonceList) {
               initial.onNonceList();
             }
@@ -390,7 +395,8 @@ function makeMockDb(initial: {
               const cutoff = where.expiresAt.lt;
               rows = rows.filter((n) => n.expiresAt < cutoff);
             }
-            return opts?.limit !== undefined ? rows.slice(0, opts.limit) : rows;
+            const sliced = opts?.limit !== undefined ? rows.slice(0, opts.limit) : rows;
+            return opts?.columns?.id ? sliced.map((n) => ({ id: n.id })) : sliced;
           }),
         create: (data: { deviceUid: string; nonceHash: string; expiresAt: string }) =>
           recordOp("mobile_request_nonces.create", () => {
@@ -423,8 +429,12 @@ function makeMockDb(initial: {
             if (!row) throw new MockHttpError(404, "not_found", "Nonce not found");
             return { ...row };
           }),
-        purge: (id: number) =>
-          recordOp("mobile_request_nonces.purge", () => {
+        purge: (id: number) => {
+          inFlightNoncePurges += 1;
+          if (inFlightNoncePurges > maxInFlightNoncePurges) {
+            maxInFlightNoncePurges = inFlightNoncePurges;
+          }
+          return recordOp("mobile_request_nonces.purge", () => {
             noncePurgeCalls += 1;
             if (initial.onNoncePurge) {
               initial.onNoncePurge(id);
@@ -435,7 +445,10 @@ function makeMockDb(initial: {
             }
             const [removed] = nonces.splice(idx, 1);
             return removed;
-          }),
+          }).finally(() => {
+            inFlightNoncePurges -= 1;
+          });
+        },
       },
       participants: {
         get: (id: number) =>
@@ -473,9 +486,11 @@ function makeMockDb(initial: {
     nonces,
     auditEvents,
     waves,
+    nonceListOpts,
     getDeviceUpdateCalls: () => deviceUpdateCalls,
     getNonceDeleteCalls: () => nonceDeleteCalls,
     getNoncePurgeCalls: () => noncePurgeCalls,
+    getMaxInFlightNoncePurges: () => maxInFlightNoncePurges,
   };
 }
 
@@ -1046,6 +1061,11 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     const purgedCount = await pruneExpiredMobileNonces(mock.db, nowIso);
 
     expect(purgedCount).toBe(MOBILE_NONCE_PRUNE_BATCH_SIZE);
+    expect(mock.nonceListOpts[0]).toEqual({
+      where: { expiresAt: { lt: nowIso } },
+      limit: MOBILE_NONCE_PRUNE_BATCH_SIZE,
+      columns: { id: true },
+    });
     expect(mock.getNoncePurgeCalls()).toBe(20);
     expect(mock.getNonceDeleteCalls()).toBe(0);
     // 5 expired + 5 fresh remain
@@ -1057,6 +1077,94 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     expect(secondPurged).toBe(5);
     expect(mock.nonces).toHaveLength(5);
     expect(mock.nonces.every((n) => n.expiresAt >= nowIso)).toBe(true);
+  });
+
+  it("skips purge waves and returns 0 when no mobile nonces are expired", async () => {
+    const nowIso = "2026-12-29T18:00:00.000Z";
+    const mock = makeMockDb({
+      nonces: [
+        {
+          id: 1,
+          deviceUid: "dev_test_001",
+          nonceHash: "a".repeat(64),
+          expiresAt: "2026-12-29T19:00:00.000Z",
+        },
+      ],
+    });
+
+    const purgedCount = await pruneExpiredMobileNonces(mock.db, nowIso);
+    expect(purgedCount).toBe(0);
+    expect(mock.nonceListOpts).toEqual([
+      {
+        where: { expiresAt: { lt: nowIso } },
+        limit: MOBILE_NONCE_PRUNE_BATCH_SIZE,
+        columns: { id: true },
+      },
+    ]);
+    expect(mock.getNoncePurgeCalls()).toBe(0);
+    expect(mock.waves).toEqual([["mobile_request_nonces.list"]]);
+  });
+
+  it("ignores individual purge errors during concurrent cleanup and counts only fulfilled purges", async () => {
+    const nowIso = "2026-12-29T18:00:00.000Z";
+    const mock = makeMockDb({
+      nonces: [
+        {
+          id: 1,
+          deviceUid: "dev_test_001",
+          nonceHash: "a".repeat(64),
+          expiresAt: "2026-12-29T17:00:00.000Z",
+        },
+        {
+          id: 2,
+          deviceUid: "dev_test_001",
+          nonceHash: "b".repeat(64),
+          expiresAt: "2026-12-29T17:00:00.000Z",
+        },
+        {
+          id: 3,
+          deviceUid: "dev_test_001",
+          nonceHash: "c".repeat(64),
+          expiresAt: "2026-12-29T17:00:00.000Z",
+        },
+      ],
+      onNoncePurge: (id) => {
+        if (id === 2) {
+          throw new MockHttpError(404, "not_found", "Already purged by another worker");
+        }
+      },
+    });
+
+    const purgedCount = await pruneExpiredMobileNonces(mock.db, nowIso);
+    expect(purgedCount).toBe(2);
+    expect(mock.getNoncePurgeCalls()).toBe(3);
+    expect(mock.nonces.map((n) => n.id)).toEqual([2]);
+  });
+
+  it("runs a 20-row mobile nonce prune batch in 5 waves with in-flight purges capped at 5", async () => {
+    const nowIso = "2026-12-29T18:00:00.000Z";
+    const seedNonces: NonceRow[] = [];
+    for (let i = 1; i <= 20; i += 1) {
+      seedNonces.push({
+        id: i,
+        deviceUid: "dev_test_001",
+        nonceHash: `expired_${i}`.padEnd(32, "0"),
+        expiresAt: "2026-12-29T17:00:00.000Z",
+      });
+    }
+
+    const mock = makeMockDb({ nonces: seedNonces });
+    const purgedCount = await pruneExpiredMobileNonces(mock.db, nowIso);
+
+    expect(purgedCount).toBe(20);
+    expect(mock.getNoncePurgeCalls()).toBe(20);
+    expect(mock.getMaxInFlightNoncePurges()).toBe(5);
+    expect(mock.waves).toHaveLength(5);
+    expect(mock.waves[0]).toEqual(["mobile_request_nonces.list"]);
+    for (let w = 1; w <= 4; w += 1) {
+      expect(mock.waves[w]).toHaveLength(5);
+      expect(mock.waves[w]?.every((op) => op === "mobile_request_nonces.purge")).toBe(true);
+    }
   });
 
   it("runs lazy pruning when random roll < 10 and never fails authentication on prune errors", async () => {

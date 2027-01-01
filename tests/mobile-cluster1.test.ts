@@ -41,6 +41,7 @@ import {
   GET as getShepherding,
   PUT as putShepherding,
 } from "../sp/app/clm-mobile/v1/shepherding-calls/route";
+import { GET as getShepherdingOverview } from "../sp/app/clm-mobile/v1/shepherding-calls/overview/route";
 import { GET as getWitnessing } from "../sp/app/clm-mobile/v1/public-witnessing/route";
 import { POST as postBookShift } from "../sp/app/clm-mobile/v1/public-witnessing/shifts/[id]/book/route";
 import { POST as postCancelShift } from "../sp/app/clm-mobile/v1/public-witnessing/shifts/[id]/cancel/route";
@@ -88,22 +89,51 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     emergency_deletion_requests: [...(seed?.emergency_deletion_requests ?? [])],
   };
   let nextId = 1000;
+  const queryLog: { table: string; method: string; opts?: unknown }[] = [];
+
+  function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
+    if (!where) return true;
+    return Object.entries(where).every(([k, v]) => {
+      if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+        const ops = v as Record<string, unknown>;
+        if ("isNull" in ops && ops.isNull === true) {
+          return row[k] === null || row[k] === undefined;
+        }
+        if ("gte" in ops && typeof ops.gte === "string") {
+          return String(row[k] ?? "") >= ops.gte;
+        }
+      }
+      return row[k] === v;
+    });
+  }
+
+  function projectRow(row: Row, columns?: Record<string, boolean>): Row {
+    if (!columns) return row;
+    const pickedKeys = Object.entries(columns)
+      .filter(([, selected]) => selected === true)
+      .map(([key]) => key);
+    if (pickedKeys.length === 0) return row;
+    const out: Record<string, unknown> = {};
+    for (const key of pickedKeys) {
+      if (key in row) out[key] = row[key];
+    }
+    return out as Row;
+  }
+
   function makeTable(name: string) {
     return {
-      list: async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
-        const rows = (tables[name] ?? []).filter((r) => {
-          if (!opts?.where) return true;
-          return Object.entries(opts.where).every(([k, v]) => {
-            if (v !== null && typeof v === "object" && !Array.isArray(v)) {
-              const ops = v as Record<string, unknown>;
-              if ("gte" in ops && typeof ops.gte === "string") {
-                return String(r[k] ?? "") >= ops.gte;
-              }
-            }
-            return r[k] === v;
-          });
-        });
-        return rows.slice(0, opts?.limit ?? rows.length);
+      list: async (opts?: {
+        where?: Record<string, unknown>;
+        limit?: number;
+        columns?: Record<string, boolean>;
+      }) => {
+        queryLog.push({ table: name, method: "list", opts });
+        const rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
+        return rows.slice(0, opts?.limit ?? rows.length).map((r) => projectRow(r, opts?.columns));
+      },
+      count: async (opts?: { where?: Record<string, unknown> }) => {
+        queryLog.push({ table: name, method: "count", opts });
+        return (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where)).length;
       },
       get: async (id: number) => (tables[name] ?? []).find((r) => r.id === id) ?? null,
       create: async (data: Record<string, unknown>) => {
@@ -127,7 +157,11 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
       },
     };
   }
-  return { tables, system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }) };
+  return {
+    tables,
+    queryLog,
+    system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }),
+  };
 }
 
 function parseBody(res: unknown) {
@@ -822,5 +856,233 @@ describe("Cluster 1 mobile parity modules", () => {
       ctx,
     );
     expect(failClosed.status).toBe(503);
+  });
+
+  it("uses count queries, column projections, and permission gating on admin overview", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    const tokenKeyBuf = Buffer.from(process.env.CLM_TOKEN_KEY!, "hex");
+    const elderKeys = makeKeypair();
+    const elderToken = randomBytes(24).toString("base64url");
+    db.tables.participants.push({
+      id: 3,
+      participantUid: "part-elder",
+      displayName: "Jordan Elder",
+      roleKind: "elder",
+      active: true,
+      privacyNoticeRevisionAck: 0,
+    });
+    db.tables.mobile_devices.push({
+      id: 12,
+      deviceUid: "dev-elder",
+      participantId: 3,
+      mode: "participant",
+      platform: "android",
+      scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+      publicKeySpkiB64: elderKeys.spkiB64,
+      accessTokenHash: hashMobileSecret("mobile.access", elderToken, tokenKeyBuf),
+      accessExpiresAt: "2099-01-01T00:00:00.000Z",
+      refreshExpiresAt: "2099-01-01T00:00:00.000Z",
+      revokedAt: null,
+    });
+    const elder = { deviceId: "dev-elder", token: elderToken, privateKey: elderKeys.privateKey };
+
+    // Seed rows including >100 turned-off notices and large text blobs on special_events/notices
+    db.tables.assignment_notices.push(
+      { id: 101, status: "open", reason: "x".repeat(1000) },
+      { id: 102, status: "open", reason: "y".repeat(1000) },
+      { id: 103, status: "handled", reason: "done" },
+    );
+    db.tables.notice_proposals.push(
+      { id: 201, status: "waiting", body: "b".repeat(4000) },
+      { id: 202, status: "approved", body: "old" },
+    );
+    db.tables.auxiliary_pioneer_applications.push(
+      { id: 301, status: "open" },
+      { id: 302, status: "open" },
+      { id: 303, status: "approved" },
+    );
+    db.tables.territory_requests.push(
+      { id: 401, status: "open", note: "n".repeat(500) },
+      { id: 402, status: "closed", note: "done" },
+    );
+    db.tables.emergency_deletion_requests.push(
+      { id: 501, status: "open", reason: "r".repeat(500) },
+      { id: 502, status: "open", reason: "r".repeat(500) },
+      { id: 503, status: "resolved", reason: "done" },
+    );
+    for (let i = 0; i < 105; i += 1) {
+      db.tables.notices.push({
+        id: 600 + i,
+        noticeUid: `notice-off-${i}`,
+        body: "z".repeat(4000),
+        turnedOffAt: "2026-01-01T00:00:00.000Z",
+      });
+    }
+    db.tables.notices.push(
+      { id: 801, noticeUid: "notice-active-1", body: "a".repeat(4000), turnedOffAt: null },
+      { id: 802, noticeUid: "notice-active-2", body: "a".repeat(4000), turnedOffAt: undefined },
+    );
+    db.tables.special_events.push(
+      {
+        id: 901,
+        eventUid: "ev-upcoming",
+        eventType: "assembly",
+        label: "Circuit Assembly",
+        startDate: "2099-05-01",
+        endDate: "2099-05-02",
+        notes: "Large notes ".repeat(150),
+        publicTalkTitle: "Long talk title ".repeat(20),
+      },
+      {
+        id: 902,
+        eventUid: "ev-past",
+        eventType: "other",
+        label: "Past Event",
+        startDate: "2020-01-01",
+        endDate: "2020-01-02",
+        notes: "Past notes",
+      },
+    );
+
+    const ctx = { db } as never;
+
+    // 1. Coordinator gets all counts via count() and projected special_events.list()
+    db.queryLog.length = 0;
+    const coordRes = await getAdminOverview(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/overview/admin", ...coord }) as never,
+      ctx,
+    );
+    expect(coordRes.status).toBe(200);
+    const coordBody = parseBody(coordRes);
+    expect(coordBody.counts).toEqual({
+      publisherRequests: 2,
+      noticeProposals: 1,
+      auxiliaryPioneerApplications: 2,
+      territoryRequests: 1,
+      emergencyDeletionRequests: 2,
+      activeNotices: 2,
+      upcomingEvents: 1,
+    });
+    expect(coordBody.upcomingEvents).toEqual([
+      {
+        id: "ev-upcoming",
+        type: "assembly",
+        label: "Circuit Assembly",
+        startDate: "2099-05-01",
+        endDate: "2099-05-02",
+      },
+    ]);
+    expect(coordBody.capabilities).toEqual({
+      canDecideAuxiliaryPioneer: true,
+      canDecideNoticeProposals: true,
+      canManageEmergency: true,
+    });
+
+    const coordQueries = db.queryLog.filter(
+      (q) => !["mobile_devices", "mobile_request_nonces", "participants"].includes(q.table),
+    );
+    expect(
+      coordQueries
+        .filter((q) => q.method === "count")
+        .map((q) => q.table)
+        .sort(),
+    ).toEqual([
+      "assignment_notices",
+      "auxiliary_pioneer_applications",
+      "emergency_deletion_requests",
+      "notice_proposals",
+      "notices",
+      "territory_requests",
+    ]);
+    expect(coordQueries.find((q) => q.table === "notices")).toEqual({
+      table: "notices",
+      method: "count",
+      opts: { where: { turnedOffAt: { isNull: true } } },
+    });
+    const eventsQuery = coordQueries.find((q) => q.table === "special_events");
+    expect(eventsQuery?.method).toBe("list");
+    expect(
+      (eventsQuery?.opts as { columns?: Record<string, boolean>; limit?: number })?.limit,
+    ).toBe(20);
+    expect((eventsQuery?.opts as { columns?: Record<string, boolean> })?.columns).toEqual({
+      eventUid: true,
+      eventType: true,
+      label: true,
+      startDate: true,
+      endDate: true,
+    });
+
+    // 2. Elder in participant mode can access overview but skips unauthorized table queries
+    db.queryLog.length = 0;
+    const elderRes = await getAdminOverview(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/overview/admin", ...elder }) as never,
+      ctx,
+    );
+    expect(elderRes.status).toBe(200);
+    const elderBody = parseBody(elderRes);
+    expect(elderBody.counts).toEqual({
+      publisherRequests: 2,
+      noticeProposals: 0,
+      auxiliaryPioneerApplications: 0,
+      territoryRequests: 1,
+      emergencyDeletionRequests: 0,
+      activeNotices: 2,
+      upcomingEvents: 1,
+    });
+    expect(elderBody.capabilities).toEqual({
+      canDecideAuxiliaryPioneer: false,
+      canDecideNoticeProposals: false,
+      canManageEmergency: false,
+    });
+
+    const elderQueriedTables = db.queryLog.map((q) => q.table);
+    expect(elderQueriedTables).not.toContain("notice_proposals");
+    expect(elderQueriedTables).not.toContain("auxiliary_pioneer_applications");
+    expect(elderQueriedTables).not.toContain("emergency_deletion_requests");
+  });
+
+  it("projects only status on shepherding-calls overview and preserves tally fallback", async () => {
+    const { db, coord, pub } = setupEnvAndDevices();
+    db.tables.shepherding_calls.push(
+      { id: 1, status: "planned", notesEncrypted: "c".repeat(4000) },
+      { id: 2, status: "completed", notesEncrypted: "c".repeat(4000) },
+      { id: 3, status: "completed", notesEncrypted: "c".repeat(4000) },
+      { id: 4, status: "skipped", notesEncrypted: "c".repeat(4000) },
+      { id: 5, status: "unexpected_value", notesEncrypted: "c".repeat(4000) },
+      { id: 6, notesEncrypted: "c".repeat(4000) },
+    );
+    const ctx = { db } as never;
+
+    const pubRes = await getShepherdingOverview(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/shepherding-calls/overview",
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(pubRes.status).toBe(403);
+
+    db.queryLog.length = 0;
+    const coordRes = await getShepherdingOverview(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/shepherding-calls/overview",
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(coordRes.status).toBe(200);
+    expect(parseBody(coordRes)).toEqual({
+      contractVersion: 1,
+      totals: { total: 6, planned: 3, completed: 2, skipped: 1 },
+    });
+
+    const shepQuery = db.queryLog.find((q) => q.table === "shepherding_calls");
+    expect(shepQuery).toEqual({
+      table: "shepherding_calls",
+      method: "list",
+      opts: { limit: 500, columns: { status: true } },
+    });
   });
 });

@@ -31,6 +31,13 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
   });
 
   const openRequests = requests.filter((r) => r.status === "open");
+  const availableTerritories = territories.filter((t) => !t.assigneeName);
+  let issueEmptyMessage: string | null = null;
+  if (availableTerritories.length === 0) {
+    issueEmptyMessage = "No available territory cards to issue.";
+  } else if (participants.length === 0) {
+    issueEmptyMessage = "No active publishers available to assign a territory.";
+  }
   const errorMessage =
     issueState.error?.message ?? returnState.error?.message ?? decideState.error?.message;
 
@@ -112,6 +119,51 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
       </section>
 
       <section className="section">
+        <h2>Issue territory</h2>
+        {issueEmptyMessage ? (
+          <p className="eyebrow-note">{issueEmptyMessage}</p>
+        ) : (
+          <form className="card" action={issueWorkspaceTerritory}>
+            <div className="field-grid">
+              <div className="field">
+                <label htmlFor="issueTerritory">Territory</label>
+                <select id="issueTerritory" name="territoryUid" required defaultValue="">
+                  <option value="" disabled>
+                    Choose territory&hellip;
+                  </option>
+                  {availableTerritories.map((t) => (
+                    <option key={t.territoryUid} value={t.territoryUid}>
+                      {t.code} &mdash; {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="issueParticipant">Publisher</label>
+                <select id="issueParticipant" name="participantUid" required defaultValue="">
+                  <option value="" disabled>
+                    Choose publisher&hellip;
+                  </option>
+                  {participants.map((p) => (
+                    <option key={p.participantUid} value={p.participantUid}>
+                      {p.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="issueDueDate">Due date (optional)</label>
+                <input id="issueDueDate" name="dueDate" type="date" />
+              </div>
+            </div>
+            <button type="submit" className="btn">
+              Issue
+            </button>
+          </form>
+        )}
+      </section>
+
+      <section className="section">
         <h2>Territory cards ({territories.length})</h2>
         {territories.length === 0 ? (
           <p className="eyebrow-note">No territory cards loaded yet.</p>
@@ -155,28 +207,7 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
                         Return
                       </button>
                     </form>
-                  ) : (
-                    <form
-                      action={issueWorkspaceTerritory}
-                      style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
-                    >
-                      <input type="hidden" name="territoryUid" value={t.territoryUid} />
-                      <select name="participantUid" aria-label="Publisher" required defaultValue="">
-                        <option value="" disabled>
-                          Choose publisher&hellip;
-                        </option>
-                        {participants.map((p) => (
-                          <option key={p.participantUid} value={p.participantUid}>
-                            {p.displayName}
-                          </option>
-                        ))}
-                      </select>
-                      <input name="dueDate" type="date" aria-label="Due date (optional)" />
-                      <button type="submit" className="btn">
-                        Issue
-                      </button>
-                    </form>
-                  )}
+                  ) : null}
                 </div>
               </div>
             ))}
