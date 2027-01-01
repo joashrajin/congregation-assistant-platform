@@ -1,4 +1,4 @@
-import { createPublicKey, createVerify, randomBytes, timingSafeEqual } from "node:crypto";
+import { createPublicKey, createVerify, timingSafeEqual } from "node:crypto";
 import { generateOpaqueToken, hashOpaqueToken, sha256Hex } from "./crypto";
 export { sha256Hex } from "./crypto";
 import { safeJsonParseStringArray } from "./hall-bridge";

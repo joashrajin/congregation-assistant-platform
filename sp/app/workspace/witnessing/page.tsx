@@ -31,13 +31,30 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
   const deleteState = useFormState(deleteWitnessingShift);
   const cancelState = useFormState(cancelWitnessingBooking);
 
-  const [shifts, participants] = await Promise.all([
+  const [shifts, bookings, participants] = await Promise.all([
     db.system.public_witnessing_shifts.list({
       orderBy: { shiftDate: "asc" },
       limit: 150,
     }),
+    db.system.public_witnessing_bookings.list({
+      limit: 2000,
+    }),
     db.system.participants.list({ limit: 500 }),
   ]);
+
+  const bookingsByShift: Record<string, string[]> = {};
+  for (let i = 0; i < bookings.length; i += 1) {
+    const b = bookings[i];
+    if (!b) continue;
+    const list = bookingsByShift[b.shiftUid];
+    if (list) {
+      if (!list.includes(b.participantUid)) {
+        list.push(b.participantUid);
+      }
+    } else {
+      bookingsByShift[b.shiftUid] = [b.participantUid];
+    }
+  }
 
   const activeShifts = shifts.filter((s) => s.active);
   const errorMessage =
@@ -135,7 +152,15 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
         ) : (
           <div className="card-stack">
             {activeShifts.map((shift) => {
-              const booked = parseStringListJson(shift.bookedJson);
+              const rowBooked = bookingsByShift[shift.shiftUid] ?? [];
+              const legacyBooked = parseStringListJson(shift.bookedJson);
+              const booked: string[] = [...rowBooked];
+              for (let i = 0; i < legacyBooked.length; i += 1) {
+                const uid = legacyBooked[i];
+                if (uid && !booked.includes(uid)) {
+                  booked.push(uid);
+                }
+              }
               const isFull = booked.length >= shift.capacity;
               return (
                 <div key={shift.shiftUid} className="card">

@@ -9,6 +9,23 @@ export function fieldErrorId(fieldName: string): string {
   return `err-${fieldName}`;
 }
 
+function encodeIdSegment(value: string): string {
+  return encodeURIComponent(value)
+    .replace(/_/g, "_5F")
+    .replace(/%/g, "_")
+    .replace(/\./g, "_2E")
+    .replace(/!/g, "_21")
+    .replace(/~/g, "_7E")
+    .replace(/\*/g, "_2A")
+    .replace(/'/g, "_27")
+    .replace(/\(/g, "_28")
+    .replace(/\)/g, "_29");
+}
+
+export function scopedFieldId(scope: string, fieldName: string): string {
+  return `f__${encodeIdSegment(scope)}__${encodeIdSegment(fieldName)}`;
+}
+
 export function fieldDescribedBy(
   fieldName: string,
   error: string | undefined,

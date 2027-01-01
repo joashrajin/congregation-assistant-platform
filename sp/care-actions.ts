@@ -8,8 +8,8 @@ import {
   PROPOSAL_DECISION_NOTE_MAX_CHARS,
   generateUid,
   isValidRequestId,
-  parseStringListJson,
 } from "./lib/mobile-requests";
+import { migrateLegacyShiftBookings } from "./lib/witnessing-bookings";
 
 function isValidTimeHHMM(raw: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(raw);
@@ -106,6 +106,16 @@ export const deleteWitnessingShift = mutation(
       throw new HttpError(404, "not_found", "Witnessing shift not found.");
     }
 
+    const bookings = await db.system.public_witnessing_bookings.list({
+      where: { shiftUid },
+      limit: 100,
+    });
+    for (let i = 0; i < bookings.length; i += 1) {
+      const booking = bookings[i];
+      if (!booking) continue;
+      await db.system.public_witnessing_bookings.purge(booking.id);
+    }
+
     await db.system.public_witnessing_shifts.purge(row.id);
 
     await db.system.audit_events.create({
@@ -146,16 +156,23 @@ export const cancelWitnessingBooking = mutation(
       throw new HttpError(404, "not_found", "Witnessing shift not found.");
     }
 
-    const booked = parseStringListJson(row.bookedJson);
-    const nextBooked = booked.filter((uid) => uid !== participantUid);
-    if (nextBooked.length === booked.length) {
+    await migrateLegacyShiftBookings(db, row);
+
+    const matchingBookings = await db.system.public_witnessing_bookings.list({
+      where: { shiftUid, participantUid },
+      limit: 1,
+    });
+    const targetBooking = matchingBookings[0];
+    if (!targetBooking) {
       throw new HttpError(404, "not_found", "Booking not found on this shift.");
     }
 
     const nowIso = new Date().toISOString();
-    await db.system.public_witnessing_shifts.update(row.id, {
-      bookedJson: JSON.stringify(nextBooked),
-      updatedAt: nowIso,
+    await db.system.public_witnessing_bookings.purge(targetBooking.id);
+
+    const remainingBookings = await db.system.public_witnessing_bookings.list({
+      where: { shiftUid },
+      limit: Math.max(row.capacity + 10, 50),
     });
 
     await db.system.audit_events.create({
@@ -168,7 +185,7 @@ export const cancelWitnessingBooking = mutation(
       createdAt: nowIso,
     });
 
-    return { ok: true, shiftUid, bookedCount: nextBooked.length };
+    return { ok: true, shiftUid, bookedCount: remainingBookings.length };
   },
 );
 

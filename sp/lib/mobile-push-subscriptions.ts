@@ -1,5 +1,6 @@
 import type { Db, RouteRequest, RouteResponse } from "spacepress/server";
 import { mobileError, mobileJson, parseJsonObject, requireMobileAuth } from "./mobile-http";
+import { validateOutboundHttpsUrl } from "./outbound-http";
 import { readVapidConfig } from "./web-push-sender";
 
 export interface PushSubscriptionRouteMeta {
@@ -66,7 +67,7 @@ export async function handlePushSubscriptionUpsert(
   }
 
   const endpoint = typeof payload.endpoint === "string" ? payload.endpoint.trim() : "";
-  if (!endpoint.startsWith("https://") || endpoint.length > 1024) {
+  if (endpoint.length > 1024 || validateOutboundHttpsUrl(endpoint) === null) {
     return mobileError(400, "invalid_request", "Push endpoint must be a valid HTTPS URL.");
   }
   const keysRaw = payload.keys;

@@ -32,10 +32,14 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       : serviceYearForDate(todayIso);
   const bounds = serviceYearBounds(serviceYear);
 
-  const [entriesRaw, goalsRaw] = await Promise.all([
+  const [entries, goalsRaw] = await Promise.all([
     db.system.pioneer_hour_entries.list({
-      where: { participantId: device.participantRowId },
-      limit: 1000,
+      where: {
+        participantId: device.participantRowId,
+        entryDate: { gte: bounds.from, lte: bounds.to },
+      },
+      orderBy: { entryDate: "asc" },
+      limit: 400,
     }),
     db.system.pioneer_hour_goals.list({
       where: { participantId: device.participantRowId },
@@ -43,9 +47,6 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }),
   ]);
 
-  const entries = entriesRaw.filter(
-    (row) => row.entryDate >= bounds.from && row.entryDate <= bounds.to,
-  );
   const totals = computePioneerTotals(entries);
 
   const goals: Record<string, number> = {};

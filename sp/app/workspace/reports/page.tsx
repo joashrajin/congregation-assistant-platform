@@ -1,6 +1,7 @@
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
+import { scopedFieldId } from "../../../lib/form-fields";
 import {
   buildBranchReportSummary,
   buildPeriodKey,
@@ -235,9 +236,11 @@ export default async function WorkspaceReportsPage({
                       </label>
                     </div>
                     <div className="field">
-                      <label htmlFor={`rep-studies-${p.participantUid}`}>Bible studies</label>
+                      <label htmlFor={scopedFieldId(p.participantUid, "bibleStudies")}>
+                        Bible studies
+                      </label>
                       <input
-                        id={`rep-studies-${p.participantUid}`}
+                        id={scopedFieldId(p.participantUid, "bibleStudies")}
                         name="bibleStudies"
                         type="number"
                         min={0}
@@ -246,9 +249,9 @@ export default async function WorkspaceReportsPage({
                       />
                     </div>
                     <div className="field">
-                      <label htmlFor={`rep-hours-${p.participantUid}`}>Hours</label>
+                      <label htmlFor={scopedFieldId(p.participantUid, "hours")}>Hours</label>
                       <input
-                        id={`rep-hours-${p.participantUid}`}
+                        id={scopedFieldId(p.participantUid, "hours")}
                         name="hours"
                         type="number"
                         step="0.5"
@@ -258,9 +261,11 @@ export default async function WorkspaceReportsPage({
                       />
                     </div>
                     <div className="field">
-                      <label htmlFor={`rep-credit-${p.participantUid}`}>Credit hours</label>
+                      <label htmlFor={scopedFieldId(p.participantUid, "creditHours")}>
+                        Credit hours
+                      </label>
                       <input
-                        id={`rep-credit-${p.participantUid}`}
+                        id={scopedFieldId(p.participantUid, "creditHours")}
                         name="creditHours"
                         type="number"
                         step="0.5"
@@ -271,11 +276,11 @@ export default async function WorkspaceReportsPage({
                     </div>
                   </div>
                   <div className="field">
-                    <label htmlFor={`rep-remarks-${p.participantUid}`}>
+                    <label htmlFor={scopedFieldId(p.participantUid, "remarks")}>
                       Secretary remarks (optional)
                     </label>
                     <input
-                      id={`rep-remarks-${p.participantUid}`}
+                      id={scopedFieldId(p.participantUid, "remarks")}
                       name="remarks"
                       type="text"
                       maxLength={1000}

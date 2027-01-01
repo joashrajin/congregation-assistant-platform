@@ -6,7 +6,7 @@ import {
   randomBytes,
   webcrypto,
 } from "node:crypto";
-import { safeOutboundFetch } from "./outbound-http";
+import { safeOutboundFetch, validateOutboundHttpsUrl } from "./outbound-http";
 
 export interface VapidConfig {
   publicKeyB64u: string;
@@ -163,7 +163,7 @@ export async function sendWebPushNotification(
     return { ok: false, status: 503, gone: false, error: "push_not_configured" };
   }
   const endpoint = target.endpoint.trim();
-  if (!endpoint.startsWith("https://")) {
+  if (validateOutboundHttpsUrl(endpoint) === null) {
     return { ok: false, status: 400, gone: false, error: "invalid_endpoint" };
   }
 

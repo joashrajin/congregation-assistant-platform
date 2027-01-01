@@ -1,6 +1,7 @@
 import { createSign, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildCanonicalRequest, hashMobileSecret } from "../sp/lib/mobile-auth";
+import { monthDateBounds } from "../sp/lib/mobile-pioneers";
 import { GET as getAdminOverview } from "../sp/app/clm-mobile/v1/overview/admin/route";
 import { GET as getPioneerHours } from "../sp/app/clm-mobile/v1/pioneer-hours/route";
 import {
@@ -83,6 +84,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     away_talks: [...(seed?.away_talks ?? [])],
     shepherding_calls: [...(seed?.shepherding_calls ?? [])],
     public_witnessing_shifts: [...(seed?.public_witnessing_shifts ?? [])],
+    public_witnessing_bookings: [...(seed?.public_witnessing_bookings ?? [])],
     territories: [...(seed?.territories ?? [])],
     territory_requests: [...(seed?.territory_requests ?? [])],
     emergency_families: [...(seed?.emergency_families ?? [])],
@@ -90,6 +92,16 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   };
   let nextId = 1000;
   const queryLog: { table: string; method: string; opts?: unknown }[] = [];
+  const listCalls: {
+    table: string;
+    opts?: {
+      where?: Record<string, unknown>;
+      orderBy?: Record<string, "asc" | "desc">;
+      limit?: number;
+      columns?: Record<string, boolean>;
+    };
+    returnedCount: number;
+  }[] = [];
   const projQueryLog: Array<{
     table: string;
     op: "list" | "get";
@@ -105,9 +117,9 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         if ("isNull" in ops && ops.isNull === true) {
           return row[k] === null || row[k] === undefined;
         }
-        if ("gte" in ops && typeof ops.gte === "string") {
-          return String(row[k] ?? "") >= ops.gte;
-        }
+        if ("gte" in ops && !(String(row[k] ?? "") >= String(ops.gte ?? ""))) return false;
+        if ("lte" in ops && !(String(row[k] ?? "") <= String(ops.lte ?? ""))) return false;
+        return true;
       }
       return row[k] === v;
     });
@@ -134,14 +146,26 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     return {
       list: async (opts?: {
         where?: Record<string, unknown>;
+        orderBy?: Record<string, "asc" | "desc">;
         limit?: number;
         columns?: Record<string, boolean>;
       }) => {
         queryLog.push({ table: name, method: "list", opts });
-        const rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
+        let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
+        if (opts?.orderBy) {
+          const [field, dir] = Object.entries(opts.orderBy)[0] ?? [];
+          if (field) {
+            rows = [...rows].sort((a, b) => {
+              const av = String(a[field] ?? "");
+              const bv = String(b[field] ?? "");
+              return dir === "desc" ? bv.localeCompare(av) : av.localeCompare(bv);
+            });
+          }
+        }
         const projected = rows
           .slice(0, opts?.limit ?? rows.length)
           .map((r) => projectRow(r, opts?.columns));
+        listCalls.push({ table: name, opts, returnedCount: projected.length });
         projQueryLog.push({
           table: name,
           op: "list",
@@ -166,6 +190,21 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         return projected;
       },
       create: async (data: Record<string, unknown>) => {
+        if (name === "public_witnessing_bookings") {
+          const existing = tables[name] ?? [];
+          const duplicateSlot = existing.some(
+            (r) => r.shiftUid === data.shiftUid && r.slotIndex === data.slotIndex,
+          );
+          const duplicateParticipant = existing.some(
+            (r) => r.shiftUid === data.shiftUid && r.participantUid === data.participantUid,
+          );
+          if (duplicateSlot || duplicateParticipant) {
+            throw Object.assign(new Error("Unique constraint violation"), {
+              status: 409,
+              code: "unique_violation",
+            });
+          }
+        }
         const row: Row = { id: ++nextId, ...data };
         if (!tables[name]) tables[name] = [];
         tables[name].push(row);
@@ -189,8 +228,11 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   return {
     tables,
     queryLog,
+    listCalls,
     projQueryLog,
-    system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }),
+    system: new Proxy({} as Record<string, ReturnType<typeof makeTable>>, {
+      get: (_t, prop: string) => makeTable(prop),
+    }),
   };
 }
 
@@ -1116,6 +1158,140 @@ describe("Cluster 1 mobile parity modules", () => {
     });
   });
 
+  it("computes exact calendar month bounds including leap years", () => {
+    expect(monthDateBounds(2026, 1)).toEqual({ from: "2026-01-01", to: "2026-01-31" });
+    expect(monthDateBounds(2026, 4)).toEqual({ from: "2026-04-01", to: "2026-04-30" });
+    expect(monthDateBounds(2026, 2)).toEqual({ from: "2026-02-01", to: "2026-02-28" });
+    expect(monthDateBounds(2028, 2)).toEqual({ from: "2028-02-01", to: "2028-02-29" });
+    expect(monthDateBounds(2100, 2)).toEqual({ from: "2100-02-01", to: "2100-02-28" });
+  });
+
+  it("pushes entryDate range filters to pioneer hours and carry-forward without truncating after 1,000 rows", async () => {
+    const { db, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // Seed 1,050 historical daily entries prior to service year 2028 (2027-09-01..2028-08-31)
+    const startMs = Date.UTC(2024, 0, 1);
+    for (let i = 0; i < 1050; i += 1) {
+      const iso = new Date(startMs + i * 86_400_000).toISOString().slice(0, 10);
+      db.tables.pioneer_hour_entries.push({
+        id: 2000 + i,
+        entryKey: `part-pub|${iso}`,
+        participantId: 2,
+        entryDate: iso,
+        minutes: 60,
+        creditMinutes: 0,
+        creditKind: null,
+        note: "",
+      });
+    }
+
+    // Add boundary rows immediately before/after service year 2028 and inside service year 2028 (including leap day)
+    const extraEntries: { date: string; minutes: number; creditMinutes: number }[] = [
+      { date: "2027-08-31", minutes: 90, creditMinutes: 0 }, // day before SY2028
+      { date: "2027-09-01", minutes: 120, creditMinutes: 30 }, // first day of SY2028
+      { date: "2028-02-29", minutes: 180, creditMinutes: 60 }, // leap day in Feb 2028
+      { date: "2028-02-01", minutes: 90, creditMinutes: 30 }, // first day of Feb 2028 (intentionally inserted after 02-29)
+      { date: "2028-03-01", minutes: 75, creditMinutes: 0 }, // day after Feb 2028
+      { date: "2028-08-31", minutes: 45, creditMinutes: 0 }, // last day of SY2028
+      { date: "2028-09-01", minutes: 100, creditMinutes: 0 }, // day after SY2028
+    ];
+    for (let i = 0; i < extraEntries.length; i += 1) {
+      const item = extraEntries[i]!;
+      db.tables.pioneer_hour_entries.push({
+        id: 5000 + i,
+        entryKey: `part-pub|${item.date}`,
+        participantId: 2,
+        entryDate: item.date,
+        minutes: item.minutes,
+        creditMinutes: item.creditMinutes,
+        creditKind: item.creditMinutes > 0 ? "ldc" : null,
+        note: "",
+      });
+    }
+
+    // Baseline comparison: an unfiltered limit: 1000 query would read 1,000 historical rows and drop all SY2028 rows
+    const unfilteredBaseline = await db.system.pioneer_hour_entries.list({
+      where: { participantId: 2 },
+      limit: 1000,
+    });
+    expect(unfilteredBaseline.length).toBe(1000);
+    expect(
+      unfilteredBaseline.filter((r: Record<string, unknown>) => String(r.entryDate) >= "2027-09-01")
+        .length,
+    ).toBe(0);
+
+    db.listCalls.length = 0;
+
+    // 1) GET /clm-mobile/v1/pioneer-hours?serviceYear=2028
+    const getRes = await getPioneerHours(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/pioneer-hours",
+        query: [["serviceYear", "2028"]],
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(getRes.status).toBe(200);
+    const getBody = parseBody(getRes);
+    expect(getBody.entries.map((e: { date: string }) => e.date)).toEqual([
+      "2027-09-01",
+      "2028-02-01",
+      "2028-02-29",
+      "2028-03-01",
+      "2028-08-31",
+    ]);
+    expect(getBody.totals.totalMinutes).toBe(120 + 90 + 180 + 75 + 45);
+    expect(getBody.totals.totalCreditMinutes).toBe(30 + 30 + 60);
+
+    const getEntryQuery = db.listCalls.find((c) => c.table === "pioneer_hour_entries");
+    expect(getEntryQuery?.opts).toEqual({
+      where: {
+        participantId: 2,
+        entryDate: { gte: "2027-09-01", lte: "2028-08-31" },
+      },
+      orderBy: { entryDate: "asc" },
+      limit: 400,
+    });
+    expect(getEntryQuery?.returnedCount).toBe(5);
+    expect(getEntryQuery!.returnedCount).toBeLessThan(unfilteredBaseline.length);
+
+    db.listCalls.length = 0;
+
+    // 2) POST /clm-mobile/v1/pioneer-hours/carry-forward for leap February 2028
+    const cfRes = await postCarryForward(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
+        body: JSON.stringify({ year: 2028, month: 2, separateCredit: true }),
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(cfRes.status).toBe(200);
+    const cfBody = parseBody(cfRes);
+    expect(cfBody).toEqual({
+      year: 2028,
+      month: 2,
+      hours: 4.5,
+      creditHours: 1.5,
+      carriedForward: true,
+    });
+
+    const cfEntryQuery = db.listCalls.find((c) => c.table === "pioneer_hour_entries");
+    expect(cfEntryQuery?.opts).toEqual({
+      where: {
+        participantId: 2,
+        entryDate: { gte: "2028-02-01", lte: "2028-02-29" },
+      },
+      orderBy: { entryDate: "asc" },
+      limit: 35,
+    });
+    expect(cfEntryQuery?.returnedCount).toBe(2);
+    expect(cfEntryQuery!.returnedCount).toBeLessThan(unfilteredBaseline.length);
+  });
+
   it("projects emergency_families list queries to omit recordEncrypted, cuts transfer >98% on 300 rows, and handles concurrent delete", async () => {
     const { db, coord, pub } = setupEnvAndDevices();
     const ctx = { db } as never;
@@ -1249,5 +1425,219 @@ describe("Cluster 1 mobile parity modules", () => {
       familyId: null,
       record: null,
     });
+  });
+
+  it("enforces atomic capacity and per-participant uniqueness under concurrent shift bookings", async () => {
+    const { db, coord, pub } = setupEnvAndDevices();
+    db.tables.public_witnessing_shifts.push(
+      {
+        id: 201,
+        shiftUid: "shift-race-1",
+        shiftDate: "2027-01-20",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: "North Plaza",
+        capacity: 1,
+        bookedJson: "[]",
+        active: true,
+      },
+      {
+        id: 202,
+        shiftUid: "shift-race-2",
+        shiftDate: "2027-01-21",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: "South Plaza",
+        capacity: 2,
+        bookedJson: "[]",
+        active: true,
+      },
+      {
+        id: 203,
+        shiftUid: "shift-zero",
+        shiftDate: "2027-01-22",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: "Closed Cart",
+        capacity: 0,
+        bookedJson: "[]",
+        active: true,
+      },
+      {
+        id: 204,
+        shiftUid: "shift-legacy",
+        shiftDate: "2027-01-23",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: "Legacy Square",
+        capacity: 1,
+        bookedJson: JSON.stringify(["part-pub"]),
+        active: true,
+      },
+    );
+
+    // Wrap db.system with simulated async latency on list/create to expose read-modify-write races.
+    const delayedSystem = new Proxy(db.system as Record<string, unknown>, {
+      get(target, prop: string) {
+        const tbl = target[prop] as Record<string, (...args: unknown[]) => Promise<unknown>>;
+        if (prop !== "public_witnessing_bookings" && prop !== "public_witnessing_shifts") {
+          return tbl;
+        }
+        return {
+          ...tbl,
+          list: async (...args: unknown[]) => {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            return tbl.list!(...args);
+          },
+          create: async (...args: unknown[]) => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            return tbl.create!(...args);
+          },
+        };
+      },
+    });
+    const ctx = { db: { ...db, system: delayedSystem } } as never;
+
+    // 1. Two distinct devices concurrently book a capacity: 1 shift -> one 200, one 409 shift_full
+    const reqAlpha = signRequest({
+      method: "POST",
+      routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-race-1/book",
+      params: { id: "shift-race-1" },
+      ...pub,
+    }) as never;
+    const reqBeta = signRequest({
+      method: "POST",
+      routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-race-1/book",
+      params: { id: "shift-race-1" },
+      ...coord,
+    }) as never;
+
+    const [resAlpha, resBeta] = await Promise.all([
+      postBookShift(reqAlpha, ctx),
+      postBookShift(reqBeta, ctx),
+    ]);
+
+    const statuses = [resAlpha.status ?? 0, resBeta.status ?? 0].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+
+    const winnerParticipantUid = resAlpha.status === 200 ? "part-pub" : "part-coord";
+    const loserRes = resAlpha.status === 409 ? resAlpha : resBeta;
+    expect(parseBody(loserRes).code).toBe("clm_shift_full");
+
+    const persistedRace1 = db.tables.public_witnessing_bookings.filter(
+      (b) => b.shiftUid === "shift-race-1",
+    );
+    expect(persistedRace1).toHaveLength(1);
+    expect(persistedRace1[0]?.participantUid).toBe(winnerParticipantUid);
+
+    // 2. Same participant sends two concurrent book requests on capacity: 2 shift -> both return 200 idempotently
+    const [sameRes1, sameRes2] = await Promise.all([
+      postBookShift(
+        signRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-race-2/book",
+          params: { id: "shift-race-2" },
+          ...pub,
+        }) as never,
+        ctx,
+      ),
+      postBookShift(
+        signRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-race-2/book",
+          params: { id: "shift-race-2" },
+          ...pub,
+        }) as never,
+        ctx,
+      ),
+    ]);
+    expect(sameRes1.status).toBe(200);
+    expect(sameRes2.status).toBe(200);
+    expect(
+      db.tables.public_witnessing_bookings.filter((b) => b.shiftUid === "shift-race-2"),
+    ).toHaveLength(1);
+
+    // 3. Second distinct participant books the remaining slot while first cancels -> neither drops the other
+    const [bookCoordRes, cancelPubRes] = await Promise.all([
+      postBookShift(
+        signRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-race-2/book",
+          params: { id: "shift-race-2" },
+          ...coord,
+        }) as never,
+        ctx,
+      ),
+      postCancelShift(
+        signRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-race-2/cancel",
+          params: { id: "shift-race-2" },
+          ...pub,
+        }) as never,
+        ctx,
+      ),
+    ]);
+    expect(bookCoordRes.status).toBe(200);
+    expect(cancelPubRes.status).toBe(200);
+    const persistedRace2 = db.tables.public_witnessing_bookings.filter(
+      (b) => b.shiftUid === "shift-race-2",
+    );
+    expect(persistedRace2).toHaveLength(1);
+    expect(persistedRace2[0]?.participantUid).toBe("part-coord");
+
+    // 4. capacity <= 0 returns 409 shift_full
+    const zeroRes = await postBookShift(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-zero/book",
+        params: { id: "shift-zero" },
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(zeroRes.status).toBe(409);
+
+    // 5. Legacy bookedJson shift is read cleanly, blocks over-capacity booking, and migrates on write
+    const listBefore = parseBody(
+      await getWitnessing(
+        signRequest({
+          method: "GET",
+          routePath: "/clm-mobile/v1/public-witnessing",
+          ...pub,
+        }) as never,
+        ctx,
+      ),
+    );
+    const legacyBefore = listBefore.shifts.find((s: { id: string }) => s.id === "shift-legacy");
+    expect(legacyBefore.bookedCount).toBe(1);
+    expect(legacyBefore.youBooked).toBe(true);
+    expect(legacyBefore.full).toBe(true);
+
+    const legacyOverbook = await postBookShift(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-legacy/book",
+        params: { id: "shift-legacy" },
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(legacyOverbook.status).toBe(409);
+
+    const legacyCancel = await postCancelShift(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/public-witnessing/shifts/shift-legacy/cancel",
+        params: { id: "shift-legacy" },
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(legacyCancel.status).toBe(200);
+    expect(parseBody(legacyCancel).bookedCount).toBe(0);
+    expect(
+      db.tables.public_witnessing_bookings.filter((b) => b.shiftUid === "shift-legacy"),
+    ).toHaveLength(0);
   });
 });

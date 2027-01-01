@@ -82,7 +82,9 @@ describe("Companion PWA write actions", () => {
     expect(js).toMatch(/signedFetch\(\s*"POST",\s*"\/clm-mobile\/v1\/messages"/);
 
     // Web push settings (GET status, PUT subscribe, DELETE unsubscribe, POST test)
-    expect(js).toMatch(/signedFetch\("GET",\s*"\/clm-mobile\/v1\/web-push\/subscription"\)/);
+    expect(js).toMatch(
+      /signedFetch\(\s*"GET",\s*"\/clm-mobile\/v1\/web-push\/subscription"(?:,\s*undefined,\s*(?:signal|pushSignal))?\s*\)/,
+    );
     expect(js).toMatch(/signedFetch\(\s*"PUT",\s*"\/clm-mobile\/v1\/web-push\/subscription"/);
     expect(js).toMatch(/signedFetch\("DELETE",\s*"\/clm-mobile\/v1\/web-push\/subscription"\)/);
     expect(js).toMatch(/signedFetch\("POST",\s*"\/clm-mobile\/v1\/web-push\/test",\s*"\{\}"\)/);
