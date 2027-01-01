@@ -49,6 +49,8 @@ npm run check       # SpacePress compiler check
 npm run sf:check    # Spacefast deployment check
 ```
 
+See [`docs/SPACEPRESS-COMPILER-NOTES.md`](docs/SPACEPRESS-COMPILER-NOTES.md) for verified SpacePress `1.0.1` compiler guardrails.
+
 ## Dual-target deployment
 
 - **Spacefast:** Push to a GitHub-connected Space or run `npx sf publish --space <id> --wait --api-url https://api.spacefast.com`.

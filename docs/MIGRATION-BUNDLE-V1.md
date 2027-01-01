@@ -156,3 +156,48 @@ Bundles may optionally include an `extended` object containing the 8 non-encrypt
 - Duplicate natural keys/UIDs within any array are rejected during validation.
 - Encrypted or key-bound tables (`shepherding_calls`, `emergency_families`), `web_push_subscriptions`, revoked devices, raw tokens, and nonces are **never** included in `extended` and remain counted only in `deferredModules`.
 
+## Deferred Modules Audit & Re-encryption Matrix
+
+`buildMigrationBundleFromDb` in `sp/lib/migration-export.ts` records every non-core module with a non-zero row count inside `deferredModules` so legacy importers that ignore `bundle.extended` still receive a complete manifest. The table below audits every entry emitted in `deferredModules` alongside permanently excluded sensitive artifacts.
+
+### 1. Already migrated in `extended` (8 non-encrypted modules)
+
+These modules are actively serialized into `bundle.extended` by `serializeExtendedModulesFromRows` (`sp/lib/migration-extended.ts`) and idempotently imported by `applyMigrationExtendedModules`. Their counts remain mirrored in `deferredModules` strictly for backwards compatibility with older importers.
+
+| `deferredModules` key | `bundle.extended` field | Table | Natural key / UID | Max rows | Status |
+| --- | --- | --- | --- | --- | --- |
+| `field_service_reports` | `fieldServiceReports` | `service_reports` | `reportKey` | 5,000 | Migrated in `extended` |
+| `meeting_attendance` | `meetingAttendance` | `attendance_records` | `recordKey` | 2,000 | Migrated in `extended` |
+| `notices` | `notices` | `notices` | `noticeUid` | 500 | Migrated in `extended` |
+| `special_events` | `specialEvents` | `special_events` | `eventUid` | 500 | Migrated in `extended` |
+| `public_talks` | `publicTalks` | `public_talks` | `talkUid` | 500 | Migrated in `extended` |
+| `territories` | `territories` | `territories` | `territoryUid` | 500 | Migrated in `extended` |
+| `field_service_arrangements` | `fieldServiceArrangements` | `field_service_arrangements` | `arrangementUid` | 200 | Migrated in `extended` |
+| `group_visits` | `groupVisits` | `group_visits` | `visitUid` | 200 | Migrated in `extended` |
+
+### 2. Re-encryption candidates (currently deferred)
+
+These modules store envelope-encrypted PII/pastoral data bound to the originating site's `CLM_DATA_KEY` (and, on WordPress, `clm_overseer_suite_site_uuid`). Copying their raw ciphertext across origins would either fail decryption or encourage key reuse across Spaces.
+
+| `deferredModules` key | Table | Sensitivity | Status |
+| --- | --- | --- | --- |
+| `shepherding_calls_encrypted` | `shepherding_calls` | Encrypted pastoral care notes | Deferred until strict envelope translation |
+| `emergency_records_encrypted` | `emergency_families` | Encrypted emergency contact records | Deferred until strict envelope translation |
+
+**Required re-encryption design before enabling:**
+
+1. **Source decrypt (WP or Spacefast):** Decrypt each record in memory using the *source* site's `CLM_DATA_KEY` (and `clm_overseer_suite_site_uuid` on WordPress). Never export the source `CLM_DATA_KEY` or raw source ciphertext in the bundle.
+2. **Transfer-bundle encrypt:** Serialize normalized plaintext records (with `participantUid` references, never numeric IDs) inside the one-time `clm-migration-v1` envelope (`HKDF-SHA256` with `info = "clm-migration-v1:bundle"` + `AES-256-GCM` with `aad = "clm-migration-v1|A256GCM"`).
+3. **Destination re-encrypt (Spacefast `CLM_DATA_KEY`):** Validate bounds, schema, and `participantUid` references during dry-run; on apply, re-encrypt every record using the destination Space's fresh `CLM_DATA_KEY` before writing to the database.
+4. **Why deferred today:** Both the WordPress exporter (`wp clm export-migration`) and the Spacefast importer/exporter must implement identical, strictly validated envelope translation schemas and round-trip tests before encrypted modules leave `deferredModules`.
+
+### 3. Permanently excluded by security design
+
+These items are **never** exported into `bundle.extended` or any future re-encryption envelope:
+
+| Item / key | Reason for permanent exclusion |
+| --- | --- |
+| `web_push_subscriptions` (`push_subscriptions`) | Bound to origin-specific VAPID keys and browser push endpoints; counted in `deferredModules` for operator awareness only. Devices must re-subscribe on the destination Space. |
+| Revoked `mobile_devices` rows | Excluded from `bundle.mobileDevices` during export (counted only in `counts.skippedRevokedDevices`). |
+| Raw tokens, request nonces, and pairing grants | Only HMAC-SHA256 digests (`accessTokenHash`, `refreshTokenHash`, `inboxVersionTokenHash`) are carried for active devices; raw bearer tokens, `mobile.nonce` entries, and unused pairing codes are never exported. |
+| WordPress password hashes & server secrets | Never read or placed in a migration bundle; administrators authenticate via the destination Space's own accounts. |
