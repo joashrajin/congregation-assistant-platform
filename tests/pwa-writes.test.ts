@@ -97,4 +97,36 @@ describe("Companion PWA write actions", () => {
     expect(sw).toContain('url.pathname.indexOf("/clm-mobile/") === 0');
     expect(sw).toContain('url.pathname.indexOf("/clm-hall-bridge/") === 0');
   });
+
+  it("meets WCAG 2.2 control contrast, active tab ARIA state, scroll-padding, and nav wrapping", async () => {
+    const htmlRes = asPlain(await getClientHtml());
+    expect(htmlRes.status).toBe(200);
+    const html = String(htmlRes.body ?? "");
+
+    // Control border and active tab contrast tokens (WCAG 2.2 SC 1.4.11 & SC 1.4.3)
+    expect(html).toMatch(/--border-control:\s*#5c6f84/);
+    expect(html).toMatch(/--accent-soft:\s*#d3e4fa/);
+    expect(html).toMatch(/input,\s*select,\s*textarea\s*\{[^}]*border:\s*1px solid var\(--border-control\)/);
+    expect(html).toMatch(/button\.secondary\s*\{[^}]*border:\s*1px solid var\(--border-control\)/);
+    expect(html).toMatch(/\.subtabs button\s*\{[^}]*border:\s*1px solid var\(--border-control\)/);
+    expect(html).toMatch(/nav button\s*\{[^}]*border:\s*1px solid transparent/);
+    expect(html).toMatch(
+      /nav button\.active\s*\{[^}]*background:\s*var\(--accent-soft\)[^}]*color:\s*var\(--ink\)[^}]*border-color:\s*var\(--accent\)/,
+    );
+
+    // Fixed-bar scroll-padding-bottom (WCAG 2.2 SC 2.4.11) and nav wrapping (SC 1.4.12)
+    expect(html).toMatch(/html\s*\{[^}]*scroll-padding-bottom:\s*calc\(\d+px \+ env\(safe-area-inset-bottom\)\)/);
+    expect(html).toMatch(/nav\s*\{[^}]*flex-wrap:\s*wrap[^}]*row-gap:\s*4px/);
+
+    // Initial HTML exposes aria-current="page" on Home tab only (WCAG 2.2 SC 4.1.2 & SC 1.3.1)
+    expect(html).toContain('<button type="button" data-tab="home" class="active" aria-current="page">Home</button>');
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+
+    // Client JS renderTab toggles aria-current="page" on active tab and removes it from inactive tabs
+    const jsRes = asPlain(await getClientJs());
+    expect(jsRes.status).toBe(200);
+    const js = String(jsRes.body ?? "");
+    expect(js).toContain('setAttribute("aria-current", "page")');
+    expect(js).toContain('removeAttribute("aria-current")');
+  });
 });
