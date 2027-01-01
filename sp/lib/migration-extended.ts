@@ -394,6 +394,69 @@ export function hasAnyExtendedRows(ext: MigrationExtendedModules): boolean {
   );
 }
 
+interface ExtendedModuleCounts {
+  created: number;
+  updated: number;
+  skipped: number;
+}
+
+type IndexedRowWriter = (index: number) => Promise<boolean>;
+
+interface UpsertExtendedRecordsOptions {
+  keys: string[];
+  fetchChunk: (
+    chunk: string[],
+  ) => Promise<Array<{ key: string; updateAt: IndexedRowWriter }>>;
+  createAt: IndexedRowWriter;
+}
+
+async function upsertExtendedRecords(
+  opts: UpsertExtendedRecordsOptions,
+): Promise<ExtendedModuleCounts> {
+  const counts: ExtendedModuleCounts = { created: 0, updated: 0, skipped: 0 };
+  if (opts.keys.length === 0) return counts;
+
+  const existing: Record<string, IndexedRowWriter> = {};
+  const chunks = chunkUids(opts.keys);
+  for (let c = 0; c < chunks.length; c += 1) {
+    const chunk = chunks[c];
+    if (!chunk) continue;
+    const found = await opts.fetchChunk(chunk);
+    for (let j = 0; j < found.length; j += 1) {
+      const row = found[j];
+      if (row) existing[migrationUidKey(row.key)] = row.updateAt;
+    }
+  }
+
+  const seen: Record<string, true> = {};
+  for (let i = 0; i < opts.keys.length; i += 1) {
+    const key = opts.keys[i];
+    if (key === undefined) continue;
+    if (hasMigrationUid(seen, key)) continue;
+    const mapKey = migrationUidKey(key);
+    seen[mapKey] = true;
+
+    const updater = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
+    if (updater !== undefined) {
+      const wrote = await updater(i);
+      if (wrote) {
+        counts.updated += 1;
+      } else {
+        counts.skipped += 1;
+      }
+    } else {
+      const wrote = await opts.createAt(i);
+      if (wrote) {
+        counts.created += 1;
+      } else {
+        counts.skipped += 1;
+      }
+    }
+  }
+
+  return counts;
+}
+
 /**
  * Idempotently upserts the 8 non-encrypted extended modules by natural key / UID,
  * resolving `participantUid` references via `participantIdByUid`.
@@ -405,523 +468,367 @@ export async function applyMigrationExtendedModules(
   nowIso?: string,
 ): Promise<ExtendedModuleApplyCounts> {
   const updatedAt = nowIso ?? new Date().toISOString();
-  const counts: ExtendedModuleApplyCounts = {
-    fieldServiceReports: { created: 0, updated: 0, skipped: 0 },
-    meetingAttendance: { created: 0, updated: 0, skipped: 0 },
-    notices: { created: 0, updated: 0, skipped: 0 },
-    specialEvents: { created: 0, updated: 0, skipped: 0 },
-    publicTalks: { created: 0, updated: 0, skipped: 0 },
-    territories: { created: 0, updated: 0, skipped: 0 },
-    fieldServiceArrangements: { created: 0, updated: 0, skipped: 0 },
-    groupVisits: { created: 0, updated: 0, skipped: 0 },
-  };
 
   // 1. fieldServiceReports -> service_reports
-  if (extended.fieldServiceReports.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.fieldServiceReports.map((r) => r.reportKey));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildReportPayload = (r: MigrationFieldServiceReport) => {
+    const participantId = lookupIdByUid(participantIdByUid, r.participantUid);
+    if (participantId === null) return null;
+    const submittedByParticipantId = lookupIdByUid(
+      participantIdByUid,
+      r.submittedByParticipantUid,
+    );
+    return {
+      reportKey: r.reportKey,
+      participantId,
+      participantUid: r.participantUid,
+      month: r.month,
+      year: r.year,
+      sharedInMinistry: r.sharedInMinistry,
+      bibleStudies: r.bibleStudies,
+      auxiliaryPioneer: r.auxiliaryPioneer,
+      hoursTenths: r.hoursTenths ?? undefined,
+      creditHoursTenths: r.creditHoursTenths ?? undefined,
+      remarks: r.remarks ?? undefined,
+      submittedBy: r.submittedBy,
+      submittedByParticipantId: submittedByParticipantId ?? undefined,
+      locked: r.locked,
+      updatedAt,
+    };
+  };
+  const fieldServiceReports = await upsertExtendedRecords({
+    keys: extended.fieldServiceReports.map((r) => r.reportKey),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.service_reports.list({
         where: { reportKey: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.reportKey)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.fieldServiceReports.length; i += 1) {
-      const r = extended.fieldServiceReports[i];
-      if (!r) continue;
-      if (hasMigrationUid(seen, r.reportKey)) continue;
-      seen[migrationUidKey(r.reportKey)] = true;
-      const participantId = lookupIdByUid(participantIdByUid, r.participantUid);
-      if (participantId === null) {
-        counts.fieldServiceReports.skipped += 1;
-        continue;
-      }
-      const submittedByParticipantId = lookupIdByUid(
-        participantIdByUid,
-        r.submittedByParticipantUid,
-      );
-      const mapKey = migrationUidKey(r.reportKey);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.service_reports.update(existingId, {
-          reportKey: r.reportKey,
-          participantId,
-          participantUid: r.participantUid,
-          month: r.month,
-          year: r.year,
-          sharedInMinistry: r.sharedInMinistry,
-          bibleStudies: r.bibleStudies,
-          auxiliaryPioneer: r.auxiliaryPioneer,
-          hoursTenths: r.hoursTenths ?? undefined,
-          creditHoursTenths: r.creditHoursTenths ?? undefined,
-          remarks: r.remarks ?? undefined,
-          submittedBy: r.submittedBy,
-          submittedByParticipantId: submittedByParticipantId ?? undefined,
-          locked: r.locked,
-          updatedAt,
-        });
-        counts.fieldServiceReports.updated += 1;
-      } else {
-        await db.service_reports.create({
-          reportKey: r.reportKey,
-          participantId,
-          participantUid: r.participantUid,
-          month: r.month,
-          year: r.year,
-          sharedInMinistry: r.sharedInMinistry,
-          bibleStudies: r.bibleStudies,
-          auxiliaryPioneer: r.auxiliaryPioneer,
-          hoursTenths: r.hoursTenths ?? undefined,
-          creditHoursTenths: r.creditHoursTenths ?? undefined,
-          remarks: r.remarks ?? undefined,
-          submittedBy: r.submittedBy,
-          submittedByParticipantId: submittedByParticipantId ?? undefined,
-          locked: r.locked,
-          updatedAt,
-        });
-        counts.fieldServiceReports.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.reportKey,
+        updateAt: async (index: number) => {
+          const item = extended.fieldServiceReports[index];
+          if (!item) return false;
+          const payload = buildReportPayload(item);
+          if (payload === null) return false;
+          await db.service_reports.update(row.id, payload);
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.fieldServiceReports[index];
+      if (!item) return false;
+      const payload = buildReportPayload(item);
+      if (payload === null) return false;
+      await db.service_reports.create(payload);
+      return true;
+    },
+  });
 
   // 2. meetingAttendance -> attendance_records
-  if (extended.meetingAttendance.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.meetingAttendance.map((a) => a.recordKey));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildAttendancePayload = (a: MigrationAttendanceRecord) => ({
+    recordKey: a.recordKey,
+    weekStart: a.weekStart,
+    kind: a.kind,
+    meetingDate: a.meetingDate,
+    attendance: a.attendance ?? undefined,
+    inPersonAttendance: a.inPersonAttendance ?? undefined,
+    onlineAttendance: a.onlineAttendance ?? undefined,
+    skipped: a.skipped,
+    skipReason: a.skipReason ?? undefined,
+    circuitVisit: a.circuitVisit,
+    updatedAt,
+  });
+  const meetingAttendance = await upsertExtendedRecords({
+    keys: extended.meetingAttendance.map((a) => a.recordKey),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.attendance_records.list({
         where: { recordKey: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.recordKey)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.meetingAttendance.length; i += 1) {
-      const a = extended.meetingAttendance[i];
-      if (!a) continue;
-      if (hasMigrationUid(seen, a.recordKey)) continue;
-      seen[migrationUidKey(a.recordKey)] = true;
-      const mapKey = migrationUidKey(a.recordKey);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.attendance_records.update(existingId, {
-          recordKey: a.recordKey,
-          weekStart: a.weekStart,
-          kind: a.kind,
-          meetingDate: a.meetingDate,
-          attendance: a.attendance ?? undefined,
-          inPersonAttendance: a.inPersonAttendance ?? undefined,
-          onlineAttendance: a.onlineAttendance ?? undefined,
-          skipped: a.skipped,
-          skipReason: a.skipReason ?? undefined,
-          circuitVisit: a.circuitVisit,
-          updatedAt,
-        });
-        counts.meetingAttendance.updated += 1;
-      } else {
-        await db.attendance_records.create({
-          recordKey: a.recordKey,
-          weekStart: a.weekStart,
-          kind: a.kind,
-          meetingDate: a.meetingDate,
-          attendance: a.attendance ?? undefined,
-          inPersonAttendance: a.inPersonAttendance ?? undefined,
-          onlineAttendance: a.onlineAttendance ?? undefined,
-          skipped: a.skipped,
-          skipReason: a.skipReason ?? undefined,
-          circuitVisit: a.circuitVisit,
-          updatedAt,
-        });
-        counts.meetingAttendance.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.recordKey,
+        updateAt: async (index: number) => {
+          const item = extended.meetingAttendance[index];
+          if (!item) return false;
+          await db.attendance_records.update(row.id, buildAttendancePayload(item));
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.meetingAttendance[index];
+      if (!item) return false;
+      await db.attendance_records.create(buildAttendancePayload(item));
+      return true;
+    },
+  });
 
   // 3. notices -> notices
-  if (extended.notices.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.notices.map((n) => n.noticeUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildNoticePayload = (n: MigrationNotice) => {
+    const authorParticipantId = lookupIdByUid(participantIdByUid, n.authorParticipantUid);
+    return {
+      noticeUid: n.noticeUid,
+      title: n.title,
+      body: n.body,
+      category: n.category,
+      isPinned: n.isPinned,
+      isStanding: n.isStanding,
+      audienceType: n.audienceType,
+      audienceGroupLabel: n.audienceGroupLabel ?? undefined,
+      authorParticipantId: authorParticipantId ?? undefined,
+      authorName: n.authorName,
+      expiresAt: n.expiresAt,
+      turnedOffAt: n.turnedOffAt ?? undefined,
+      revision: n.revision,
+      updatedAt,
+    };
+  };
+  const notices = await upsertExtendedRecords({
+    keys: extended.notices.map((n) => n.noticeUid),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.notices.list({
         where: { noticeUid: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.noticeUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.notices.length; i += 1) {
-      const n = extended.notices[i];
-      if (!n) continue;
-      if (hasMigrationUid(seen, n.noticeUid)) continue;
-      seen[migrationUidKey(n.noticeUid)] = true;
-      const authorParticipantId = lookupIdByUid(participantIdByUid, n.authorParticipantUid);
-      const mapKey = migrationUidKey(n.noticeUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.notices.update(existingId, {
-          noticeUid: n.noticeUid,
-          title: n.title,
-          body: n.body,
-          category: n.category,
-          isPinned: n.isPinned,
-          isStanding: n.isStanding,
-          audienceType: n.audienceType,
-          audienceGroupLabel: n.audienceGroupLabel ?? undefined,
-          authorParticipantId: authorParticipantId ?? undefined,
-          authorName: n.authorName,
-          expiresAt: n.expiresAt,
-          turnedOffAt: n.turnedOffAt ?? undefined,
-          revision: n.revision,
-          updatedAt,
-        });
-        counts.notices.updated += 1;
-      } else {
-        await db.notices.create({
-          noticeUid: n.noticeUid,
-          title: n.title,
-          body: n.body,
-          category: n.category,
-          isPinned: n.isPinned,
-          isStanding: n.isStanding,
-          audienceType: n.audienceType,
-          audienceGroupLabel: n.audienceGroupLabel ?? undefined,
-          authorParticipantId: authorParticipantId ?? undefined,
-          authorName: n.authorName,
-          expiresAt: n.expiresAt,
-          turnedOffAt: n.turnedOffAt ?? undefined,
-          revision: n.revision,
-          updatedAt,
-        });
-        counts.notices.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.noticeUid,
+        updateAt: async (index: number) => {
+          const item = extended.notices[index];
+          if (!item) return false;
+          await db.notices.update(row.id, buildNoticePayload(item));
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.notices[index];
+      if (!item) return false;
+      await db.notices.create(buildNoticePayload(item));
+      return true;
+    },
+  });
 
   // 4. specialEvents -> special_events
-  if (extended.specialEvents.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.specialEvents.map((e) => e.eventUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildSpecialEventPayload = (e: MigrationSpecialEvent) => ({
+    eventUid: e.eventUid,
+    eventType: e.eventType,
+    label: e.label,
+    startDate: e.startDate,
+    endDate: e.endDate,
+    notes: e.notes ?? undefined,
+    circuitOverseerName: e.circuitOverseerName ?? undefined,
+    serviceTalkTitle: e.serviceTalkTitle ?? undefined,
+    publicTalkTitle: e.publicTalkTitle ?? undefined,
+    concludingTalkTitle: e.concludingTalkTitle ?? undefined,
+    closingSongNumber: e.closingSongNumber ?? undefined,
+    weekendClosingSongNumber: e.weekendClosingSongNumber ?? undefined,
+    cancelsMidweek: e.cancelsMidweek,
+    cancelsWeekend: e.cancelsWeekend,
+    updatedAt,
+  });
+  const specialEvents = await upsertExtendedRecords({
+    keys: extended.specialEvents.map((e) => e.eventUid),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.special_events.list({
         where: { eventUid: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.eventUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.specialEvents.length; i += 1) {
-      const e = extended.specialEvents[i];
-      if (!e) continue;
-      if (hasMigrationUid(seen, e.eventUid)) continue;
-      seen[migrationUidKey(e.eventUid)] = true;
-      const mapKey = migrationUidKey(e.eventUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.special_events.update(existingId, {
-          eventUid: e.eventUid,
-          eventType: e.eventType,
-          label: e.label,
-          startDate: e.startDate,
-          endDate: e.endDate,
-          notes: e.notes ?? undefined,
-          circuitOverseerName: e.circuitOverseerName ?? undefined,
-          serviceTalkTitle: e.serviceTalkTitle ?? undefined,
-          publicTalkTitle: e.publicTalkTitle ?? undefined,
-          concludingTalkTitle: e.concludingTalkTitle ?? undefined,
-          closingSongNumber: e.closingSongNumber ?? undefined,
-          weekendClosingSongNumber: e.weekendClosingSongNumber ?? undefined,
-          cancelsMidweek: e.cancelsMidweek,
-          cancelsWeekend: e.cancelsWeekend,
-          updatedAt,
-        });
-        counts.specialEvents.updated += 1;
-      } else {
-        await db.special_events.create({
-          eventUid: e.eventUid,
-          eventType: e.eventType,
-          label: e.label,
-          startDate: e.startDate,
-          endDate: e.endDate,
-          notes: e.notes ?? undefined,
-          circuitOverseerName: e.circuitOverseerName ?? undefined,
-          serviceTalkTitle: e.serviceTalkTitle ?? undefined,
-          publicTalkTitle: e.publicTalkTitle ?? undefined,
-          concludingTalkTitle: e.concludingTalkTitle ?? undefined,
-          closingSongNumber: e.closingSongNumber ?? undefined,
-          weekendClosingSongNumber: e.weekendClosingSongNumber ?? undefined,
-          cancelsMidweek: e.cancelsMidweek,
-          cancelsWeekend: e.cancelsWeekend,
-          updatedAt,
-        });
-        counts.specialEvents.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.eventUid,
+        updateAt: async (index: number) => {
+          const item = extended.specialEvents[index];
+          if (!item) return false;
+          await db.special_events.update(row.id, buildSpecialEventPayload(item));
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.specialEvents[index];
+      if (!item) return false;
+      await db.special_events.create(buildSpecialEventPayload(item));
+      return true;
+    },
+  });
 
   // 5. publicTalks -> public_talks
-  if (extended.publicTalks.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.publicTalks.map((t) => t.talkUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildPublicTalkPayload = (t: MigrationPublicTalk) => {
+    const chairmanId = lookupIdByUid(participantIdByUid, t.chairmanParticipantUid);
+    const wtReaderId = lookupIdByUid(participantIdByUid, t.watchtowerReaderParticipantUid);
+    const hostId = lookupIdByUid(participantIdByUid, t.hospitalityHostParticipantUid);
+    return {
+      talkUid: t.talkUid,
+      talkDate: t.talkDate,
+      outlineNumber: t.outlineNumber ?? undefined,
+      title: t.title,
+      speakerName: t.speakerName,
+      speakerCongregation: t.speakerCongregation,
+      songNumber: t.songNumber ?? undefined,
+      chairmanParticipantId: chairmanId ?? undefined,
+      chairmanName: t.chairmanName ?? undefined,
+      watchtowerReaderParticipantId: wtReaderId ?? undefined,
+      watchtowerReaderName: t.watchtowerReaderName ?? undefined,
+      hospitalityGroup: t.hospitalityGroup ?? undefined,
+      hospitalityHostParticipantId: hostId ?? undefined,
+      hospitalityHostName: t.hospitalityHostName ?? undefined,
+      notes: t.notes ?? undefined,
+      isDraft: t.isDraft,
+      updatedAt,
+    };
+  };
+  const publicTalks = await upsertExtendedRecords({
+    keys: extended.publicTalks.map((t) => t.talkUid),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.public_talks.list({
         where: { talkUid: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.talkUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.publicTalks.length; i += 1) {
-      const t = extended.publicTalks[i];
-      if (!t) continue;
-      if (hasMigrationUid(seen, t.talkUid)) continue;
-      seen[migrationUidKey(t.talkUid)] = true;
-      const chairmanId = lookupIdByUid(participantIdByUid, t.chairmanParticipantUid);
-      const wtReaderId = lookupIdByUid(participantIdByUid, t.watchtowerReaderParticipantUid);
-      const hostId = lookupIdByUid(participantIdByUid, t.hospitalityHostParticipantUid);
-      const mapKey = migrationUidKey(t.talkUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.public_talks.update(existingId, {
-          talkUid: t.talkUid,
-          talkDate: t.talkDate,
-          outlineNumber: t.outlineNumber ?? undefined,
-          title: t.title,
-          speakerName: t.speakerName,
-          speakerCongregation: t.speakerCongregation,
-          songNumber: t.songNumber ?? undefined,
-          chairmanParticipantId: chairmanId ?? undefined,
-          chairmanName: t.chairmanName ?? undefined,
-          watchtowerReaderParticipantId: wtReaderId ?? undefined,
-          watchtowerReaderName: t.watchtowerReaderName ?? undefined,
-          hospitalityGroup: t.hospitalityGroup ?? undefined,
-          hospitalityHostParticipantId: hostId ?? undefined,
-          hospitalityHostName: t.hospitalityHostName ?? undefined,
-          notes: t.notes ?? undefined,
-          isDraft: t.isDraft,
-          updatedAt,
-        });
-        counts.publicTalks.updated += 1;
-      } else {
-        await db.public_talks.create({
-          talkUid: t.talkUid,
-          talkDate: t.talkDate,
-          outlineNumber: t.outlineNumber ?? undefined,
-          title: t.title,
-          speakerName: t.speakerName,
-          speakerCongregation: t.speakerCongregation,
-          songNumber: t.songNumber ?? undefined,
-          chairmanParticipantId: chairmanId ?? undefined,
-          chairmanName: t.chairmanName ?? undefined,
-          watchtowerReaderParticipantId: wtReaderId ?? undefined,
-          watchtowerReaderName: t.watchtowerReaderName ?? undefined,
-          hospitalityGroup: t.hospitalityGroup ?? undefined,
-          hospitalityHostParticipantId: hostId ?? undefined,
-          hospitalityHostName: t.hospitalityHostName ?? undefined,
-          notes: t.notes ?? undefined,
-          isDraft: t.isDraft,
-          updatedAt,
-        });
-        counts.publicTalks.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.talkUid,
+        updateAt: async (index: number) => {
+          const item = extended.publicTalks[index];
+          if (!item) return false;
+          await db.public_talks.update(row.id, buildPublicTalkPayload(item));
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.publicTalks[index];
+      if (!item) return false;
+      await db.public_talks.create(buildPublicTalkPayload(item));
+      return true;
+    },
+  });
 
   // 6. territories -> territories
-  if (extended.territories.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.territories.map((tr) => tr.territoryUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildTerritoryPayload = (tr: MigrationTerritory) => {
+    const assigneeId = lookupIdByUid(participantIdByUid, tr.assigneeParticipantUid);
+    return {
+      territoryUid: tr.territoryUid,
+      code: tr.code,
+      label: tr.label,
+      category: tr.category,
+      assigneeParticipantId: assigneeId ?? undefined,
+      assigneeName: tr.assigneeName ?? undefined,
+      checkedOutDate: tr.checkedOutDate ?? undefined,
+      dueDate: tr.dueDate ?? undefined,
+      lastWorkedDate: tr.lastWorkedDate ?? undefined,
+      notes: tr.notes ?? undefined,
+      updatedAt,
+    };
+  };
+  const territories = await upsertExtendedRecords({
+    keys: extended.territories.map((tr) => tr.territoryUid),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.territories.list({
         where: { territoryUid: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.territoryUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.territories.length; i += 1) {
-      const tr = extended.territories[i];
-      if (!tr) continue;
-      if (hasMigrationUid(seen, tr.territoryUid)) continue;
-      seen[migrationUidKey(tr.territoryUid)] = true;
-      const assigneeId = lookupIdByUid(participantIdByUid, tr.assigneeParticipantUid);
-      const mapKey = migrationUidKey(tr.territoryUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.territories.update(existingId, {
-          territoryUid: tr.territoryUid,
-          code: tr.code,
-          label: tr.label,
-          category: tr.category,
-          assigneeParticipantId: assigneeId ?? undefined,
-          assigneeName: tr.assigneeName ?? undefined,
-          checkedOutDate: tr.checkedOutDate ?? undefined,
-          dueDate: tr.dueDate ?? undefined,
-          lastWorkedDate: tr.lastWorkedDate ?? undefined,
-          notes: tr.notes ?? undefined,
-          updatedAt,
-        });
-        counts.territories.updated += 1;
-      } else {
-        await db.territories.create({
-          territoryUid: tr.territoryUid,
-          code: tr.code,
-          label: tr.label,
-          category: tr.category,
-          assigneeParticipantId: assigneeId ?? undefined,
-          assigneeName: tr.assigneeName ?? undefined,
-          checkedOutDate: tr.checkedOutDate ?? undefined,
-          dueDate: tr.dueDate ?? undefined,
-          lastWorkedDate: tr.lastWorkedDate ?? undefined,
-          notes: tr.notes ?? undefined,
-          updatedAt,
-        });
-        counts.territories.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.territoryUid,
+        updateAt: async (index: number) => {
+          const item = extended.territories[index];
+          if (!item) return false;
+          await db.territories.update(row.id, buildTerritoryPayload(item));
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.territories[index];
+      if (!item) return false;
+      await db.territories.create(buildTerritoryPayload(item));
+      return true;
+    },
+  });
 
   // 7. fieldServiceArrangements -> field_service_arrangements
-  if (extended.fieldServiceArrangements.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.fieldServiceArrangements.map((f) => f.arrangementUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildArrangementPayload = (f: MigrationFieldServiceArrangement) => ({
+    arrangementUid: f.arrangementUid,
+    groupLabel: f.groupLabel,
+    weekday: f.weekday,
+    startTime: f.startTime,
+    locationLabel: f.locationLabel,
+    locationNotes: f.locationNotes ?? undefined,
+    zoomUrl: f.zoomUrl ?? undefined,
+    meetingType: f.meetingType,
+    active: f.active,
+    updatedAt,
+  });
+  const fieldServiceArrangements = await upsertExtendedRecords({
+    keys: extended.fieldServiceArrangements.map((f) => f.arrangementUid),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.field_service_arrangements.list({
         where: { arrangementUid: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.arrangementUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.fieldServiceArrangements.length; i += 1) {
-      const f = extended.fieldServiceArrangements[i];
-      if (!f) continue;
-      if (hasMigrationUid(seen, f.arrangementUid)) continue;
-      seen[migrationUidKey(f.arrangementUid)] = true;
-      const mapKey = migrationUidKey(f.arrangementUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.field_service_arrangements.update(existingId, {
-          arrangementUid: f.arrangementUid,
-          groupLabel: f.groupLabel,
-          weekday: f.weekday,
-          startTime: f.startTime,
-          locationLabel: f.locationLabel,
-          locationNotes: f.locationNotes ?? undefined,
-          zoomUrl: f.zoomUrl ?? undefined,
-          meetingType: f.meetingType,
-          active: f.active,
-          updatedAt,
-        });
-        counts.fieldServiceArrangements.updated += 1;
-      } else {
-        await db.field_service_arrangements.create({
-          arrangementUid: f.arrangementUid,
-          groupLabel: f.groupLabel,
-          weekday: f.weekday,
-          startTime: f.startTime,
-          locationLabel: f.locationLabel,
-          locationNotes: f.locationNotes ?? undefined,
-          zoomUrl: f.zoomUrl ?? undefined,
-          meetingType: f.meetingType,
-          active: f.active,
-          updatedAt,
-        });
-        counts.fieldServiceArrangements.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.arrangementUid,
+        updateAt: async (index: number) => {
+          const item = extended.fieldServiceArrangements[index];
+          if (!item) return false;
+          await db.field_service_arrangements.update(row.id, buildArrangementPayload(item));
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.fieldServiceArrangements[index];
+      if (!item) return false;
+      await db.field_service_arrangements.create(buildArrangementPayload(item));
+      return true;
+    },
+  });
 
   // 8. groupVisits -> group_visits
-  if (extended.groupVisits.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.groupVisits.map((g) => g.visitUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
+  const buildGroupVisitPayload = (g: MigrationGroupVisit) => {
+    const overseerId = lookupIdByUid(participantIdByUid, g.overseerParticipantUid);
+    return {
+      visitUid: g.visitUid,
+      groupLabel: g.groupLabel,
+      visitDate: g.visitDate,
+      endDate: g.endDate ?? undefined,
+      overseerParticipantId: overseerId ?? undefined,
+      overseerName: g.overseerName ?? undefined,
+      status: g.status,
+      notes: g.notes ?? undefined,
+      updatedAt,
+    };
+  };
+  const groupVisits = await upsertExtendedRecords({
+    keys: extended.groupVisits.map((g) => g.visitUid),
+    fetchChunk: async (chunk: string[]) => {
       const found = await db.group_visits.list({
         where: { visitUid: { in: chunk } },
         limit: chunk.length,
       });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.visitUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.groupVisits.length; i += 1) {
-      const g = extended.groupVisits[i];
-      if (!g) continue;
-      if (hasMigrationUid(seen, g.visitUid)) continue;
-      seen[migrationUidKey(g.visitUid)] = true;
-      const overseerId = lookupIdByUid(participantIdByUid, g.overseerParticipantUid);
-      const mapKey = migrationUidKey(g.visitUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.group_visits.update(existingId, {
-          visitUid: g.visitUid,
-          groupLabel: g.groupLabel,
-          visitDate: g.visitDate,
-          endDate: g.endDate ?? undefined,
-          overseerParticipantId: overseerId ?? undefined,
-          overseerName: g.overseerName ?? undefined,
-          status: g.status,
-          notes: g.notes ?? undefined,
-          updatedAt,
-        });
-        counts.groupVisits.updated += 1;
-      } else {
-        await db.group_visits.create({
-          visitUid: g.visitUid,
-          groupLabel: g.groupLabel,
-          visitDate: g.visitDate,
-          endDate: g.endDate ?? undefined,
-          overseerParticipantId: overseerId ?? undefined,
-          overseerName: g.overseerName ?? undefined,
-          status: g.status,
-          notes: g.notes ?? undefined,
-          updatedAt,
-        });
-        counts.groupVisits.created += 1;
-      }
-    }
-  }
+      return found.map((row) => ({
+        key: row.visitUid,
+        updateAt: async (index: number) => {
+          const item = extended.groupVisits[index];
+          if (!item) return false;
+          await db.group_visits.update(row.id, buildGroupVisitPayload(item));
+          return true;
+        },
+      }));
+    },
+    createAt: async (index: number) => {
+      const item = extended.groupVisits[index];
+      if (!item) return false;
+      await db.group_visits.create(buildGroupVisitPayload(item));
+      return true;
+    },
+  });
 
-  return counts;
+  return {
+    fieldServiceReports,
+    meetingAttendance,
+    notices,
+    specialEvents,
+    publicTalks,
+    territories,
+    fieldServiceArrangements,
+    groupVisits,
+  };
 }

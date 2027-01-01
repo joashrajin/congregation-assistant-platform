@@ -438,4 +438,148 @@ describe("clm-migration-v1 extended modules", () => {
       decryptAndValidateMigrationBundle(encryptMigrationBundle(overCapBundle, key), key),
     ).toThrow(/exceeds maximum of 200/);
   });
+
+  it("issues no database queries when all extended module arrays are empty", async () => {
+    const dest = makeInMemoryDb();
+    const counts = await applyMigrationExtendedModules(
+      dest.db,
+      {
+        fieldServiceReports: [],
+        meetingAttendance: [],
+        notices: [],
+        specialEvents: [],
+        publicTalks: [],
+        territories: [],
+        fieldServiceArrangements: [],
+        groupVisits: [],
+      },
+      { part_alpha_01: 101 },
+      "2026-12-31T15:00:00.000Z",
+    );
+
+    const zero = { created: 0, updated: 0, skipped: 0 };
+    expect(counts).toEqual({
+      fieldServiceReports: zero,
+      meetingAttendance: zero,
+      notices: zero,
+      specialEvents: zero,
+      publicTalks: zero,
+      territories: zero,
+      fieldServiceArrangements: zero,
+      groupVisits: zero,
+    });
+    expect(dest.queriedTables).toEqual([]);
+  });
+
+  it("deduplicates in-batch duplicate keys and skips fieldServiceReports with unknown participantUid once", async () => {
+    const dest = makeInMemoryDb();
+    const counts = await applyMigrationExtendedModules(
+      dest.db,
+      {
+        fieldServiceReports: [
+          {
+            reportKey: "rep_unknown_01",
+            participantUid: "part_missing_99",
+            month: 12,
+            year: 2026,
+            sharedInMinistry: true,
+            bibleStudies: 1,
+            auxiliaryPioneer: false,
+            hoursTenths: null,
+            creditHoursTenths: null,
+            remarks: "First missing",
+            submittedBy: "self",
+            submittedByParticipantUid: null,
+            locked: false,
+          },
+          {
+            reportKey: "rep_unknown_01",
+            participantUid: "part_missing_99",
+            month: 12,
+            year: 2026,
+            sharedInMinistry: true,
+            bibleStudies: 2,
+            auxiliaryPioneer: false,
+            hoursTenths: null,
+            creditHoursTenths: null,
+            remarks: "Duplicate missing",
+            submittedBy: "self",
+            submittedByParticipantUid: null,
+            locked: false,
+          },
+          {
+            reportKey: "rep_valid_01",
+            participantUid: "part_alpha_01",
+            month: 12,
+            year: 2026,
+            sharedInMinistry: true,
+            bibleStudies: 3,
+            auxiliaryPioneer: false,
+            hoursTenths: null,
+            creditHoursTenths: null,
+            remarks: "First valid",
+            submittedBy: "self",
+            submittedByParticipantUid: null,
+            locked: false,
+          },
+          {
+            reportKey: "rep_valid_01",
+            participantUid: "part_alpha_01",
+            month: 12,
+            year: 2026,
+            sharedInMinistry: true,
+            bibleStudies: 9,
+            auxiliaryPioneer: true,
+            hoursTenths: null,
+            creditHoursTenths: null,
+            remarks: "Duplicate valid",
+            submittedBy: "self",
+            submittedByParticipantUid: null,
+            locked: true,
+          },
+        ],
+        meetingAttendance: [
+          {
+            recordKey: "att_dup_batch",
+            weekStart: "2026-12-21",
+            kind: "midweek",
+            meetingDate: "2026-12-24",
+            attendance: 75,
+            inPersonAttendance: 60,
+            onlineAttendance: 15,
+            skipped: false,
+            skipReason: null,
+            circuitVisit: false,
+          },
+          {
+            recordKey: "att_dup_batch",
+            weekStart: "2026-12-21",
+            kind: "midweek",
+            meetingDate: "2026-12-24",
+            attendance: 99,
+            inPersonAttendance: 80,
+            onlineAttendance: 19,
+            skipped: false,
+            skipReason: null,
+            circuitVisit: true,
+          },
+        ],
+        notices: [],
+        specialEvents: [],
+        publicTalks: [],
+        territories: [],
+        fieldServiceArrangements: [],
+        groupVisits: [],
+      },
+      { part_alpha_01: 101 },
+      "2026-12-31T16:00:00.000Z",
+    );
+
+    expect(counts.fieldServiceReports).toEqual({ created: 1, updated: 0, skipped: 1 });
+    expect(counts.meetingAttendance).toEqual({ created: 1, updated: 0, skipped: 0 });
+    expect(dest.store.service_reports).toHaveLength(1);
+    expect(dest.store.service_reports?.[0]?.remarks).toBe("First valid");
+    expect(dest.store.attendance_records).toHaveLength(1);
+    expect(dest.store.attendance_records?.[0]?.attendance).toBe(75);
+  });
 });
