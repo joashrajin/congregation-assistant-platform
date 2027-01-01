@@ -15,7 +15,11 @@ export const metadata = {
 
 export default async function PrintFieldServicePage({ db, user }: PageProps) {
   const [settingsRows, arrangements, visits] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+      columns: { congregationName: true },
+    }),
     db.system.field_service_arrangements.list({
       orderBy: { weekday: "asc" },
       limit: 100,

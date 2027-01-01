@@ -11,6 +11,11 @@ import WorkspaceTerritoriesPage from "../sp/app/workspace/territories/page";
 import WorkspaceTalksPage from "../sp/app/workspace/talks/page";
 import WorkspaceHallPage from "../sp/app/workspace/hall/page";
 import PrintBranchReportPage from "../sp/app/workspace/prints/branch-report/page";
+import PrintSchedulePage from "../sp/app/workspace/prints/schedule/page";
+import PrintHallRotaPage from "../sp/app/workspace/prints/hall-rota/page";
+import PrintPublicTalksPage from "../sp/app/workspace/prints/public-talks/page";
+import PrintFieldServicePage from "../sp/app/workspace/prints/field-service/page";
+import PrintTerritoriesPage from "../sp/app/workspace/prints/territories/page";
 
 type Row = Record<string, unknown> & { id: number };
 
@@ -26,11 +31,30 @@ interface RecordedListOp {
   opts?: ListOptions;
 }
 
+function compareValues(a: unknown, b: unknown): number {
+  if (typeof a === "number" && typeof b === "number") {
+    return a - b;
+  }
+  const as = String(a ?? "");
+  const bs = String(b ?? "");
+  return as < bs ? -1 : as > bs ? 1 : 0;
+}
+
 function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
   if (!where) return true;
   for (const [key, condition] of Object.entries(where)) {
     if (condition === undefined) continue;
-    if (row[key] !== condition) return false;
+    const value = row[key];
+    if (condition !== null && typeof condition === "object" && !Array.isArray(condition)) {
+      const ops = condition as Record<string, unknown>;
+      if ("gte" in ops && ops.gte !== undefined && compareValues(value, ops.gte) < 0) return false;
+      if ("gt" in ops && ops.gt !== undefined && compareValues(value, ops.gt) <= 0) return false;
+      if ("lte" in ops && ops.lte !== undefined && compareValues(value, ops.lte) > 0) return false;
+      if ("lt" in ops && ops.lt !== undefined && compareValues(value, ops.lt) >= 0) return false;
+      if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(value)) return false;
+      continue;
+    }
+    if (value !== condition) return false;
   }
   return true;
 }
@@ -59,6 +83,8 @@ function createWaveTrackingDb(seed?: Partial<Record<string, Row[]>>) {
     branch_report_submissions: [],
     attendance_records: [],
     memorial_attendance: [],
+    meeting_weeks: [],
+    meeting_parts: [],
   };
 
   if (seed) {
@@ -113,7 +139,18 @@ function createWaveTrackingDb(seed?: Partial<Record<string, Row[]>>) {
         if (typeof opts?.limit === "number") {
           rows = rows.slice(0, opts.limit);
         }
-        resolve(rows.map((r) => ({ ...r })));
+        resolve(
+          rows.map((r) => {
+            if (!opts?.columns) return { ...r };
+            const projected: Record<string, unknown> = {};
+            for (const [col, include] of Object.entries(opts.columns)) {
+              if (include) {
+                projected[col] = r[col];
+              }
+            }
+            return projected as Row;
+          }),
+        );
       });
     });
   }
@@ -328,5 +365,291 @@ describe("workspace open-status SQL filtering", () => {
     expect(rendered).toContain("treq_open_oldest_001");
     expect(rendered).toContain("Samuel Pending");
     expect(rendered).not.toContain("treq_closed_001");
+  });
+});
+
+describe("print page SQL month filters and column projections", () => {
+  it("PrintBranchReportPage pushes attendance_records month range to SQL, projects workspace_settings, and renders historical months past 120 newer rows", async () => {
+    const newerAttendance: Row[] = Array.from({ length: 130 }, (_, i) => {
+      const year = 2025 + Math.floor(i / 60);
+      const month = ((Math.floor(i / 5) % 12) + 1);
+      const day = (i % 5) * 5 + 1;
+      const dateStr = `${String(year)}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      return {
+        id: i + 10,
+        weekStart: dateStr,
+        kind: i % 2 === 0 ? "midweek" : "weekend",
+        meetingDate: dateStr,
+        attendance: 100,
+        inPersonAttendance: 80,
+        onlineAttendance: 20,
+        skipped: false,
+        skipReason: null,
+        circuitVisit: false,
+      };
+    });
+
+    const historicalAttendance: Row = {
+      id: 1,
+      weekStart: "2023-03-06",
+      kind: "weekend",
+      meetingDate: "2023-03-12",
+      attendance: 147,
+      inPersonAttendance: 120,
+      onlineAttendance: 27,
+      skipped: false,
+      skipReason: null,
+      circuitVisit: false,
+    };
+
+    const mock = createWaveTrackingDb({
+      workspace_settings: [
+        {
+          id: 1,
+          singletonKey: "default",
+          congregationName: "Westview Congregation",
+          privacyNoticeText: "X".repeat(6000),
+        },
+      ],
+      attendance_records: [...newerAttendance, historicalAttendance],
+    });
+
+    const tree = await PrintBranchReportPage({
+      db: mock.db,
+      search: { year: "2023", month: "3" },
+    } as never);
+
+    const ops = mock.getAllOps();
+    const settingsOp = ops.find((op) => op.table === "workspace_settings");
+    const attendanceOp = ops.find((op) => op.table === "attendance_records");
+
+    expect(settingsOp?.opts).toEqual({
+      where: { singletonKey: "default" },
+      limit: 1,
+      columns: { congregationName: true },
+    });
+    expect(attendanceOp?.opts).toEqual({
+      where: { meetingDate: { gte: "2023-03-01", lt: "2023-04-01" } },
+      orderBy: { meetingDate: "desc" },
+      limit: 40,
+    });
+
+    const rendered = collectJsxText(tree);
+    expect(rendered).toContain("Westview Congregation");
+    expect(rendered).toContain("147");
+  });
+
+  it("PrintBranchReportPage handles December year rollover bounds in SQL", async () => {
+    const mock = createWaveTrackingDb({
+      attendance_records: [
+        {
+          id: 1,
+          weekStart: "2025-12-29",
+          kind: "midweek",
+          meetingDate: "2025-12-31",
+          attendance: 91,
+          inPersonAttendance: 71,
+          onlineAttendance: 20,
+          skipped: false,
+          skipReason: null,
+          circuitVisit: false,
+        },
+        {
+          id: 2,
+          weekStart: "2025-12-29",
+          kind: "weekend",
+          meetingDate: "2026-01-01",
+          attendance: 99,
+          inPersonAttendance: 79,
+          onlineAttendance: 20,
+          skipped: false,
+          skipReason: null,
+          circuitVisit: false,
+        },
+      ],
+    });
+
+    const tree = await PrintBranchReportPage({
+      db: mock.db,
+      search: { year: "2025", month: "12" },
+    } as never);
+
+    const attendanceOp = mock.getAllOps().find((op) => op.table === "attendance_records");
+    expect(attendanceOp?.opts).toEqual({
+      where: { meetingDate: { gte: "2025-12-01", lt: "2026-01-01" } },
+      orderBy: { meetingDate: "desc" },
+      limit: 40,
+    });
+
+    const rendered = collectJsxText(tree);
+    expect(rendered).toContain("91");
+    expect(rendered).not.toContain("99");
+  });
+
+  it("PrintSchedulePage filters meeting_weeks by scheduleMonth in SQL, projects participants and settings, and renders months beyond 52 earlier weeks", async () => {
+    const earlierWeeks: Row[] = Array.from({ length: 56 }, (_, i) => {
+      const year = 2024 + Math.floor(i / 48);
+      const month = ((Math.floor(i / 4) % 12) + 1);
+      const day = (i % 4) * 7 + 1;
+      const ym = `${String(year)}-${String(month).padStart(2, "0")}`;
+      const d = `${ym}-${String(day).padStart(2, "0")}`;
+      return {
+        id: i + 1,
+        weekUid: `wk_${String(i + 1)}`,
+        weekDate: d,
+        bibleReading: `GENESIS ${String(i + 1)}`,
+        meetingDate: d,
+        weekendDate: d,
+        scheduleMonth: ym,
+        archived: false,
+        cancelled: false,
+        circuitVisit: false,
+      };
+    });
+
+    const targetWeek: Row = {
+      id: 100,
+      weekUid: "wk_target_2026_08",
+      weekDate: "2026-08-03",
+      bibleReading: "PSALMS 90-91",
+      meetingDate: "2026-08-06",
+      weekendDate: "2026-08-09",
+      scheduleMonth: "2026-08",
+      archived: false,
+      cancelled: false,
+      circuitVisit: false,
+    };
+
+    const mock = createWaveTrackingDb({
+      workspace_settings: [
+        {
+          id: 1,
+          singletonKey: "default",
+          congregationName: "Harbor Congregation",
+          privacyNoticeText: "Y".repeat(6000),
+        },
+      ],
+      meeting_weeks: [...earlierWeeks, targetWeek],
+      meeting_parts: [
+        {
+          id: 200,
+          weekId: 100,
+          section: "treasures",
+          partNumber: 1,
+          title: "Opening Treasures Talk",
+          duration: 10,
+          partType: "talk",
+          requiresAssistant: false,
+          assignedParticipantId: 5,
+          assistantParticipantId: null,
+        },
+      ],
+      participants: [
+        {
+          id: 5,
+          participantUid: "part_5",
+          displayName: "Daniel Speaker",
+          active: true,
+          email: "hidden@example.com",
+        },
+      ],
+    });
+
+    const tree = await PrintSchedulePage({
+      db: mock.db,
+      search: { month: "2026-08" },
+    } as never);
+
+    const ops = mock.getAllOps();
+    expect(ops.find((op) => op.table === "workspace_settings")?.opts).toEqual({
+      where: { singletonKey: "default" },
+      limit: 1,
+      columns: { congregationName: true },
+    });
+    expect(ops.find((op) => op.table === "meeting_weeks")?.opts).toEqual({
+      where: { archived: false, scheduleMonth: "2026-08" },
+      orderBy: { meetingDate: "asc" },
+      limit: 12,
+    });
+    expect(ops.find((op) => op.table === "participants")?.opts).toEqual({
+      where: { active: true },
+      orderBy: { displayName: "asc" },
+      limit: 500,
+      columns: { id: true, participantUid: true, displayName: true },
+    });
+
+    const rendered = collectJsxText(tree).replace(/\s+/g, " ");
+    expect(rendered).toContain("Harbor Congregation");
+    expect(rendered).toContain("Opening Treasures Talk");
+    expect(rendered).toContain("Daniel Speaker");
+    expect(rendered).toContain("1 week(s)");
+  });
+
+  it("PrintSchedulePage falls back to 24 unarchived weeks when month is missing or invalid", async () => {
+    const weeks: Row[] = Array.from({ length: 30 }, (_, i) => {
+      const month = Math.floor(i / 4) + 1;
+      const day = (i % 4) * 7 + 1;
+      const ym = `2026-${String(month).padStart(2, "0")}`;
+      const d = `${ym}-${String(day).padStart(2, "0")}`;
+      return {
+        id: i + 1,
+        weekUid: `wk_${String(i + 1)}`,
+        weekDate: d,
+        bibleReading: null,
+        meetingDate: d,
+        weekendDate: d,
+        scheduleMonth: ym,
+        archived: false,
+        cancelled: false,
+        circuitVisit: false,
+      };
+    });
+
+    const mock = createWaveTrackingDb({ meeting_weeks: weeks });
+    const tree = await PrintSchedulePage({
+      db: mock.db,
+      search: { month: "not-a-month" },
+    } as never);
+
+    expect(mock.getAllOps().find((op) => op.table === "meeting_weeks")?.opts).toEqual({
+      where: { archived: false },
+      orderBy: { meetingDate: "asc" },
+      limit: 24,
+    });
+
+    const rendered = collectJsxText(tree).replace(/\s+/g, " ");
+    expect(rendered).toContain("Congregation");
+    expect(rendered).toContain("24 week(s)");
+  });
+
+  it("all remaining print pages project congregationName on workspace_settings", async () => {
+    const pages = [
+      { name: "PrintHallRotaPage", fn: PrintHallRotaPage },
+      { name: "PrintPublicTalksPage", fn: PrintPublicTalksPage },
+      { name: "PrintFieldServicePage", fn: PrintFieldServicePage },
+      { name: "PrintTerritoriesPage", fn: PrintTerritoriesPage },
+    ];
+
+    for (const page of pages) {
+      const mock = createWaveTrackingDb({
+        workspace_settings: [
+          {
+            id: 1,
+            singletonKey: "default",
+            congregationName: `${page.name} Hall`,
+            privacyNoticeText: "Z".repeat(6000),
+          },
+        ],
+      });
+
+      const tree = await page.fn({ db: mock.db } as never);
+      const settingsOp = mock.getAllOps().find((op) => op.table === "workspace_settings");
+      expect(settingsOp?.opts).toEqual({
+        where: { singletonKey: "default" },
+        limit: 1,
+        columns: { congregationName: true },
+      });
+      expect(collectJsxText(tree)).toContain(`${page.name} Hall`);
+    }
   });
 });

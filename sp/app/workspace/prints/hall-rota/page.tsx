@@ -15,7 +15,11 @@ export const metadata = {
 
 export default async function PrintHallRotaPage({ db, user }: PageProps) {
   const [settingsRows, peers, duties] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+      columns: { congregationName: true },
+    }),
     db.system.hall_bridge_peers.list({
       orderBy: { displayName: "asc" },
       limit: 50,

@@ -15,7 +15,11 @@ export const metadata = {
 
 export default async function PrintTerritoriesPage({ db, user }: PageProps) {
   const [settingsRows, territories] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+      columns: { congregationName: true },
+    }),
     db.system.territories.list({
       orderBy: { code: "asc" },
       limit: 500,
