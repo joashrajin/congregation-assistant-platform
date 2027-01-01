@@ -257,6 +257,54 @@ describe("safeOutboundFetch DNS and redirect protections", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("allows valid HTTPS hosts when no DNS resolver is registered while still blocking invalid literals/schemes and failing closed when a resolver is installed", async () => {
+    setOutboundDnsResolver(null);
+    const fetchSpy = vi.fn(async () => new Response("ok", { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const res = await safeOutboundFetch("https://push.example/send/demo");
+    expect(res.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fetchSpy.mockClear();
+
+    // Private/loopback IP literals and invalid schemes remain blocked without a resolver.
+    await expect(
+      safeOutboundFetch("https://127.0.0.1/push-endpoint"),
+    ).rejects.toMatchObject({
+      name: "OutboundHttpError",
+      code: "invalid_url",
+    });
+    await expect(
+      safeOutboundFetch("http://push.example/send/demo"),
+    ).rejects.toMatchObject({
+      name: "OutboundHttpError",
+      code: "invalid_url",
+    });
+
+    // Explicit per-call resolveHost override still fails closed on private IPs and resolver errors.
+    await expect(
+      safeOutboundFetch("https://loopback-canary.example.test/push-endpoint", {
+        resolveHost: async () => ["127.0.0.1"],
+      }),
+    ).rejects.toMatchObject({
+      name: "OutboundHttpError",
+      code: "blocked_host",
+    });
+    await expect(
+      safeOutboundFetch("https://loopback-canary.example.test/push-endpoint", {
+        resolveHost: async () => {
+          throw new Error("ENOTFOUND");
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: "OutboundHttpError",
+      code: "dns_failed",
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("rejects HTTP 3xx redirects without following them", async () => {
     const fetchSpy = vi.fn(async (_url: string, init?: RequestInit) => {
       expect(init?.redirect).toBe("manual");
