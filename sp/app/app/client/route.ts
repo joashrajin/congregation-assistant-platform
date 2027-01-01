@@ -31,10 +31,15 @@ export async function GET(): Promise<RouteResponse> {
     button.danger { background:var(--danger); }
     button:disabled { opacity:0.55; cursor:not-allowed; }
     .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-    .err { color:var(--danger); font-size:0.875rem; margin-top:8px; }
+    .err { color:var(--danger); font-size:0.875rem; margin:8px 0 0; }
     .ok { color:var(--ok); font-size:0.875rem; margin:6px 0 0; }
+    .err:empty, .ok:empty { margin:0; }
     .item { border-top:1px solid var(--border); padding:8px 0; }
     .item:first-child { border-top:none; }
+    .report-fieldset { border:none; border-top:1px solid var(--border); margin:0; padding:8px 0; min-width:0; }
+    .report-fieldset:first-child { border-top:none; }
+    .report-fieldset legend { font-weight:600; padding:0; margin:0; float:left; width:100%; }
+    .report-fieldset legend + * { clear:both; }
     .item-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
     .badge { display:inline-block; background:#e2e8f0; color:var(--ink); border-radius:999px; padding:2px 8px; font-size:0.72rem; font-weight:600; white-space:nowrap; }
     .subtabs { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 12px; }
@@ -50,7 +55,7 @@ export async function GET(): Promise<RouteResponse> {
 <body>
   <header>
     <h1>Congregation Assistant</h1>
-    <p id="status" class="muted" aria-live="polite">Not paired yet. Enter a one-time pairing code from Mobile devices.</p>
+    <p id="status" class="muted" aria-live="polite" role="status" aria-atomic="true">Not paired yet. Enter a one-time pairing code from Mobile devices.</p>
   </header>
 
   <main>
@@ -67,7 +72,7 @@ export async function GET(): Promise<RouteResponse> {
       <label for="device-name">Device label</label>
       <input id="device-name" type="text" placeholder="My iPhone or iPad" />
       <button id="pair-btn" type="button">Pair device</button>
-      <p id="pair-error" class="err hidden" role="alert"></p>
+      <p id="pair-error" class="err" role="alert" aria-live="assertive" aria-atomic="true"></p>
     </section>
 
     <section id="app-view" class="hidden">
@@ -76,7 +81,7 @@ export async function GET(): Promise<RouteResponse> {
         <button id="refresh-btn" class="secondary" type="button">Refresh</button>
         <button id="disconnect-btn" class="danger" type="button">Disconnect device</button>
       </div>
-      <p id="app-error" class="err hidden" role="alert"></p>
+      <p id="app-error" class="err" role="alert" aria-live="assertive" aria-atomic="true"></p>
     </section>
   </main>
 
