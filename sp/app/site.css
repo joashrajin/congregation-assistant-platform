@@ -681,8 +681,57 @@ p {
   border-left-color: var(--status-err-ink);
 }
 
+.notice-info {
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  border: 1px solid var(--accent);
+  border-left: 4px solid var(--accent);
+  max-width: none;
+  margin-top: 0;
+}
+
 .notice p:last-child {
   margin-bottom: 0;
+}
+
+.override-details {
+  margin: 0.5rem 0 1rem;
+}
+
+.override-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.92rem;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  list-style: none;
+}
+
+.override-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.override-details summary::before {
+  content: "▸";
+  display: inline-block;
+  font-size: 0.85em;
+  transition: transform 120ms ease;
+}
+
+.override-details[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.override-details summary:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.override-details .field {
+  margin-top: 0.65rem;
 }
 
 .status-pill {
