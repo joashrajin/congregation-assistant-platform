@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseMobileDateTimeMs } from "../sp/lib/mobile-auth";
 import {
   indexParticipantsById,
   lookupParticipantDisplayName,
@@ -211,7 +212,10 @@ async function loadImportPage(StatusResultCard: StatusResultCardComponent) {
   const body = transformed.code
     .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
     .replace(/export\s+const\s+/g, "const ")
-    .replace(/export\s+default\s+function\s+WorkspaceImportPage/, "function WorkspaceImportPage");
+    .replace(
+      /export\s+default\s+async\s+function\s+WorkspaceImportPage/,
+      "async function WorkspaceImportPage",
+    );
 
   const factory = new Function(
     "__h",
@@ -220,6 +224,7 @@ async function loadImportPage(StatusResultCard: StatusResultCardComponent) {
     "WorkspaceSubnav",
     "Link",
     "useFormState",
+    "parseMobileDateTimeMs",
     "applyMigrationBundle",
     "previewMigrationBundle",
     `${body}\nreturn WorkspaceImportPage;`,
@@ -232,9 +237,10 @@ async function loadImportPage(StatusResultCard: StatusResultCardComponent) {
     WorkspaceSubnav,
     Link,
     useFormState,
+    parseMobileDateTimeMs,
     mockApplyMigrationBundle,
     mockPreviewMigrationBundle,
-  ) as (props: Record<string, unknown>) => unknown;
+  ) as (props: Record<string, unknown>) => Promise<unknown>;
 }
 
 async function loadHallPage(StatusResultCard: StatusResultCardComponent) {
@@ -336,7 +342,7 @@ describe("StatusResultCard component", () => {
 describe("Workspace result cards accessibility", () => {
   let StatusResultCard: StatusResultCardComponent;
   let WorkspaceDevicesPage: (props: Record<string, unknown>) => Promise<unknown>;
-  let WorkspaceImportPage: (props: Record<string, unknown>) => unknown;
+  let WorkspaceImportPage: (props: Record<string, unknown>) => Promise<unknown>;
   let WorkspaceHallPage: (props: Record<string, unknown>) => Promise<unknown>;
 
   beforeAll(async () => {
@@ -397,7 +403,7 @@ describe("Workspace result cards accessibility", () => {
     expect(html).toContain('aria-label="QR payload JSON (contract v2)"');
   });
 
-  it("renders WorkspaceImportPage previewState.result with StatusResultCard, h2, h3 deferred modules, and isolated role=status", () => {
+  it("renders WorkspaceImportPage previewState.result with StatusResultCard, h2, h3 deferred modules, and isolated role=status", async () => {
     formStates.set(mockPreviewMigrationBundle, {
       pending: false,
       error: null,
@@ -430,7 +436,9 @@ describe("Workspace result cards accessibility", () => {
       values: {},
     });
 
-    const html = renderToHtml(WorkspaceImportPage({ db: {}, search: {}, params: {}, user: null }));
+    const html = renderToHtml(
+      await WorkspaceImportPage({ db: {}, search: {}, params: {}, user: null }),
+    );
 
     assertValidHeadingOutline(html);
     expect(html).not.toMatch(/<section[^>]*class="card card-highlight"[^>]*role="status"/);
