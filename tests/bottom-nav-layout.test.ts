@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -271,9 +272,12 @@ const CHROME_BIN = findChromiumBinary();
 describe.skipIf(!CHROME_BIN)("bottom-nav browser layout regression (WCAG 2.2 SC 1.4.12)", () => {
   let chromeProc: ChildProcess | null = null;
   let cdp: CdpSession | null = null;
+  let userDataDir: string | null = null;
 
   beforeAll(async () => {
     const port = await getFreePort();
+    userDataDir = mkdtempSync(join(tmpdir(), "bottom-nav-chrome-"));
+    let stderrOutput = "";
     chromeProc = spawn(
       CHROME_BIN!,
       [
@@ -281,14 +285,28 @@ describe.skipIf(!CHROME_BIN)("bottom-nav browser layout regression (WCAG 2.2 SC 
         "--no-sandbox",
         "--disable-gpu",
         "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-networking",
+        `--user-data-dir=${userDataDir}`,
         `--remote-debugging-port=${port}`,
         "about:blank",
       ],
-      { stdio: "ignore" },
+      { stdio: ["ignore", "ignore", "pipe"] },
     );
+    chromeProc.stderr?.on("data", (chunk: Buffer) => {
+      if (stderrOutput.length < 4096) {
+        stderrOutput += chunk.toString("utf8");
+      }
+    });
 
     let wsUrl = "";
-    for (let attempt = 0; attempt < 50; attempt++) {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      if (chromeProc.exitCode !== null) {
+        break;
+      }
       try {
         const res = await fetch(`http://127.0.0.1:${port}/json/list`);
         const targets = (await res.json()) as Array<{
@@ -307,7 +325,9 @@ describe.skipIf(!CHROME_BIN)("bottom-nav browser layout regression (WCAG 2.2 SC 
     }
 
     if (!wsUrl) {
-      throw new Error("Chrome headless failed to expose a CDP page target");
+      throw new Error(
+        `Chrome headless failed to expose a CDP page target (exitCode=${chromeProc.exitCode})${stderrOutput ? `: ${stderrOutput.trim()}` : ""}`,
+      );
     }
 
     cdp = await CdpSession.connect(wsUrl);
@@ -318,6 +338,14 @@ describe.skipIf(!CHROME_BIN)("bottom-nav browser layout regression (WCAG 2.2 SC 
   afterAll(() => {
     cdp?.close();
     chromeProc?.kill("SIGKILL");
+    if (userDataDir) {
+      try {
+        rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // Ignore teardown race if Chrome subprocesses are still exiting
+      }
+      userDataDir = null;
+    }
   });
 
   async function measureBottomNav(options: {

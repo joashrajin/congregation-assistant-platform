@@ -90,6 +90,12 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   };
   let nextId = 1000;
   const queryLog: { table: string; method: string; opts?: unknown }[] = [];
+  const projQueryLog: Array<{
+    table: string;
+    op: "list" | "get";
+    columns?: Record<string, boolean>;
+    bytes: number;
+  }> = [];
 
   function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
     if (!where) return true;
@@ -108,14 +114,18 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   }
 
   function projectRow(row: Row, columns?: Record<string, boolean>): Row {
-    if (!columns) return row;
-    const pickedKeys = Object.entries(columns)
-      .filter(([, selected]) => selected === true)
-      .map(([key]) => key);
-    if (pickedKeys.length === 0) return row;
+    if (!columns) return { ...row };
+    const entries = Object.entries(columns);
+    const hasTrue = entries.some(([, v]) => v === true);
     const out: Record<string, unknown> = {};
-    for (const key of pickedKeys) {
-      if (key in row) out[key] = row[key];
+    if (hasTrue) {
+      for (const [k, v] of entries) {
+        if (v === true && k in row) out[k] = row[k];
+      }
+    } else {
+      for (const [k, v] of Object.entries(row)) {
+        if (columns[k] !== false) out[k] = v;
+      }
     }
     return out as Row;
   }
@@ -129,13 +139,32 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
       }) => {
         queryLog.push({ table: name, method: "list", opts });
         const rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
-        return rows.slice(0, opts?.limit ?? rows.length).map((r) => projectRow(r, opts?.columns));
+        const projected = rows
+          .slice(0, opts?.limit ?? rows.length)
+          .map((r) => projectRow(r, opts?.columns));
+        projQueryLog.push({
+          table: name,
+          op: "list",
+          columns: opts?.columns,
+          bytes: Buffer.byteLength(JSON.stringify(projected), "utf8"),
+        });
+        return projected;
       },
       count: async (opts?: { where?: Record<string, unknown> }) => {
         queryLog.push({ table: name, method: "count", opts });
         return (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where)).length;
       },
-      get: async (id: number) => (tables[name] ?? []).find((r) => r.id === id) ?? null,
+      get: async (id: number, opts?: { columns?: Record<string, boolean> }) => {
+        const found = (tables[name] ?? []).find((r) => r.id === id) ?? null;
+        const projected = found ? projectRow(found, opts?.columns) : null;
+        projQueryLog.push({
+          table: name,
+          op: "get",
+          columns: opts?.columns,
+          bytes: Buffer.byteLength(JSON.stringify(projected), "utf8"),
+        });
+        return projected;
+      },
       create: async (data: Record<string, unknown>) => {
         const row: Row = { id: ++nextId, ...data };
         if (!tables[name]) tables[name] = [];
@@ -160,6 +189,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   return {
     tables,
     queryLog,
+    projQueryLog,
     system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }),
   };
 }
@@ -1083,6 +1113,141 @@ describe("Cluster 1 mobile parity modules", () => {
       table: "shepherding_calls",
       method: "list",
       opts: { limit: 500, columns: { status: true } },
+    });
+  });
+
+  it("projects emergency_families list queries to omit recordEncrypted, cuts transfer >98% on 300 rows, and handles concurrent delete", async () => {
+    const { db, coord, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // Seed 300 households with ~15 KB ciphertext blobs; index 299 has no record yet
+    const largeCiphertext = "e".repeat(15000);
+    for (let i = 0; i < 300; i += 1) {
+      const hasRec = i < 299;
+      db.tables.emergency_families.push({
+        id: 5000 + i,
+        familyUid: `efam_${i}`,
+        groupLabel: `Group ${(i % 5) + 1}`,
+        householdName: `Household ${i}`,
+        memberParticipantUidsJson: JSON.stringify(i === 150 ? ["part-pub"] : [`part_other_${i}`]),
+        recordEncrypted: hasRec ? largeCiphertext : "",
+        recordUpdatedAt: hasRec ? "2026-12-01T10:00:00.000Z" : null,
+        updatedAt: "2026-12-01T10:00:00.000Z",
+      });
+    }
+    const unprojectedBytes = Buffer.byteLength(
+      JSON.stringify(db.tables.emergency_families),
+      "utf8",
+    );
+
+    // 1) GET /clm-mobile/v1/emergency-families omits recordEncrypted and computes hasRecord from recordUpdatedAt
+    db.projQueryLog.length = 0;
+    const listRes = await getEmergencyFamilies(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/emergency-families",
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = parseBody(listRes);
+    expect(listBody.families).toHaveLength(300);
+    expect(listBody.families[0].hasRecord).toBe(true);
+    expect(listBody.families[299].hasRecord).toBe(false);
+
+    const famListQueries = db.projQueryLog.filter(
+      (q) => q.table === "emergency_families" && q.op === "list",
+    );
+    expect(famListQueries).toHaveLength(1);
+    expect(famListQueries[0]!.columns).toBeDefined();
+    expect(famListQueries[0]!.columns?.recordEncrypted).toBeUndefined();
+    const listReduction = 1 - famListQueries[0]!.bytes / unprojectedBytes;
+    expect(listReduction).toBeGreaterThan(0.98);
+
+    // 2) PUT /clm-mobile/v1/self-emergency-info omits recordEncrypted on list and encrypts payload
+    db.projQueryLog.length = 0;
+    const putRes = await putSelfEmergency(
+      signRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/self-emergency-info",
+        body: JSON.stringify({ payload: { contactName: "Projected Contact", phone: "555-0199" } }),
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(putRes.status).toBe(200);
+    const putListQueries = db.projQueryLog.filter(
+      (q) => q.table === "emergency_families" && q.op === "list",
+    );
+    expect(putListQueries).toHaveLength(1);
+    expect(putListQueries[0]!.columns).toBeDefined();
+    expect(putListQueries[0]!.columns?.recordEncrypted).toBeUndefined();
+    const putReduction = 1 - putListQueries[0]!.bytes / unprojectedBytes;
+    expect(putReduction).toBeGreaterThan(0.98);
+
+    // 3) GET /clm-mobile/v1/self-emergency-info omits recordEncrypted on list, fetches single row via get
+    db.projQueryLog.length = 0;
+    const getRes = await getSelfEmergency(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/self-emergency-info",
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(getRes.status).toBe(200);
+    const getBody = parseBody(getRes);
+    expect(getBody.hasFamily).toBe(true);
+    expect(getBody.familyId).toBe("efam_150");
+    expect(getBody.record).toEqual({ contactName: "Projected Contact", phone: "555-0199" });
+
+    const getListQueries = db.projQueryLog.filter(
+      (q) => q.table === "emergency_families" && q.op === "list",
+    );
+    const getRowQueries = db.projQueryLog.filter(
+      (q) => q.table === "emergency_families" && q.op === "get",
+    );
+    expect(getListQueries).toHaveLength(1);
+    expect(getListQueries[0]!.columns).toBeDefined();
+    expect(getListQueries[0]!.columns?.recordEncrypted).toBeUndefined();
+    expect(getRowQueries).toHaveLength(1);
+    expect(getRowQueries[0]!.columns).toEqual({ recordEncrypted: true });
+    const getTotalBytes = getListQueries[0]!.bytes + getRowQueries[0]!.bytes;
+    const getReduction = 1 - getTotalBytes / unprojectedBytes;
+    expect(getReduction).toBeGreaterThan(0.98);
+
+    // 4) Concurrent purge between list and get returns hasFamily: false cleanly
+    const origSystem = db.system as Record<string, unknown>;
+    const concurrentDb = {
+      ...db,
+      system: new Proxy(origSystem, {
+        get(target, prop: string) {
+          const table = (target as Record<string, Record<string, unknown>>)[prop];
+          if (prop === "emergency_families") {
+            return {
+              ...table,
+              get: async () => null,
+            };
+          }
+          return table;
+        },
+      }),
+    };
+    const concurrentRes = await getSelfEmergency(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/self-emergency-info",
+        ...pub,
+      }) as never,
+      { db: concurrentDb } as never,
+    );
+    expect(concurrentRes.status).toBe(200);
+    expect(parseBody(concurrentRes)).toEqual({
+      contractVersion: 1,
+      hasFamily: false,
+      familyId: null,
+      record: null,
     });
   });
 });

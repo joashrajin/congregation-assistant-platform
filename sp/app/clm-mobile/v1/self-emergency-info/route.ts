@@ -22,7 +22,16 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   });
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
-  const families = await db.system.emergency_families.list({ limit: 300 });
+  const families = await db.system.emergency_families.list({
+    limit: 300,
+    columns: {
+      id: true,
+      familyUid: true,
+      householdName: true,
+      memberParticipantUidsJson: true,
+      recordUpdatedAt: true,
+    },
+  });
   const mine = families.find((f) =>
     parseStringListJson(f.memberParticipantUidsJson).includes(device.participantUid),
   );
@@ -34,7 +43,22 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       record: null,
     });
   }
-  const dec = decryptProtectedText(EMERGENCY_RECORD_PURPOSE, mine.familyUid, mine.recordEncrypted);
+  const detail = await db.system.emergency_families.get(mine.id, {
+    columns: { recordEncrypted: true },
+  });
+  if (!detail) {
+    return mobileJson(200, {
+      contractVersion: 1,
+      hasFamily: false,
+      familyId: null,
+      record: null,
+    });
+  }
+  const dec = decryptProtectedText(
+    EMERGENCY_RECORD_PURPOSE,
+    mine.familyUid,
+    detail.recordEncrypted,
+  );
   if (!dec.ok) {
     return mobileError(
       503,
@@ -72,7 +96,14 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "payload object is required.");
   }
   const device = auth.device!;
-  const families = await db.system.emergency_families.list({ limit: 300 });
+  const families = await db.system.emergency_families.list({
+    limit: 300,
+    columns: {
+      id: true,
+      familyUid: true,
+      memberParticipantUidsJson: true,
+    },
+  });
   const mine = families.find((f) =>
     parseStringListJson(f.memberParticipantUidsJson).includes(device.participantUid),
   );

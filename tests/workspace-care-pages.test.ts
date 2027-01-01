@@ -145,6 +145,8 @@ class MockTable {
   rows: MockRow[] = [];
   nextId = 1;
   deletedIds: number[] = [];
+  listCalls: Array<{ columns?: Record<string, boolean>; bytes: number }> = [];
+  getCalls: Array<{ id: number; columns?: Record<string, boolean>; bytes: number }> = [];
 
   constructor(seed: MockRow[] = []) {
     this.rows = seed.map((r) => ({ ...r }));
@@ -152,7 +154,28 @@ class MockTable {
     this.nextId = maxId + 1;
   }
 
-  async list(opts?: { where?: Record<string, unknown>; limit?: number }): Promise<MockRow[]> {
+  private projectRow(row: MockRow, columns?: Record<string, boolean>): MockRow {
+    if (!columns) return { ...row };
+    const entries = Object.entries(columns);
+    const hasTrue = entries.some(([, v]) => v === true);
+    const out: Record<string, unknown> = {};
+    if (hasTrue) {
+      for (const [k, v] of entries) {
+        if (v === true && k in row) out[k] = row[k];
+      }
+    } else {
+      for (const [k, v] of Object.entries(row)) {
+        if (columns[k] !== false) out[k] = v;
+      }
+    }
+    return out as MockRow;
+  }
+
+  async list(opts?: {
+    where?: Record<string, unknown>;
+    limit?: number;
+    columns?: Record<string, boolean>;
+  }): Promise<MockRow[]> {
     let items = [...this.rows];
     if (opts?.where) {
       for (const [k, v] of Object.entries(opts.where)) {
@@ -162,7 +185,23 @@ class MockTable {
     if (opts?.limit !== undefined) {
       items = items.slice(0, opts.limit);
     }
-    return items.map((r) => ({ ...r }));
+    const projected = items.map((r) => this.projectRow(r, opts?.columns));
+    this.listCalls.push({
+      columns: opts?.columns,
+      bytes: Buffer.byteLength(JSON.stringify(projected), "utf8"),
+    });
+    return projected;
+  }
+
+  async get(id: number, opts?: { columns?: Record<string, boolean> }): Promise<MockRow | null> {
+    const found = this.rows.find((r) => r.id === id) ?? null;
+    const projected = found ? this.projectRow(found, opts?.columns) : null;
+    this.getCalls.push({
+      id,
+      columns: opts?.columns,
+      bytes: Buffer.byteLength(JSON.stringify(projected), "utf8"),
+    });
+    return projected;
   }
 
   async create(data: Record<string, unknown>): Promise<MockRow> {
@@ -651,5 +690,50 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     expect(requestsHtml).toContain("Publisher Five");
     expect(requestsHtml).toContain("2027-03-01");
     expect(requestsHtml).toContain('href="/workspace"');
+  });
+
+  it("projects emergency_families in /workspace/care to omit recordEncrypted, preserves status labels, and cuts transfer >98% on 200 rows", async () => {
+    const largeCiphertext = "x".repeat(15000);
+    const seedFamilies: MockRow[] = [];
+    for (let i = 0; i < 200; i += 1) {
+      const hasRec = i < 199;
+      seedFamilies.push({
+        id: i + 1,
+        familyUid: `efam_care_${i}`,
+        groupLabel: `Group ${(i % 4) + 1}`,
+        householdName: i === 199 ? "Household Empty" : `Household ${i}`,
+        memberParticipantUidsJson: JSON.stringify([`part_${i}`]),
+        recordEncrypted: hasRec ? largeCiphertext : "",
+        recordUpdatedAt: hasRec ? "2026-12-01T10:00:00.000Z" : null,
+      });
+    }
+    const unprojectedBytes = Buffer.byteLength(JSON.stringify(seedFamilies), "utf8");
+
+    const CarePage = await loadPageFn("sp/app/workspace/care/page.tsx");
+
+    // With valid keys: hasRecord rows show "Stored (encrypted)", empty row shows "None"
+    setValidKeys();
+    const dbWithKeys = makeDb({ emergency_families: new MockTable(seedFamilies) });
+    const htmlWithKeys = renderToHtml(await CarePage({ db: dbWithKeys }));
+    expect(htmlWithKeys).toContain("Emergency households (200)");
+    expect(htmlWithKeys).toContain("Stored (encrypted)");
+    expect(htmlWithKeys).toContain("Household Empty");
+    expect(htmlWithKeys).toContain("None");
+
+    expect(dbWithKeys.system.emergency_families.listCalls).toHaveLength(1);
+    const call = dbWithKeys.system.emergency_families.listCalls[0]!;
+    expect(call.columns).toBeDefined();
+    expect(call.columns?.recordEncrypted).toBeUndefined();
+    const reduction = 1 - call.bytes / unprojectedBytes;
+    expect(reduction).toBeGreaterThan(0.98);
+
+    // Without keys: hasRecord rows show "Stored (key unavailable)"
+    delete process.env.CLM_DATA_KEY;
+    const dbNoKeys = makeDb({ emergency_families: new MockTable(seedFamilies.slice(0, 2)) });
+    const htmlNoKeys = renderToHtml(await CarePage({ db: dbNoKeys }));
+    expect(htmlNoKeys).toContain("Stored (key unavailable)");
+    expect(
+      dbNoKeys.system.emergency_families.listCalls[0]!.columns?.recordEncrypted,
+    ).toBeUndefined();
   });
 });
