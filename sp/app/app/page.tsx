@@ -10,7 +10,7 @@ export const metadata = {
 
 export default function MobileWebAppShellPage() {
   return (
-    <div style={{ maxWidth: "480px", margin: "0 auto", paddingBottom: "4.5rem" }}>
+    <div style={{ maxWidth: "480px", margin: "0 auto" }}>
       <header style={{ marginBottom: "1rem" }}>
         <p className="eyebrow-note" style={{ marginBottom: "0.25rem" }}>
           Congregation Assistant
@@ -26,7 +26,7 @@ export default function MobileWebAppShellPage() {
           <code>/clm-mobile/v1</code> using per-device P-256 keys.
         </p>
         <p style={{ marginBottom: 0, display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          <Link className="btn" href="/app/client">
+          <Link className="button" href="/app/client">
             Launch interactive companion
           </Link>
           <Link className="pill-link" href="/workspace/devices">
@@ -36,6 +36,7 @@ export default function MobileWebAppShellPage() {
       </section>
 
       <section className="card-stack">
+        <h2 style={{ fontSize: "1.1rem", marginTop: 0 }}>Companion features</h2>
         <div className="card">
           <h3 style={{ marginTop: 0 }}>My Assignments &amp; Schedule</h3>
           <p className="eyebrow-note" style={{ marginBottom: 0 }}>
@@ -73,22 +74,8 @@ export default function MobileWebAppShellPage() {
         </div>
       </section>
 
-      <nav
-        aria-label="App navigation"
-        style={{
-          position: "fixed",
-          bottom: 0,
-          left: 0,
-          right: 0,
-          display: "flex",
-          justifyContent: "space-around",
-          padding: "0.75rem 0.5rem",
-          background: "var(--surface, #fff)",
-          borderTop: "1px solid var(--border, #e2e8f0)",
-          zIndex: 20,
-        }}
-      >
-        <Link className="pill-link pill-link-active" href="/app">
+      <nav className="subnav-pills" aria-label="App navigation">
+        <Link className="pill-link pill-link-active" aria-current="page" href="/app">
           Home
         </Link>
         <Link className="pill-link" href="/workspace/schedule">
