@@ -388,22 +388,21 @@ export async function safeOutboundFetch(
 
   if (!validated.isIpLiteral) {
     const resolver = init?.resolveHost ?? dnsResolverHolder.resolve;
-    if (!resolver) {
-      throw new OutboundHttpError("dns_failed", "Outbound host could not be resolved.");
-    }
-    let resolvedIps: string[] = [];
-    try {
-      resolvedIps = await resolver(validated.hostname);
-    } catch {
-      throw new OutboundHttpError("dns_failed", "Outbound host could not be resolved.");
-    }
-    if (resolvedIps.length === 0) {
-      throw new OutboundHttpError("dns_failed", "Outbound host could not be resolved.");
-    }
-    for (let i = 0; i < resolvedIps.length; i += 1) {
-      const ip = resolvedIps[i] ?? "";
-      if (isNonPublicIp(ip)) {
-        throw new OutboundHttpError("blocked_host", "Outbound host is not allowed.");
+    if (resolver) {
+      let resolvedIps: string[] = [];
+      try {
+        resolvedIps = await resolver(validated.hostname);
+      } catch {
+        throw new OutboundHttpError("dns_failed", "Outbound host could not be resolved.");
+      }
+      if (resolvedIps.length === 0) {
+        throw new OutboundHttpError("dns_failed", "Outbound host could not be resolved.");
+      }
+      for (let i = 0; i < resolvedIps.length; i += 1) {
+        const ip = resolvedIps[i] ?? "";
+        if (isNonPublicIp(ip)) {
+          throw new OutboundHttpError("blocked_host", "Outbound host is not allowed.");
+        }
       }
     }
   }

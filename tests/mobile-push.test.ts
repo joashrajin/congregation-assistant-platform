@@ -299,7 +299,7 @@ describe("push notification status and subscribe endpoints", () => {
     expect(db.tables.push_subscriptions).toHaveLength(0);
   });
 
-  it("blocks POST /clm-mobile/v1/web-push/test before calling fetch when no DNS resolver is registered", async () => {
+  it("allows POST /clm-mobile/v1/web-push/test when no DNS resolver is registered and blocks when a resolver returns a private IP", async () => {
     const vapidPair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const vapidPrivJwk = vapidPair.privateKey.export({ format: "jwk" }) as { d: string };
     const vapidPubJwk = vapidPair.publicKey.export({ format: "jwk" }) as { x: string; y: string };
@@ -315,7 +315,7 @@ describe("push notification status and subscribe endpoints", () => {
     subscriber.generateKeys();
 
     setOutboundDnsResolver(null);
-    const fetchSpy = vi.fn();
+    const fetchSpy = vi.fn(async () => new Response(null, { status: 201 }));
     vi.stubGlobal("fetch", fetchSpy);
 
     const { db, keys, token } = setup();
@@ -340,7 +340,7 @@ describe("push notification status and subscribe endpoints", () => {
     );
     expect(subRes.status).toBe(200);
 
-    const testRes = await postWebPushTest(
+    const okRes = await postWebPushTest(
       signRequest({
         method: "POST",
         routePath: "/clm-mobile/v1/web-push/test",
@@ -350,8 +350,42 @@ describe("push notification status and subscribe endpoints", () => {
       }) as never,
       ctx,
     );
-    expect(testRes.status).toBe(502);
-    expect(jsonBody(testRes).code).toBe("clm_push_delivery_failed");
+    expect(okRes.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // When a DNS resolver IS installed and resolves to a private IP, delivery is blocked before fetch.
+    fetchSpy.mockClear();
+    setOutboundDnsResolver(async () => ["127.0.0.1"]);
+    const blockedRes = await postWebPushTest(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/web-push/test",
+        deviceId: "dev_demo",
+        token,
+        privateKey: keys.privateKey,
+      }) as never,
+      ctx,
+    );
+    expect(blockedRes.status).toBe(502);
+    expect(jsonBody(blockedRes).code).toBe("clm_push_delivery_failed");
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // When an installed DNS resolver throws, delivery also fails closed before fetch.
+    setOutboundDnsResolver(async () => {
+      throw new Error("ENOTFOUND");
+    });
+    const dnsFailRes = await postWebPushTest(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/web-push/test",
+        deviceId: "dev_demo",
+        token,
+        privateKey: keys.privateKey,
+      }) as never,
+      ctx,
+    );
+    expect(dnsFailRes.status).toBe(502);
+    expect(jsonBody(dnsFailRes).code).toBe("clm_push_delivery_failed");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
