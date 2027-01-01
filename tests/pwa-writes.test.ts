@@ -51,6 +51,9 @@ describe("Companion PWA write actions", () => {
     expect(js).not.toContain("dangerouslySetInnerHTML");
     expect(js).not.toContain("document.write");
     expect(js).not.toMatch(/\beval\s*\(/);
+    expect(js).not.toMatch(/\bvar\s+/);
+    expect(js).not.toMatch(/(?<!Number\.)\bisNaN\s*\(/);
+    expect(js).toContain("Number.isNaN(hoursVal)");
   });
 
   it("preserves CLM-MOBILE-V1 canonical signing with p1363ToDer", async () => {
@@ -93,6 +96,8 @@ describe("Companion PWA write actions", () => {
     const res = asPlain(await getServiceWorker());
     expect(res.status).toBe(200);
     const sw = String(res.body ?? "");
+    expect(() => new Function(sw)).not.toThrow();
+    expect(sw).not.toMatch(/\bvar\s+/);
     expect(sw).toContain('url.pathname.indexOf("/app/") !== 0');
     expect(sw).toContain('url.pathname.indexOf("/clm-mobile/") === 0');
     expect(sw).toContain('url.pathname.indexOf("/clm-hall-bridge/") === 0');

@@ -3,8 +3,8 @@ import type { RouteResponse } from "spacepress/server";
 export const access = "anyone";
 
 const SW_JS = `"use strict";
-var CACHE_NAME = "clm-pwa-shell-v1";
-var SHELL_URLS = ["/app/client", "/app/client.js", "/app/manifest.webmanifest"];
+const CACHE_NAME = "clm-pwa-shell-v1";
+const SHELL_URLS = ["/app/client", "/app/client.js", "/app/manifest.webmanifest"];
 
 self.addEventListener("install", function (event) {
   event.waitUntil(
@@ -27,9 +27,9 @@ self.addEventListener("activate", function (event) {
 });
 
 self.addEventListener("fetch", function (event) {
-  var req = event.request;
+  const req = event.request;
   if (req.method !== "GET") return;
-  var url = new URL(req.url);
+  const url = new URL(req.url);
   if (url.pathname.indexOf("/app/") !== 0 || url.pathname.indexOf("/clm-mobile/") === 0 || url.pathname.indexOf("/clm-hall-bridge/") === 0) {
     return;
   }

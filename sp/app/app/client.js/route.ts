@@ -4,56 +4,56 @@ export const access = "anyone";
 
 const CLIENT_JS = `"use strict";
 (function () {
-  var STORE_KEY = "clm_pwa_device_v1";
-  var statusEl = document.getElementById("status");
-  var pairView = document.getElementById("pair-view");
-  var appView = document.getElementById("app-view");
-  var tabBar = document.getElementById("tab-bar");
-  var contentEl = document.getElementById("content");
-  var pairError = document.getElementById("pair-error");
-  var appError = document.getElementById("app-error");
-  var currentTab = "home";
-  var currentScheduleView = "mine";
-  var currentLookupView = "talks";
-  var currentMe = null;
-  var renderSeq = 0;
-  var activeAbortController = null;
+  const STORE_KEY = "clm_pwa_device_v1";
+  const statusEl = document.getElementById("status");
+  const pairView = document.getElementById("pair-view");
+  const appView = document.getElementById("app-view");
+  const tabBar = document.getElementById("tab-bar");
+  const contentEl = document.getElementById("content");
+  const pairError = document.getElementById("pair-error");
+  const appError = document.getElementById("app-error");
+  let currentTab = "home";
+  let currentScheduleView = "mine";
+  let currentLookupView = "talks";
+  let currentMe = null;
+  let renderSeq = 0;
+  let activeAbortController = null;
 
   function b64url(bytes) {
-    var bin = "";
-    var arr = new Uint8Array(bytes);
-    for (var i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
+    let bin = "";
+    const arr = new Uint8Array(bytes);
+    for (let i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
     return btoa(bin).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
   }
 
   function b64std(bytes) {
-    var bin = "";
-    var arr = new Uint8Array(bytes);
-    for (var i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
+    let bin = "";
+    const arr = new Uint8Array(bytes);
+    for (let i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
     return btoa(bin);
   }
 
   function fromB64url(str) {
-    var pad = str.replace(/-/g, "+").replace(/_/g, "/");
+    let pad = str.replace(/-/g, "+").replace(/_/g, "/");
     while (pad.length % 4) pad += "=";
-    var bin = atob(pad);
-    var out = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    const bin = atob(pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
     return out;
   }
 
   async function sha256Hex(text) {
-    var data = new TextEncoder().encode(text);
-    var digest = await crypto.subtle.digest("SHA-256", data);
-    var arr = new Uint8Array(digest);
-    var hex = "";
-    for (var i = 0; i < arr.length; i += 1) hex += arr[i].toString(16).padStart(2, "0");
+    const data = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    const arr = new Uint8Array(digest);
+    let hex = "";
+    for (let i = 0; i < arr.length; i += 1) hex += arr[i].toString(16).padStart(2, "0");
     return hex;
   }
 
   function loadDevice() {
     try {
-      var raw = localStorage.getItem(STORE_KEY);
+      const raw = localStorage.getItem(STORE_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch (e) {
       return null;
@@ -78,35 +78,35 @@ const CLIENT_JS = `"use strict";
   }
 
   function addHeading(text) {
-    var h = document.createElement("h2");
+    const h = document.createElement("h2");
     h.textContent = text;
     contentEl.appendChild(h);
   }
 
   function addSubheading(text) {
-    var h = document.createElement("h3");
+    const h = document.createElement("h3");
     h.textContent = text;
     contentEl.appendChild(h);
   }
 
   function addItem(title, meta, badgeText) {
-    var div = document.createElement("div");
+    const div = document.createElement("div");
     div.className = "item";
-    var head = document.createElement("div");
+    const head = document.createElement("div");
     head.className = "item-head";
-    var strong = document.createElement("div");
+    const strong = document.createElement("div");
     strong.style.fontWeight = "600";
     strong.textContent = title;
     head.appendChild(strong);
     if (badgeText) {
-      var badge = document.createElement("span");
+      const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = badgeText;
       head.appendChild(badge);
     }
     div.appendChild(head);
     if (meta) {
-      var p = document.createElement("div");
+      const p = document.createElement("div");
       p.className = "muted";
       p.style.margin = "2px 0 0";
       p.textContent = meta;
@@ -116,14 +116,14 @@ const CLIENT_JS = `"use strict";
   }
 
   function appendSubtabs(items, activeKey, onSelect) {
-    var bar = document.createElement("div");
+    const bar = document.createElement("div");
     bar.className = "subtabs";
     bar.setAttribute("role", "tablist");
-    for (var i = 0; i < items.length; i += 1) {
+    for (let i = 0; i < items.length; i += 1) {
       (function (entry) {
-        var btn = document.createElement("button");
+        const btn = document.createElement("button");
         btn.type = "button";
-        var isActive = entry.key === activeKey;
+        const isActive = entry.key === activeKey;
         btn.className = isActive ? "active" : "";
         btn.setAttribute("role", "tab");
         btn.setAttribute("aria-selected", isActive ? "true" : "false");
@@ -167,7 +167,7 @@ const CLIENT_JS = `"use strict";
   }
 
   function handleUnauthorized(err) {
-    var msg = friendlyErrorMessage(err);
+    const msg = friendlyErrorMessage(err);
     resetLocalSession(msg);
     clearChildren(contentEl);
     showErr(appError, "");
@@ -176,35 +176,35 @@ const CLIENT_JS = `"use strict";
   }
 
   function canonicalQueryFromRoute(routePath) {
-    var qIdx = routePath.indexOf("?");
+    const qIdx = routePath.indexOf("?");
     if (qIdx < 0) {
       return { pathname: routePath, canonicalQuery: "{}" };
     }
-    var pathname = routePath.slice(0, qIdx);
-    var rawQuery = routePath.slice(qIdx + 1);
+    const pathname = routePath.slice(0, qIdx);
+    const rawQuery = routePath.slice(qIdx + 1);
     if (!rawQuery) {
       return { pathname: pathname, canonicalQuery: "{}" };
     }
-    var params = new URLSearchParams(rawQuery);
-    var keys = [];
+    const params = new URLSearchParams(rawQuery);
+    const keys = [];
     params.forEach(function (_val, key) {
       if (keys.indexOf(key) === -1) keys.push(key);
     });
     keys.sort();
-    var parts = [];
-    for (var i = 0; i < keys.length; i += 1) {
-      var k = keys[i];
+    const parts = [];
+    for (let i = 0; i < keys.length; i += 1) {
+      const k = keys[i];
       parts.push(JSON.stringify(k) + ":" + JSON.stringify(params.get(k) || ""));
     }
     return { pathname: pathname, canonicalQuery: "{" + parts.join(",") + "}" };
   }
 
   function derInt(raw) {
-    var i = 0;
+    let i = 0;
     while (i < raw.length - 1 && raw[i] === 0) i += 1;
-    var trimmed = raw.slice(i);
+    const trimmed = raw.slice(i);
     if (trimmed[0] & 0x80) {
-      var padded = new Uint8Array(trimmed.length + 1);
+      const padded = new Uint8Array(trimmed.length + 1);
       padded[0] = 0;
       padded.set(trimmed, 1);
       return padded;
@@ -213,13 +213,13 @@ const CLIENT_JS = `"use strict";
   }
 
   function p1363ToDer(p1363) {
-    var arr = new Uint8Array(p1363);
+    const arr = new Uint8Array(p1363);
     if (arr.length !== 64) return arr;
-    var r = derInt(arr.slice(0, 32));
-    var s = derInt(arr.slice(32, 64));
-    var totalLen = 2 + r.length + 2 + s.length;
-    var out = new Uint8Array(2 + totalLen);
-    var pos = 0;
+    const r = derInt(arr.slice(0, 32));
+    const s = derInt(arr.slice(32, 64));
+    const totalLen = 2 + r.length + 2 + s.length;
+    const out = new Uint8Array(2 + totalLen);
+    let pos = 0;
     out[pos++] = 0x30;
     out[pos++] = totalLen;
     out[pos++] = 0x02;
@@ -233,24 +233,24 @@ const CLIENT_JS = `"use strict";
   }
 
   async function signedFetch(method, routePath, bodyText, signal) {
-    var dev = loadDevice();
+    const dev = loadDevice();
     if (!dev) throw new Error("Device not paired.");
-    var privKey = await crypto.subtle.importKey(
+    const privKey = await crypto.subtle.importKey(
       "pkcs8",
       fromB64url(dev.privateKeyPkcs8),
       { name: "ECDSA", namedCurve: "P-256" },
       false,
       ["sign"]
     );
-    var ts = String(Math.floor(Date.now() / 1000));
-    var nonceBytes = new Uint8Array(12);
+    const ts = String(Math.floor(Date.now() / 1000));
+    const nonceBytes = new Uint8Array(12);
     crypto.getRandomValues(nonceBytes);
-    var nonce = b64url(nonceBytes);
-    var body = bodyText || "";
-    var bodyHash = await sha256Hex(body);
-    var tokenHash = await sha256Hex(dev.accessToken);
-    var parsedRoute = canonicalQueryFromRoute(routePath);
-    var canonical = [
+    const nonce = b64url(nonceBytes);
+    const body = bodyText || "";
+    const bodyHash = await sha256Hex(body);
+    const tokenHash = await sha256Hex(dev.accessToken);
+    const parsedRoute = canonicalQueryFromRoute(routePath);
+    const canonical = [
       "CLM-MOBILE-V1",
       method.toUpperCase(),
       parsedRoute.pathname,
@@ -260,13 +260,13 @@ const CLIENT_JS = `"use strict";
       nonce,
       tokenHash,
     ].join("\\n");
-    var sigRaw = await crypto.subtle.sign(
+    const sigRaw = await crypto.subtle.sign(
       { name: "ECDSA", hash: "SHA-256" },
       privKey,
       new TextEncoder().encode(canonical)
     );
-    var sigDer = p1363ToDer(sigRaw);
-    var headers = {
+    const sigDer = p1363ToDer(sigRaw);
+    const headers = {
       authorization: "Bearer " + dev.accessToken,
       "x-clm-device-id": dev.deviceId,
       "x-clm-timestamp": ts,
@@ -274,12 +274,12 @@ const CLIENT_JS = `"use strict";
       "x-clm-signature": b64url(sigDer),
     };
     if (body) headers["content-type"] = "application/json";
-    var fetchOpts = { method: method, headers: headers, body: body || undefined };
+    const fetchOpts = { method: method, headers: headers, body: body || undefined };
     if (signal) fetchOpts.signal = signal;
-    var res = await fetch(routePath, fetchOpts);
-    var json = await res.json().catch(function () { return {}; });
+    const res = await fetch(routePath, fetchOpts);
+    const json = await res.json().catch(function () { return {}; });
     if (!res.ok) {
-      var httpErr = new Error(json.message || ("HTTP " + res.status));
+      const httpErr = new Error(json.message || ("HTTP " + res.status));
       httpErr.status = res.status;
       throw httpErr;
     }
@@ -287,14 +287,14 @@ const CLIENT_JS = `"use strict";
   }
 
   function makeTextEl(tag, text, className) {
-    var el = document.createElement(tag);
+    const el = document.createElement(tag);
     if (className) el.className = className;
     el.textContent = text;
     return el;
   }
 
   function makeButton(label, className) {
-    var btn = document.createElement("button");
+    const btn = document.createElement("button");
     btn.type = "button";
     if (className) btn.className = className;
     btn.textContent = label;
@@ -308,23 +308,23 @@ const CLIENT_JS = `"use strict";
   }
 
   function appendPushSection(container) {
-    var wrap = document.createElement("div");
+    const wrap = document.createElement("div");
     wrap.className = "inline-form";
     wrap.appendChild(makeTextEl("h3", "Push Notifications"));
-    var msgEl = makeTextEl("p", "Checking notification settings...", "muted");
+    const msgEl = makeTextEl("p", "Checking notification settings...", "muted");
     msgEl.style.margin = "0 0 8px";
     wrap.appendChild(msgEl);
-    var actions = document.createElement("div");
+    const actions = document.createElement("div");
     actions.className = "row";
     wrap.appendChild(actions);
-    var feedback = makeTextEl("p", "", "hidden");
+    const feedback = makeTextEl("p", "", "hidden");
     wrap.appendChild(feedback);
     container.appendChild(wrap);
 
     function renderPushState(info) {
       clearChildren(actions);
-      var available = Boolean(info && info.vapidPublicKey);
-      var subscribed = Boolean(info && info.subscribed);
+      const available = Boolean(info && info.vapidPublicKey);
+      const subscribed = Boolean(info && info.subscribed);
       if (!available) {
         msgEl.textContent = "Push notifications are not enabled on this server yet.";
         return;
@@ -334,7 +334,7 @@ const CLIENT_JS = `"use strict";
         : "Notifications are currently disabled for this device.";
 
       if (!subscribed) {
-        var enableBtn = makeButton("Enable notifications");
+        const enableBtn = makeButton("Enable notifications");
         enableBtn.addEventListener("click", async function () {
           setStatusMsg(feedback, "", false);
           if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
@@ -343,22 +343,22 @@ const CLIENT_JS = `"use strict";
           }
           enableBtn.disabled = true;
           try {
-            var perm = await Notification.requestPermission();
+            const perm = await Notification.requestPermission();
             if (perm !== "granted") {
               setStatusMsg(feedback, "Notification permission was not granted.", true);
               enableBtn.disabled = false;
               return;
             }
-            var reg = await navigator.serviceWorker.ready;
-            var sub = await reg.pushManager.subscribe({
+            const reg = await navigator.serviceWorker.ready;
+            const sub = await reg.pushManager.subscribe({
               userVisibleOnly: true,
               applicationServerKey: fromB64url(info.vapidPublicKey),
             });
-            var subJson = sub && typeof sub.toJSON === "function" ? sub.toJSON() : null;
+            const subJson = sub && typeof sub.toJSON === "function" ? sub.toJSON() : null;
             if (!subJson || !subJson.endpoint || !subJson.keys || !subJson.keys.p256dh || !subJson.keys.auth) {
               throw new Error("Browser returned an incomplete push subscription.");
             }
-            var saved = await signedFetch(
+            const saved = await signedFetch(
               "PUT",
               "/clm-mobile/v1/web-push/subscription",
               JSON.stringify({
@@ -386,7 +386,7 @@ const CLIENT_JS = `"use strict";
         });
         actions.appendChild(enableBtn);
       } else {
-        var testBtn = makeButton("Send test push", "secondary");
+        const testBtn = makeButton("Send test push", "secondary");
         testBtn.addEventListener("click", async function () {
           setStatusMsg(feedback, "", false);
           testBtn.disabled = true;
@@ -405,7 +405,7 @@ const CLIENT_JS = `"use strict";
         });
         actions.appendChild(testBtn);
 
-        var disableBtn = makeButton("Disable notifications", "danger");
+        const disableBtn = makeButton("Disable notifications", "danger");
         disableBtn.addEventListener("click", async function () {
           setStatusMsg(feedback, "", false);
           disableBtn.disabled = true;
@@ -413,8 +413,8 @@ const CLIENT_JS = `"use strict";
             await signedFetch("DELETE", "/clm-mobile/v1/web-push/subscription");
             if ("serviceWorker" in navigator) {
               try {
-                var reg = await navigator.serviceWorker.ready;
-                var existing = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+                const reg = await navigator.serviceWorker.ready;
+                const existing = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
                 if (existing) await existing.unsubscribe();
               } catch (e) {
                 // Server subscription already removed.
@@ -451,33 +451,33 @@ const CLIENT_JS = `"use strict";
   }
 
   function appendAdminNoticeForm(container) {
-    var form = document.createElement("div");
+    const form = document.createElement("div");
     form.className = "inline-form";
     form.appendChild(makeTextEl("h3", "Post a Notice"));
 
-    var titleLabel = makeTextEl("label", "Title (optional)");
-    var titleInput = document.createElement("input");
+    const titleLabel = makeTextEl("label", "Title (optional)");
+    const titleInput = document.createElement("input");
     titleInput.type = "text";
     titleInput.maxLength = 120;
     titleInput.placeholder = "Short heading";
     titleLabel.appendChild(titleInput);
     form.appendChild(titleLabel);
 
-    var bodyLabel = makeTextEl("label", "Message");
-    var bodyInput = document.createElement("textarea");
+    const bodyLabel = makeTextEl("label", "Message");
+    const bodyInput = document.createElement("textarea");
     bodyInput.placeholder = "Write a notice for the congregation...";
     bodyLabel.appendChild(bodyInput);
     form.appendChild(bodyLabel);
 
-    var submitBtn = makeButton("Post notice");
-    var feedback = makeTextEl("p", "", "hidden");
+    const submitBtn = makeButton("Post notice");
+    const feedback = makeTextEl("p", "", "hidden");
     form.appendChild(submitBtn);
     form.appendChild(feedback);
 
     submitBtn.addEventListener("click", async function () {
       setStatusMsg(feedback, "", false);
-      var titleVal = titleInput.value.trim();
-      var bodyVal = bodyInput.value.trim();
+      const titleVal = titleInput.value.trim();
+      const bodyVal = bodyInput.value.trim();
       if (!bodyVal) {
         setStatusMsg(feedback, "Enter a notice message.", true);
         return;
@@ -509,46 +509,46 @@ const CLIENT_JS = `"use strict";
   }
 
   function appendReportItem(container, row) {
-    var existing = row.report || null;
-    var locked = Boolean(existing && existing.locked);
-    var mLabel = row.label || (row.year + "-" + String(row.month).padStart(2, "0"));
-    var mStatus = existing
+    const existing = row.report || null;
+    const locked = Boolean(existing && existing.locked);
+    const mLabel = row.label || (row.year + "-" + String(row.month).padStart(2, "0"));
+    const mStatus = existing
       ? (locked ? "Submitted (locked)" : "Submitted")
       : (row.due ? "Due now" : "Open");
 
-    var wrap = document.createElement("div");
+    const wrap = document.createElement("div");
     wrap.className = "item";
-    var titleEl = makeTextEl("div", mLabel);
+    const titleEl = makeTextEl("div", mLabel);
     titleEl.style.fontWeight = "600";
     wrap.appendChild(titleEl);
-    var metaEl = makeTextEl("div", mStatus, "muted");
+    const metaEl = makeTextEl("div", mStatus, "muted");
     metaEl.style.margin = "2px 0 0";
     wrap.appendChild(metaEl);
 
     if (!locked) {
-      var form = document.createElement("div");
+      const form = document.createElement("div");
       form.className = "inline-form";
 
-      var sharedLabel = document.createElement("label");
+      const sharedLabel = document.createElement("label");
       sharedLabel.className = "check-row";
-      var sharedInput = document.createElement("input");
+      const sharedInput = document.createElement("input");
       sharedInput.type = "checkbox";
       sharedInput.checked = Boolean(existing && existing.sharedInMinistry);
       sharedLabel.appendChild(sharedInput);
       sharedLabel.appendChild(document.createTextNode("Shared in the ministry"));
       form.appendChild(sharedLabel);
 
-      var auxLabel = document.createElement("label");
+      const auxLabel = document.createElement("label");
       auxLabel.className = "check-row";
-      var auxInput = document.createElement("input");
+      const auxInput = document.createElement("input");
       auxInput.type = "checkbox";
       auxInput.checked = Boolean(existing && existing.auxiliaryPioneer);
       auxLabel.appendChild(auxInput);
       auxLabel.appendChild(document.createTextNode("Auxiliary pioneer"));
       form.appendChild(auxLabel);
 
-      var studiesLabel = makeTextEl("label", "Bible studies (optional)");
-      var studiesInput = document.createElement("input");
+      const studiesLabel = makeTextEl("label", "Bible studies (optional)");
+      const studiesInput = document.createElement("input");
       studiesInput.type = "number";
       studiesInput.min = "0";
       studiesInput.step = "1";
@@ -559,8 +559,8 @@ const CLIENT_JS = `"use strict";
       studiesLabel.appendChild(studiesInput);
       form.appendChild(studiesLabel);
 
-      var hoursLabel = makeTextEl("label", "Hours (auxiliary pioneer only)");
-      var hoursInput = document.createElement("input");
+      const hoursLabel = makeTextEl("label", "Hours (auxiliary pioneer only)");
+      const hoursInput = document.createElement("input");
       hoursInput.type = "number";
       hoursInput.min = "0";
       hoursInput.max = "744";
@@ -572,20 +572,20 @@ const CLIENT_JS = `"use strict";
       hoursLabel.appendChild(hoursInput);
       form.appendChild(hoursLabel);
 
-      var saveBtn = makeButton("Save report");
-      var feedback = makeTextEl("p", "", "hidden");
+      const saveBtn = makeButton("Save report");
+      const feedback = makeTextEl("p", "", "hidden");
       form.appendChild(saveBtn);
       form.appendChild(feedback);
 
       function syncFieldState() {
-        var shared = sharedInput.checked;
+        const shared = sharedInput.checked;
         auxInput.disabled = !shared;
         studiesInput.disabled = !shared;
         if (!shared) {
           auxInput.checked = false;
           studiesInput.value = "";
         }
-        var aux = shared && auxInput.checked;
+        const aux = shared && auxInput.checked;
         hoursInput.disabled = !aux;
         if (!aux) {
           hoursInput.value = "";
@@ -598,17 +598,17 @@ const CLIENT_JS = `"use strict";
 
       saveBtn.addEventListener("click", async function () {
         setStatusMsg(feedback, "", false);
-        var shared = sharedInput.checked;
-        var aux = shared && auxInput.checked;
-        var studiesStr = shared ? studiesInput.value.trim() : "";
-        var studiesVal = studiesStr === "" ? 0 : Number(studiesStr);
+        const shared = sharedInput.checked;
+        const aux = shared && auxInput.checked;
+        const studiesStr = shared ? studiesInput.value.trim() : "";
+        const studiesVal = studiesStr === "" ? 0 : Number(studiesStr);
         if (!Number.isInteger(studiesVal) || studiesVal < 0) {
           setStatusMsg(feedback, "Bible studies must be a whole number.", true);
           return;
         }
-        var hoursStr = aux ? hoursInput.value.trim() : "";
-        var hoursVal = hoursStr === "" ? null : Number(hoursStr);
-        if (hoursVal !== null && (isNaN(hoursVal) || hoursVal < 0 || hoursVal > 744)) {
+        const hoursStr = aux ? hoursInput.value.trim() : "";
+        const hoursVal = hoursStr === "" ? null : Number(hoursStr);
+        if (hoursVal !== null && (Number.isNaN(hoursVal) || hoursVal < 0 || hoursVal > 744)) {
           setStatusMsg(feedback, "Hours must be between 0 and 744.", true);
           return;
         }
@@ -647,19 +647,19 @@ const CLIENT_JS = `"use strict";
 
   async function renderTab(tab) {
     renderSeq += 1;
-    var seq = renderSeq;
+    const seq = renderSeq;
     if (activeAbortController) {
       try { activeAbortController.abort(); } catch (e) {}
       activeAbortController = null;
     }
-    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     activeAbortController = controller;
-    var signal = controller ? controller.signal : undefined;
+    const signal = controller ? controller.signal : undefined;
 
     currentTab = tab;
-    var btns = tabBar.querySelectorAll("button");
-    for (var i = 0; i < btns.length; i += 1) {
-      var isCurrent = btns[i].getAttribute("data-tab") === tab;
+    const btns = tabBar.querySelectorAll("button");
+    for (let i = 0; i < btns.length; i += 1) {
+      const isCurrent = btns[i].getAttribute("data-tab") === tab;
       btns[i].classList.toggle("active", isCurrent);
       if (isCurrent) {
         btns[i].setAttribute("aria-current", "page");
@@ -672,29 +672,29 @@ const CLIENT_JS = `"use strict";
     addHeading("Loading...");
     try {
       if (tab === "home") {
-        var me = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
+        const me = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
         if (seq !== renderSeq) return;
         currentMe = me;
         clearChildren(contentEl);
-        var displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
+        const displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
         addHeading(displayName);
         addItem("Mode", me.mode || "participant");
-        var firstGroup = me.groupLeader && me.groupLeader.groups && me.groupLeader.groups[0] ? me.groupLeader.groups[0].label : "";
+        const firstGroup = me.groupLeader && me.groupLeader.groups && me.groupLeader.groups[0] ? me.groupLeader.groups[0].label : "";
         if (firstGroup) {
           addItem("Group", firstGroup);
         }
         statusEl.textContent = "Paired as " + displayName;
-        var quickWrap = document.createElement("div");
+        const quickWrap = document.createElement("div");
         quickWrap.className = "inline-form";
         quickWrap.appendChild(makeTextEl("h3", "Quick Lookup"));
-        var quickRow = document.createElement("div");
+        const quickRow = document.createElement("div");
         quickRow.className = "row";
-        var talksBtn = makeButton("Public talks", "secondary");
+        const talksBtn = makeButton("Public talks", "secondary");
         talksBtn.addEventListener("click", function () {
           currentLookupView = "talks";
           renderTab("lookup");
         });
-        var terrBtn = makeButton("My territories", "secondary");
+        const terrBtn = makeButton("My territories", "secondary");
         terrBtn.addEventListener("click", function () {
           currentLookupView = "territories";
           renderTab("lookup");
@@ -706,15 +706,15 @@ const CLIENT_JS = `"use strict";
         appendPushSection(contentEl);
       } else if (tab === "schedule") {
         if (!currentMe) {
-          var schedMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
+          const schedMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
           if (seq !== renderSeq) return;
           currentMe = schedMe;
         }
-        var isAdmin = Boolean(currentMe && currentMe.isAdministrator === true);
+        const isAdmin = Boolean(currentMe && currentMe.isAdministrator === true);
         if (currentScheduleView === "requests" && !isAdmin) {
           currentScheduleView = "mine";
         }
-        var schedSubtabs = [
+        const schedSubtabs = [
           { key: "mine", label: "My Parts" },
           { key: "congregation", label: "Congregation" },
         ];
@@ -722,7 +722,7 @@ const CLIENT_JS = `"use strict";
           schedSubtabs.push({ key: "requests", label: "Requests" });
         }
         if (currentScheduleView === "mine") {
-          var data = await signedFetch("GET", "/clm-mobile/v1/assignments", undefined, signal);
+          const data = await signedFetch("GET", "/clm-mobile/v1/assignments", undefined, signal);
           if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Schedule");
@@ -730,25 +730,25 @@ const CLIENT_JS = `"use strict";
             currentScheduleView = nextKey;
             renderTab("schedule");
           });
-          var list = data.assignments || [];
+          const list = data.assignments || [];
           if (list.length === 0) addItem("No upcoming parts", "Check back after the next schedule update.");
-          for (var j = 0; j < list.length; j += 1) {
-            var item = list[j];
-            var meta = [item.meetingDate || item.date || "", item.roleLabel || ""].filter(Boolean).join(" • ");
-            var partBadge = item.cancelled ? "Cancelled" : (item.circuitVisit ? "CO visit" : (item.rescheduled ? "Rescheduled" : ""));
+          for (let j = 0; j < list.length; j += 1) {
+            const item = list[j];
+            const meta = [item.meetingDate || item.date || "", item.roleLabel || ""].filter(Boolean).join(" • ");
+            const partBadge = item.cancelled ? "Cancelled" : (item.circuitVisit ? "CO visit" : (item.rescheduled ? "Rescheduled" : ""));
             addItem(item.title || "Assignment", meta, partBadge);
           }
-          var myEvents = data.specialEvents || [];
+          const myEvents = data.specialEvents || [];
           if (myEvents.length > 0) {
             addSubheading("Upcoming Special Events");
-            for (var e = 0; e < myEvents.length; e += 1) {
-              var ev = myEvents[e];
-              var evDates = [ev.startDate || "", ev.endDate && ev.endDate !== ev.startDate ? ev.endDate : ""].filter(Boolean).join(" to ");
+            for (let e = 0; e < myEvents.length; e += 1) {
+              const ev = myEvents[e];
+              const evDates = [ev.startDate || "", ev.endDate && ev.endDate !== ev.startDate ? ev.endDate : ""].filter(Boolean).join(" to ");
               addItem(ev.label || "Special event", evDates, ev.type || "");
             }
           }
         } else if (currentScheduleView === "congregation") {
-          var sched = await signedFetch("GET", "/clm-mobile/v1/schedule", undefined, signal);
+          const sched = await signedFetch("GET", "/clm-mobile/v1/schedule", undefined, signal);
           if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Congregation Schedule");
@@ -756,35 +756,35 @@ const CLIENT_JS = `"use strict";
             currentScheduleView = nextKey;
             renderTab("schedule");
           });
-          var schedWeeks = sched.weeks || [];
+          const schedWeeks = sched.weeks || [];
           if (schedWeeks.length === 0) addItem("No upcoming meetings", "Check back after the next schedule update.");
-          for (var sw = 0; sw < schedWeeks.length; sw += 1) {
-            var wk = schedWeeks[sw];
-            var wkBadge = wk.cancelled ? "Cancelled" : (wk.circuitVisit ? "CO visit" : (wk.rescheduled ? "Rescheduled" : ""));
-            var wkHeading = (wk.meetingDate || wk.weekDate || "Meeting week");
+          for (let sw = 0; sw < schedWeeks.length; sw += 1) {
+            const wk = schedWeeks[sw];
+            const wkBadge = wk.cancelled ? "Cancelled" : (wk.circuitVisit ? "CO visit" : (wk.rescheduled ? "Rescheduled" : ""));
+            const wkHeading = (wk.meetingDate || wk.weekDate || "Meeting week");
             addSubheading(wk.bibleReading ? (wkHeading + " — " + wk.bibleReading) : wkHeading);
             if (wkBadge) {
               addItem("Week status", wkBadge, wkBadge);
             }
-            var parts = wk.parts || [];
+            const parts = wk.parts || [];
             if (parts.length === 0) {
               addItem("No parts listed", "");
             }
-            for (var p = 0; p < parts.length; p += 1) {
-              var pt = parts[p];
-              var assignedNames = [];
-              var ptAssigns = pt.assignments || [];
-              for (var a = 0; a < ptAssigns.length; a += 1) {
+            for (let p = 0; p < parts.length; p += 1) {
+              const pt = parts[p];
+              const assignedNames = [];
+              const ptAssigns = pt.assignments || [];
+              for (let a = 0; a < ptAssigns.length; a += 1) {
                 if (ptAssigns[a] && ptAssigns[a].displayName) {
                   assignedNames.push(ptAssigns[a].displayName);
                 }
               }
-              var ptMeta = [pt.section || "", assignedNames.join(", ")].filter(Boolean).join(" • ");
+              const ptMeta = [pt.section || "", assignedNames.join(", ")].filter(Boolean).join(" • ");
               addItem(pt.title || "Part", ptMeta);
             }
           }
         } else if (currentScheduleView === "requests") {
-          var reqs = await signedFetch("GET", "/clm-mobile/v1/assignment-notices", undefined, signal);
+          const reqs = await signedFetch("GET", "/clm-mobile/v1/assignment-notices", undefined, signal);
           if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Pending Requests");
@@ -792,74 +792,74 @@ const CLIENT_JS = `"use strict";
             currentScheduleView = nextKey;
             renderTab("schedule");
           });
-          var openReqs = reqs.publisherNotices || [];
+          const openReqs = reqs.publisherNotices || [];
           if (openReqs.length === 0) {
             addItem("No pending requests", "All swap and assignment notices have been handled.");
           }
-          for (var r = 0; r < openReqs.length; r += 1) {
-            var nr = openReqs[r];
-            var nrTitle = nr.part || nr.target || "Assignment request";
-            var nrMeta = [nr.participantName || "", nr.date || "", nr.role || "", nr.reason || ""].filter(Boolean).join(" • ");
+          for (let r = 0; r < openReqs.length; r += 1) {
+            const nr = openReqs[r];
+            const nrTitle = nr.part || nr.target || "Assignment request";
+            const nrMeta = [nr.participantName || "", nr.date || "", nr.role || "", nr.reason || ""].filter(Boolean).join(" • ");
             addItem(nrTitle, nrMeta, nr.kind || "open");
           }
-          var handledCount = reqs.handledNotices ? reqs.handledNotices.length : 0;
+          const handledCount = reqs.handledNotices ? reqs.handledNotices.length : 0;
           if (handledCount > 0) {
             addItem("Recently handled", handledCount + " notice" + (handledCount === 1 ? "" : "s") + " resolved.");
           }
         }
       } else if (tab === "notices") {
         if (!currentMe) {
-          var noticeMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
+          const noticeMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
           if (seq !== renderSeq) return;
           currentMe = noticeMe;
         }
-        var msgs = await signedFetch("GET", "/clm-mobile/v1/messages?board=1", undefined, signal);
+        const msgs = await signedFetch("GET", "/clm-mobile/v1/messages?board=1", undefined, signal);
         if (seq !== renderSeq) return;
         clearChildren(contentEl);
         addHeading("Notice Board");
         if (currentMe && currentMe.isAdministrator === true) {
           appendAdminNoticeForm(contentEl);
         }
-        var notices = msgs.messages || [];
+        const notices = msgs.messages || [];
         if (notices.length === 0) addItem("No active notices", "");
-        for (var k = 0; k < notices.length; k += 1) {
-          var n = notices[k];
-          var nMeta = [n.body || "", n.authorName ? ("Posted by " + n.authorName) : "", n.createdAt || ""].filter(Boolean).join(" • ");
+        for (let k = 0; k < notices.length; k += 1) {
+          const n = notices[k];
+          const nMeta = [n.body || "", n.authorName ? ("Posted by " + n.authorName) : "", n.createdAt || ""].filter(Boolean).join(" • ");
           addItem(n.title || "Notice", nMeta, n.isPinned ? "Pinned" : "");
         }
       } else if (tab === "reports") {
-        var rep = await signedFetch("GET", "/clm-mobile/v1/reports", undefined, signal);
+        const rep = await signedFetch("GET", "/clm-mobile/v1/reports", undefined, signal);
         if (seq !== renderSeq) return;
         clearChildren(contentEl);
         addHeading("Field Service Reports");
-        var selfPerson = rep.people && rep.people[0] ? rep.people[0] : null;
-        var months = selfPerson && selfPerson.reports ? selfPerson.reports : (rep.months || []);
+        const selfPerson = rep.people && rep.people[0] ? rep.people[0] : null;
+        const months = selfPerson && selfPerson.reports ? selfPerson.reports : (rep.months || []);
         if (months.length === 0) addItem("No open report months", "");
-        for (var m = 0; m < months.length; m += 1) {
+        for (let m = 0; m < months.length; m += 1) {
           appendReportItem(contentEl, months[m]);
         }
       } else if (tab === "hall") {
-        var hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties", undefined, signal);
+        const hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties", undefined, signal);
         if (seq !== renderSeq) return;
         clearChildren(contentEl);
         addHeading("Shared Hall Duties");
-        var weeks = hall.weeks || [];
+        const weeks = hall.weeks || [];
         if (weeks.length === 0) addItem("No duties scheduled", "");
-        for (var w = 0; w < weeks.length; w += 1) {
-          var c = weeks[w].cleaning;
-          var g = weeks[w].gardening;
-          var cLabel = c && typeof c === "object" ? (c.label || "-") : (c || "-");
-          var gLabel = g && typeof g === "object" ? (g.label || "-") : (g || "-");
-          var weekBadge = (hall.thisWeek && weeks[w].weekStart === hall.thisWeek) ? "This week" : "";
+        for (let w = 0; w < weeks.length; w += 1) {
+          const c = weeks[w].cleaning;
+          const g = weeks[w].gardening;
+          const cLabel = c && typeof c === "object" ? (c.label || "-") : (c || "-");
+          const gLabel = g && typeof g === "object" ? (g.label || "-") : (g || "-");
+          const weekBadge = (hall.thisWeek && weeks[w].weekStart === hall.thisWeek) ? "This week" : "";
           addItem(weeks[w].weekStart || "Week", "Cleaning: " + cLabel + " | Gardening: " + gLabel, weekBadge);
         }
       } else if (tab === "lookup") {
-        var lookupSubtabs = [
+        const lookupSubtabs = [
           { key: "talks", label: "Public Talks" },
           { key: "territories", label: "Territories" },
         ];
         if (currentLookupView === "talks") {
-          var ptData = await signedFetch("GET", "/clm-mobile/v1/public-talks", undefined, signal);
+          const ptData = await signedFetch("GET", "/clm-mobile/v1/public-talks", undefined, signal);
           if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("Public Talks");
@@ -867,14 +867,14 @@ const CLIENT_JS = `"use strict";
             currentLookupView = nextKey;
             renderTab("lookup");
           });
-          var talks = ptData.talks || [];
+          const talks = ptData.talks || [];
           if (talks.length === 0) {
             addItem("No public talks scheduled", "");
           }
-          for (var t = 0; t < talks.length; t += 1) {
-            var tk = talks[t];
-            var tkTitle = tk.title || (tk.outlineNumber ? ("Outline #" + tk.outlineNumber) : "Public talk");
-            var tkMeta = [
+          for (let t = 0; t < talks.length; t += 1) {
+            const tk = talks[t];
+            const tkTitle = tk.title || (tk.outlineNumber ? ("Outline #" + tk.outlineNumber) : "Public talk");
+            const tkMeta = [
               tk.date || "",
               tk.speakerName || "",
               tk.speakerCongregation || "",
@@ -883,17 +883,17 @@ const CLIENT_JS = `"use strict";
             ].filter(Boolean).join(" • ");
             addItem(tkTitle, tkMeta, tk.isDraft ? "Draft" : "");
           }
-          var awayTalks = ptData.awayTalks || [];
+          const awayTalks = ptData.awayTalks || [];
           if (awayTalks.length > 0) {
             addSubheading("Away Talks");
-            for (var at = 0; at < awayTalks.length; at += 1) {
-              var awk = awayTalks[at];
-              var awkMeta = [awk.date || "", awk.speakerName || "", awk.hostCongregation || ""].filter(Boolean).join(" • ");
+            for (let at = 0; at < awayTalks.length; at += 1) {
+              const awk = awayTalks[at];
+              const awkMeta = [awk.date || "", awk.speakerName || "", awk.hostCongregation || ""].filter(Boolean).join(" • ");
               addItem(awk.title || "Away talk", awkMeta);
             }
           }
         } else {
-          var trData = await signedFetch("GET", "/clm-mobile/v1/my-territories", undefined, signal);
+          const trData = await signedFetch("GET", "/clm-mobile/v1/my-territories", undefined, signal);
           if (seq !== renderSeq) return;
           clearChildren(contentEl);
           addHeading("My Territories");
@@ -901,26 +901,26 @@ const CLIENT_JS = `"use strict";
             currentLookupView = nextKey;
             renderTab("lookup");
           });
-          var cards = trData.territories || [];
+          const cards = trData.territories || [];
           if (cards.length === 0) {
             addItem("No assigned territories", "Cards assigned to you will appear here.");
           }
-          for (var cIdx = 0; cIdx < cards.length; cIdx += 1) {
-            var card = cards[cIdx];
-            var cardTitle = [card.code || "", card.label || ""].filter(Boolean).join(" — ") || "Territory";
-            var cardMeta = [
+          for (let cIdx = 0; cIdx < cards.length; cIdx += 1) {
+            const card = cards[cIdx];
+            const cardTitle = [card.code || "", card.label || ""].filter(Boolean).join(" — ") || "Territory";
+            const cardMeta = [
               card.checkedOutDate ? ("Checked out: " + card.checkedOutDate) : "",
               card.dueDate ? ("Due: " + card.dueDate) : "",
               card.lastWorkedDate ? ("Worked: " + card.lastWorkedDate) : "",
             ].filter(Boolean).join(" • ");
             addItem(cardTitle, cardMeta, card.category || "");
           }
-          var trReqs = trData.requests || [];
+          const trReqs = trData.requests || [];
           if (trReqs.length > 0) {
             addSubheading("Territory Requests");
-            for (var trIdx = 0; trIdx < trReqs.length; trIdx += 1) {
-              var trReq = trReqs[trIdx];
-              var trMeta = [trReq.note || "", trReq.decidedAt ? ("Decided: " + trReq.decidedAt) : ""].filter(Boolean).join(" • ");
+            for (let trIdx = 0; trIdx < trReqs.length; trIdx += 1) {
+              const trReq = trReqs[trIdx];
+              const trMeta = [trReq.note || "", trReq.decidedAt ? ("Decided: " + trReq.decidedAt) : ""].filter(Boolean).join(" • ");
               addItem(trReq.territoryId || "Territory request", trMeta, trReq.status || "");
             }
           }
@@ -941,7 +941,7 @@ const CLIENT_JS = `"use strict";
   }
 
   function updateView() {
-    var paired = Boolean(loadDevice());
+    const paired = Boolean(loadDevice());
     pairView.classList.toggle("hidden", paired);
     appView.classList.toggle("hidden", !paired);
     tabBar.classList.toggle("hidden", !paired);
@@ -950,23 +950,23 @@ const CLIENT_JS = `"use strict";
 
   document.getElementById("pair-btn").addEventListener("click", async function () {
     showErr(pairError, "");
-    var code = document.getElementById("pair-code").value.trim();
-    var modeEl = document.getElementById("pair-mode");
-    var mode = modeEl && modeEl.value === "admin" ? "admin" : "participant";
-    var deviceName = document.getElementById("device-name").value.trim() || "Web Companion";
+    const code = document.getElementById("pair-code").value.trim();
+    const modeEl = document.getElementById("pair-mode");
+    const mode = modeEl && modeEl.value === "admin" ? "admin" : "participant";
+    const deviceName = document.getElementById("device-name").value.trim() || "Web Companion";
     if (!code) {
       showErr(pairError, "Enter a pairing code first.");
       return;
     }
     try {
-      var kp = await crypto.subtle.generateKey(
+      const kp = await crypto.subtle.generateKey(
         { name: "ECDSA", namedCurve: "P-256" },
         true,
         ["sign", "verify"]
       );
-      var spki = await crypto.subtle.exportKey("spki", kp.publicKey);
-      var pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
-      var res = await fetch("/clm-mobile/v1/pair", {
+      const spki = await crypto.subtle.exportKey("spki", kp.publicKey);
+      const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
+      const res = await fetch("/clm-mobile/v1/pair", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -979,7 +979,7 @@ const CLIENT_JS = `"use strict";
           appVersion: "pwa-1.0",
         }),
       });
-      var data = await res.json().catch(function () { return {}; });
+      const data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.message || ("Pairing failed (HTTP " + res.status + ")"));
       saveDevice({
         deviceId: data.deviceId,
@@ -1018,7 +1018,7 @@ const CLIENT_JS = `"use strict";
   });
 
   tabBar.addEventListener("click", function (ev) {
-    var btn = ev.target && ev.target.closest ? ev.target.closest("button[data-tab]") : null;
+    const btn = ev.target && ev.target.closest ? ev.target.closest("button[data-tab]") : null;
     if (btn) renderTab(btn.getAttribute("data-tab"));
   });
 
