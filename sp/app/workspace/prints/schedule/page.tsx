@@ -1,10 +1,11 @@
 import { AppShell } from "../../../../components/AppShell";
+import { PrintSheetLayout } from "../../../../components/PrintSheetLayout";
 import { f } from "spacepress";
 import { Link, type PageProps } from "spacepress/app";
 import { indexParticipantsById } from "../../../../lib/participant-lookup";
 import {
-  csvDataUri,
   formatSchedulePrintExport,
+  resolveCongregationName,
 } from "../../../../lib/print-exports";
 
 export const access = "admin";
@@ -60,61 +61,28 @@ export default async function PrintSchedulePage({
         })
       : [];
 
-  const settings = settingsRows[0];
-  const congregationName = settings ? settings.congregationName : "Congregation";
+  const congregationName = resolveCongregationName(settingsRows);
   const participantsById = indexParticipantsById(participants);
   const tableData = formatSchedulePrintExport(weeks, parts, participantsById);
-  const downloadHref = csvDataUri(tableData.csv);
+  const metaSummary = hasValidMonth
+    ? `Month: ${monthFilter} · ${String(weeks.length)} week(s)`
+    : `${String(weeks.length)} week(s)`;
 
   return (
     <AppShell currentPath="/workspace/prints/schedule" user={user}>
-      <div className="print-toolbar no-print">
-        <Link className="pill-link" href="/workspace/prints">
-          ← Printable sheets
-        </Link>
-        <Link className="pill-link" href="/workspace/schedule">
-          Edit schedule
-        </Link>
-        <a className="button button-secondary" href={downloadHref} download="meeting-schedule.csv">
-          Download CSV
-        </a>
-      </div>
-
-      <section className="print-sheet">
-        <h1>{tableData.title}</h1>
-        <p className="print-meta">
-          {congregationName}
-          {hasValidMonth ? ` · Month: ${monthFilter}` : ""} · {weeks.length} week(s) · Use browser
-          Print (<code>Ctrl+P</code> / <code>⌘+P</code>) to print or save as PDF.
-        </p>
-
-        {tableData.rows.length === 0 ? (
-          <p className="eyebrow-note">No meeting weeks found for this view.</p>
-        ) : (
-          <div className="print-table-wrap">
-            <table className="print-table">
-              <thead>
-                <tr>
-                  {tableData.headers.map((header) => (
-                    <th key={header} scope="col">
-                      {header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {tableData.rows.map((row, rowIdx) => (
-                  <tr key={`sched-${String(rowIdx)}`}>
-                    {row.map((cell, cellIdx) => (
-                      <td key={`sched-${String(rowIdx)}-${String(cellIdx)}`}>{cell}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <PrintSheetLayout
+        tableData={tableData}
+        congregationName={congregationName}
+        metaSummary={metaSummary}
+        csvFilename="meeting-schedule.csv"
+        rowKeyPrefix="sched"
+        emptyMessage="No meeting weeks found for this view."
+        toolbarActions={
+          <Link className="pill-link" href="/workspace/schedule">
+            Edit schedule
+          </Link>
+        }
+      />
     </AppShell>
   );
 }

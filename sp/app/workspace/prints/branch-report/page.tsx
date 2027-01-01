@@ -1,4 +1,5 @@
 import { AppShell } from "../../../../components/AppShell";
+import { PrintSheetLayout } from "../../../../components/PrintSheetLayout";
 import { f } from "spacepress";
 import { Link, type PageProps } from "spacepress/app";
 import {
@@ -8,8 +9,8 @@ import {
   previousMonthPeriod,
 } from "../../../../lib/mobile-field-service";
 import {
-  csvDataUri,
   formatBranchReportPrintExport,
+  resolveCongregationName,
 } from "../../../../lib/print-exports";
 
 export const access = "admin";
@@ -50,8 +51,7 @@ export default async function PrintBranchReportPage({
   ]);
   const [settingsRows, reports, submissionRows, attendanceRows] = branchReportBatch;
 
-  const settings = settingsRows[0];
-  const congregationName = settings ? settings.congregationName : "Congregation";
+  const congregationName = resolveCongregationName(settingsRows);
   const totals = computeMonthlyS1Totals(reports);
   const submission = submissionRows[0] ?? null;
   const memorialRow = memorialRows[0] ?? null;
@@ -67,7 +67,6 @@ export default async function PrintBranchReportPage({
     monthAttendance,
     memorialRow,
   );
-  const downloadHref = csvDataUri(tableData.csv);
 
   const prevMonth = month === 1 ? 12 : month - 1;
   const prevYear = month === 1 ? year - 1 : year;
@@ -76,76 +75,51 @@ export default async function PrintBranchReportPage({
 
   return (
     <AppShell currentPath="/workspace/prints/branch-report" user={user}>
-      <div className="print-toolbar no-print">
-        <Link className="pill-link" href="/workspace/prints">
-          ← Printable sheets
-        </Link>
-        <Link className="pill-link" href={`/workspace/prints/branch-report?year=${prevYear}&month=${prevMonth}`}>
-          Previous month
-        </Link>
-        <Link className="pill-link" href={`/workspace/prints/branch-report?year=${nextYear}&month=${nextMonth}`}>
-          Next month
-        </Link>
-        <a
-          className="button button-secondary"
-          href={downloadHref}
-          download={`s1-branch-report-${periodKey}.csv`}
-        >
-          Download CSV
-        </a>
-      </div>
-
-      <section className="print-sheet">
-        <h1>{tableData.title}</h1>
-        <p className="print-meta">
-          {congregationName} · Period: {periodKey} · Use browser Print (<code>Ctrl+P</code> /{" "}
-          <code>⌘+P</code>) to print or save as PDF.
-        </p>
-
-        <div className="stat-grid">
-          <div className="stat-card">
-            <span className="stat-label">Total reports</span>
-            <span className="stat-value">{totals.totalReports}</span>
+      <PrintSheetLayout
+        tableData={tableData}
+        congregationName={congregationName}
+        metaSummary={`Period: ${periodKey}`}
+        csvFilename={`s1-branch-report-${periodKey}.csv`}
+        rowKeyPrefix="s1"
+        toolbarActions={
+          <>
+            <Link
+              className="pill-link"
+              href={`/workspace/prints/branch-report?year=${prevYear}&month=${prevMonth}`}
+            >
+              Previous month
+            </Link>
+            <Link
+              className="pill-link"
+              href={`/workspace/prints/branch-report?year=${nextYear}&month=${nextMonth}`}
+            >
+              Next month
+            </Link>
+          </>
+        }
+        beforeTable={
+          <div className="stat-grid">
+            <div className="stat-card">
+              <span className="stat-label">Total reports</span>
+              <span className="stat-value">{totals.totalReports}</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Active publishers</span>
+              <span className="stat-value">{totals.publishersReporting}</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Aux pioneers</span>
+              <span className="stat-value">{totals.auxiliaryPioneers}</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Hours / Studies</span>
+              <span className="stat-value">
+                {totals.totalHours}h · {totals.totalBibleStudies}
+              </span>
+            </div>
           </div>
-          <div className="stat-card">
-            <span className="stat-label">Active publishers</span>
-            <span className="stat-value">{totals.publishersReporting}</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">Aux pioneers</span>
-            <span className="stat-value">{totals.auxiliaryPioneers}</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">Hours / Studies</span>
-            <span className="stat-value">
-              {totals.totalHours}h · {totals.totalBibleStudies}
-            </span>
-          </div>
-        </div>
-
-        <div className="print-table-wrap" style={{ marginTop: "1rem" }}>
-          <table className="print-table">
-            <thead>
-              <tr>
-                {tableData.headers.map((header) => (
-                  <th key={header} scope="col">
-                    {header}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {tableData.rows.map((row, rowIdx) => (
-                <tr key={`s1-${String(rowIdx)}`}>
-                  {row.map((cell, cellIdx) => (
-                    <td key={`s1-${String(rowIdx)}-${String(cellIdx)}`}>{cell}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+        }
+      />
     </AppShell>
   );
 }
