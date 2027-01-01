@@ -791,6 +791,20 @@ export const public_witnessing_shifts = table(
   },
 ).index(["shiftDate"]);
 
+export const public_witnessing_bookings = table(
+  {
+    shiftUid: f.text().min(4).max(64),
+    slotIndex: f.integer(),
+    participantUid: f.text().min(1).max(64),
+    bookedAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["shiftUid", "slotIndex"], { unique: true })
+  .index(["shiftUid", "participantUid"], { unique: true });
+
 export const territories = table(
   {
     territoryUid: f.text().min(4).max(64).unique(),

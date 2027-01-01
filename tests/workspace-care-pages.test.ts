@@ -226,6 +226,7 @@ interface MockDb {
   system: {
     audit_events: MockTable;
     public_witnessing_shifts: MockTable;
+    public_witnessing_bookings: MockTable;
     participants: MockTable;
     shepherding_calls: MockTable;
     emergency_families: MockTable;
@@ -242,6 +243,7 @@ function makeDb(overrides: Partial<MockDb["system"]> = {}): MockDb {
     system: {
       audit_events: overrides.audit_events ?? new MockTable(),
       public_witnessing_shifts: overrides.public_witnessing_shifts ?? new MockTable(),
+      public_witnessing_bookings: overrides.public_witnessing_bookings ?? new MockTable(),
       participants: overrides.participants ?? new MockTable(),
       shepherding_calls: overrides.shepherding_calls ?? new MockTable(),
       emergency_families: overrides.emergency_families ?? new MockTable(),
@@ -373,25 +375,35 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     expect(created.ok).toBe(true);
     expect(db.system.public_witnessing_shifts.rows).toHaveLength(1);
 
-    // Seed a booking on the shift
-    const shiftRow = db.system.public_witnessing_shifts.rows[0]!;
-    await db.system.public_witnessing_shifts.update(shiftRow.id, {
-      bookedJson: JSON.stringify(["part_alice_1234", "part_bob_5678"]),
+    // Seed bookings on the shift
+    await db.system.public_witnessing_bookings.create({
+      shiftUid: created.shiftUid,
+      slotIndex: 0,
+      participantUid: "part_alice_1234",
+      bookedAt: "2027-01-10T09:00:00.000Z",
+    });
+    await db.system.public_witnessing_bookings.create({
+      shiftUid: created.shiftUid,
+      slotIndex: 1,
+      participantUid: "part_bob_5678",
+      bookedAt: "2027-01-10T09:05:00.000Z",
     });
 
-    await actions.cancelWitnessingBooking(
+    const cancelled = (await actions.cancelWitnessingBooking(
       { db, user: ADMIN_USER },
       { shiftUid: created.shiftUid, participantUid: "part_alice_1234" },
-    );
-    expect(db.system.public_witnessing_shifts.rows[0]!.bookedJson).toBe(
-      JSON.stringify(["part_bob_5678"]),
-    );
+    )) as { ok: boolean; bookedCount: number };
+    expect(cancelled.ok).toBe(true);
+    expect(cancelled.bookedCount).toBe(1);
+    expect(db.system.public_witnessing_bookings.rows).toHaveLength(1);
+    expect(db.system.public_witnessing_bookings.rows[0]!.participantUid).toBe("part_bob_5678");
 
     await actions.deleteWitnessingShift(
       { db, user: ADMIN_USER },
       { shiftUid: created.shiftUid },
     );
     expect(db.system.public_witnessing_shifts.rows).toHaveLength(0);
+    expect(db.system.public_witnessing_bookings.rows).toHaveLength(0);
 
     const summaries = db.system.audit_events.rows.map((r) => String(r.summary)).join(" ");
     expect(summaries).not.toContain("Harbour Promenade");
