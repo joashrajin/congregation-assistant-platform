@@ -6,7 +6,7 @@ import {
   requireMobileAuth,
 } from "../../../../../lib/mobile-http";
 import { buildReportKey } from "../../../../../lib/mobile-field-service";
-import { computePioneerTotals } from "../../../../../lib/mobile-pioneers";
+import { computePioneerTotals, monthDateBounds } from "../../../../../lib/mobile-pioneers";
 
 export const access = "anyone";
 
@@ -27,13 +27,16 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   if (year < 2020 || year > 2100 || month < 1 || month > 12) {
     return mobileError(400, "invalid_request", "Valid year and month are required.");
   }
-  const periodPrefix = `${year}-${String(month).padStart(2, "0")}`;
+  const bounds = monthDateBounds(year, month);
   const device = auth.device!;
-  const entriesRaw = await db.system.pioneer_hour_entries.list({
-    where: { participantId: device.participantRowId },
-    limit: 1000,
+  const monthEntries = await db.system.pioneer_hour_entries.list({
+    where: {
+      participantId: device.participantRowId,
+      entryDate: { gte: bounds.from, lte: bounds.to },
+    },
+    orderBy: { entryDate: "asc" },
+    limit: 35,
   });
-  const monthEntries = entriesRaw.filter((row) => row.entryDate.startsWith(periodPrefix));
   const totals = computePioneerTotals(monthEntries);
   const hoursTenths = Math.round((totals.totalMinutes / 60) * 10);
   const creditHoursTenths = separateCredit

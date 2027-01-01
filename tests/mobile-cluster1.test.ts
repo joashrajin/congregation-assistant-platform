@@ -1,6 +1,7 @@
 import { createSign, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildCanonicalRequest, hashMobileSecret } from "../sp/lib/mobile-auth";
+import { monthDateBounds } from "../sp/lib/mobile-pioneers";
 import { GET as getAdminOverview } from "../sp/app/clm-mobile/v1/overview/admin/route";
 import { GET as getPioneerHours } from "../sp/app/clm-mobile/v1/pioneer-hours/route";
 import {
@@ -90,6 +91,16 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   };
   let nextId = 1000;
   const queryLog: { table: string; method: string; opts?: unknown }[] = [];
+  const listCalls: {
+    table: string;
+    opts?: {
+      where?: Record<string, unknown>;
+      orderBy?: Record<string, "asc" | "desc">;
+      limit?: number;
+      columns?: Record<string, boolean>;
+    };
+    returnedCount: number;
+  }[] = [];
   const projQueryLog: Array<{
     table: string;
     op: "list" | "get";
@@ -105,9 +116,9 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         if ("isNull" in ops && ops.isNull === true) {
           return row[k] === null || row[k] === undefined;
         }
-        if ("gte" in ops && typeof ops.gte === "string") {
-          return String(row[k] ?? "") >= ops.gte;
-        }
+        if ("gte" in ops && !(String(row[k] ?? "") >= String(ops.gte ?? ""))) return false;
+        if ("lte" in ops && !(String(row[k] ?? "") <= String(ops.lte ?? ""))) return false;
+        return true;
       }
       return row[k] === v;
     });
@@ -134,14 +145,26 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     return {
       list: async (opts?: {
         where?: Record<string, unknown>;
+        orderBy?: Record<string, "asc" | "desc">;
         limit?: number;
         columns?: Record<string, boolean>;
       }) => {
         queryLog.push({ table: name, method: "list", opts });
-        const rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
+        let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
+        if (opts?.orderBy) {
+          const [field, dir] = Object.entries(opts.orderBy)[0] ?? [];
+          if (field) {
+            rows = [...rows].sort((a, b) => {
+              const av = String(a[field] ?? "");
+              const bv = String(b[field] ?? "");
+              return dir === "desc" ? bv.localeCompare(av) : av.localeCompare(bv);
+            });
+          }
+        }
         const projected = rows
           .slice(0, opts?.limit ?? rows.length)
           .map((r) => projectRow(r, opts?.columns));
+        listCalls.push({ table: name, opts, returnedCount: projected.length });
         projQueryLog.push({
           table: name,
           op: "list",
@@ -189,8 +212,11 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   return {
     tables,
     queryLog,
+    listCalls,
     projQueryLog,
-    system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }),
+    system: new Proxy({} as Record<string, ReturnType<typeof makeTable>>, {
+      get: (_t, prop: string) => makeTable(prop),
+    }),
   };
 }
 
@@ -904,6 +930,139 @@ describe("Cluster 1 mobile parity modules", () => {
       method: "list",
       opts: { limit: 500, columns: { status: true } },
     });
+  });
+
+  it("computes exact calendar month bounds including leap years", () => {
+    expect(monthDateBounds(2026, 1)).toEqual({ from: "2026-01-01", to: "2026-01-31" });
+    expect(monthDateBounds(2026, 4)).toEqual({ from: "2026-04-01", to: "2026-04-30" });
+    expect(monthDateBounds(2026, 2)).toEqual({ from: "2026-02-01", to: "2026-02-28" });
+    expect(monthDateBounds(2028, 2)).toEqual({ from: "2028-02-01", to: "2028-02-29" });
+    expect(monthDateBounds(2100, 2)).toEqual({ from: "2100-02-01", to: "2100-02-28" });
+  });
+
+  it("pushes entryDate range filters to pioneer hours and carry-forward without truncating after 1,000 rows", async () => {
+    const { db, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // Seed 1,050 historical daily entries prior to service year 2028 (2027-09-01..2028-08-31)
+    const startMs = Date.UTC(2024, 0, 1);
+    for (let i = 0; i < 1050; i += 1) {
+      const iso = new Date(startMs + i * 86_400_000).toISOString().slice(0, 10);
+      db.tables.pioneer_hour_entries.push({
+        id: 2000 + i,
+        entryKey: `part-pub|${iso}`,
+        participantId: 2,
+        entryDate: iso,
+        minutes: 60,
+        creditMinutes: 0,
+        creditKind: null,
+        note: "",
+      });
+    }
+
+    // Add boundary rows immediately before/after service year 2028 and inside service year 2028 (including leap day)
+    const extraEntries: { date: string; minutes: number; creditMinutes: number }[] = [
+      { date: "2027-08-31", minutes: 90, creditMinutes: 0 }, // day before SY2028
+      { date: "2027-09-01", minutes: 120, creditMinutes: 30 }, // first day of SY2028
+      { date: "2028-02-29", minutes: 180, creditMinutes: 60 }, // leap day in Feb 2028
+      { date: "2028-02-01", minutes: 90, creditMinutes: 30 }, // first day of Feb 2028 (intentionally inserted after 02-29)
+      { date: "2028-03-01", minutes: 75, creditMinutes: 0 }, // day after Feb 2028
+      { date: "2028-08-31", minutes: 45, creditMinutes: 0 }, // last day of SY2028
+      { date: "2028-09-01", minutes: 100, creditMinutes: 0 }, // day after SY2028
+    ];
+    for (let i = 0; i < extraEntries.length; i += 1) {
+      const item = extraEntries[i]!;
+      db.tables.pioneer_hour_entries.push({
+        id: 5000 + i,
+        entryKey: `part-pub|${item.date}`,
+        participantId: 2,
+        entryDate: item.date,
+        minutes: item.minutes,
+        creditMinutes: item.creditMinutes,
+        creditKind: item.creditMinutes > 0 ? "ldc" : null,
+        note: "",
+      });
+    }
+
+    // Baseline comparison: an unfiltered limit: 1000 query would read 1,000 historical rows and drop all SY2028 rows
+    const unfilteredBaseline = await db.system.pioneer_hour_entries.list({
+      where: { participantId: 2 },
+      limit: 1000,
+    });
+    expect(unfilteredBaseline.length).toBe(1000);
+    expect(
+      unfilteredBaseline.filter((r: Record<string, unknown>) => String(r.entryDate) >= "2027-09-01").length,
+    ).toBe(0);
+
+    db.listCalls.length = 0;
+
+    // 1) GET /clm-mobile/v1/pioneer-hours?serviceYear=2028
+    const getRes = await getPioneerHours(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/pioneer-hours",
+        query: [["serviceYear", "2028"]],
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(getRes.status).toBe(200);
+    const getBody = parseBody(getRes);
+    expect(getBody.entries.map((e: { date: string }) => e.date)).toEqual([
+      "2027-09-01",
+      "2028-02-01",
+      "2028-02-29",
+      "2028-03-01",
+      "2028-08-31",
+    ]);
+    expect(getBody.totals.totalMinutes).toBe(120 + 90 + 180 + 75 + 45);
+    expect(getBody.totals.totalCreditMinutes).toBe(30 + 30 + 60);
+
+    const getEntryQuery = db.listCalls.find((c) => c.table === "pioneer_hour_entries");
+    expect(getEntryQuery?.opts).toEqual({
+      where: {
+        participantId: 2,
+        entryDate: { gte: "2027-09-01", lte: "2028-08-31" },
+      },
+      orderBy: { entryDate: "asc" },
+      limit: 400,
+    });
+    expect(getEntryQuery?.returnedCount).toBe(5);
+    expect(getEntryQuery!.returnedCount).toBeLessThan(unfilteredBaseline.length);
+
+    db.listCalls.length = 0;
+
+    // 2) POST /clm-mobile/v1/pioneer-hours/carry-forward for leap February 2028
+    const cfRes = await postCarryForward(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
+        body: JSON.stringify({ year: 2028, month: 2, separateCredit: true }),
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(cfRes.status).toBe(200);
+    const cfBody = parseBody(cfRes);
+    expect(cfBody).toEqual({
+      year: 2028,
+      month: 2,
+      hours: 4.5,
+      creditHours: 1.5,
+      carriedForward: true,
+    });
+
+    const cfEntryQuery = db.listCalls.find((c) => c.table === "pioneer_hour_entries");
+    expect(cfEntryQuery?.opts).toEqual({
+      where: {
+        participantId: 2,
+        entryDate: { gte: "2028-02-01", lte: "2028-02-29" },
+      },
+      orderBy: { entryDate: "asc" },
+      limit: 35,
+    });
+    expect(cfEntryQuery?.returnedCount).toBe(2);
+    expect(cfEntryQuery!.returnedCount).toBeLessThan(unfilteredBaseline.length);
   });
 
   it("projects emergency_families list queries to omit recordEncrypted, cuts transfer >98% on 300 rows, and handles concurrent delete", async () => {
