@@ -46,7 +46,7 @@ export function buildAttendanceRecordKey(weekStart: string, kind: AttendanceMeet
   return `${weekStart}:${kind}`;
 }
 
-export function midweekOffsetForDay(day: string): number {
+function midweekOffsetForDay(day: string): number {
   if (day === "monday") return 0;
   if (day === "tuesday") return 1;
   if (day === "wednesday") return 2;
@@ -54,7 +54,7 @@ export function midweekOffsetForDay(day: string): number {
   return 3; // thursday default
 }
 
-export function weekendOffsetForDay(day: string): number {
+function weekendOffsetForDay(day: string): number {
   if (day === "saturday") return 5;
   return 6; // sunday default
 }
@@ -65,7 +65,7 @@ export function currentServiceYearFor(todayIso: string): number {
   return month >= 9 ? year + 1 : year;
 }
 
-export function serviceYearMonths(serviceYear: number): { month: number; year: number }[] {
+function serviceYearMonths(serviceYear: number): { month: number; year: number }[] {
   const out: { month: number; year: number }[] = [];
   for (let m = 9; m <= 12; m += 1) {
     out.push({ month: m, year: serviceYear - 1 });
@@ -189,7 +189,7 @@ export function computeMeetingSlotsForMonth(params: {
   return slots;
 }
 
-export function averageStat(values: number[]): { meetings: number; total: number; average: number | null } {
+function averageStat(values: number[]): { meetings: number; total: number; average: number | null } {
   const count = values.length;
   if (count === 0) {
     return { meetings: 0, total: 0, average: null };

@@ -3,7 +3,7 @@ import { isValidBridgeDate } from "./hall-bridge";
 export const UNASSIGNED_OWN_GROUP_ID = 9999;
 export const MAX_HALL_DUTY_WEEKS = 60;
 export const DEFAULT_HALL_DUTY_WEEKS = 26;
-export const MAX_HALL_CONGREGATIONS = 4;
+const MAX_HALL_CONGREGATIONS = 4;
 const MAX_LABEL_CHARS = 120;
 
 export interface HallDutyGroup {

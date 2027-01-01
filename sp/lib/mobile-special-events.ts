@@ -20,7 +20,7 @@ export const SPECIAL_EVENT_TYPES: SpecialEventType[] = [
 
 export const DEFAULT_CANCELLING_EVENT_TYPES: SpecialEventType[] = ["assembly", "convention"];
 export const SPECIAL_EVENT_OVERVIEW_DAYS = 180;
-export const SPECIAL_EVENT_OVERVIEW_MAX = 24;
+const SPECIAL_EVENT_OVERVIEW_MAX = 24;
 export const SPECIAL_EVENT_SCHEDULE_MAX = 60;
 export const SPECIAL_EVENT_MAX_COUNT = 200;
 
@@ -82,7 +82,7 @@ export interface PublicSpecialEvent {
   cancelsWeekend: boolean;
 }
 
-export function formatPublicSpecialEvent(row: SpecialEventRowLike): PublicSpecialEvent {
+function formatPublicSpecialEvent(row: SpecialEventRowLike): PublicSpecialEvent {
   return {
     id: row.eventUid,
     type: row.eventType,

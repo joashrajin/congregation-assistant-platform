@@ -38,7 +38,7 @@ export const NOTICE_MAX_MESSAGES = 50;
 export const NOTICE_MAX_TITLE_CHARS = 120;
 export const NOTICE_MAX_BODY_CHARS = 4000;
 export const NOTICE_OLDER_MAX_MESSAGES = 10;
-export const NOTICE_OLDER_MAX_CHARS = 500;
+const NOTICE_OLDER_MAX_CHARS = 500;
 
 export function parseNoticeCategory(raw: string): NoticeCategory {
   if (raw === "letters") return "letters";
@@ -114,7 +114,7 @@ export function canSeeNoticeAudience(
   return false;
 }
 
-export function audienceLabelFor(
+function audienceLabelFor(
   audienceType: NoticeAudienceType,
   audienceGroupLabel: string | null,
 ): string {
@@ -160,7 +160,7 @@ export function isNoticeActive(
   return row.expiresAt >= current;
 }
 
-export function findGroupIdForLabel(groups: HallDutyGroup[], label: string | null): number | null {
+function findGroupIdForLabel(groups: HallDutyGroup[], label: string | null): number | null {
   const target = (label ?? "").trim().toLowerCase();
   if (target === "") return null;
   for (let i = 0; i < groups.length; i += 1) {

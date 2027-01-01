@@ -258,7 +258,7 @@ export interface BridgeAssignmentRowLike {
   updatedAtIso: string;
 }
 
-export function guardBridgeAssignmentMutation(
+function guardBridgeAssignmentMutation(
   peer: AuthenticatedBridgePeer,
   row: BridgeAssignmentRowLike,
 ): RouteResponse | null {
@@ -283,7 +283,7 @@ export function guardBridgeAssignmentMutation(
   return null;
 }
 
-export function maxIsoWatermark(values: string[]): string {
+function maxIsoWatermark(values: string[]): string {
   let latest = "";
   for (let i = 0; i < values.length; i += 1) {
     const val = values[i];

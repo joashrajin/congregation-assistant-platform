@@ -149,7 +149,7 @@ function bridgeMapKey(raw: string): string {
   return `k:${raw}`;
 }
 
-export function chunkBridgeKeys(
+function chunkBridgeKeys(
   keys: string[],
   chunkSize: number = HALL_BRIDGE_QUERY_CHUNK_SIZE,
 ): string[][] {

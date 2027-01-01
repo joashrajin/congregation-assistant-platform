@@ -32,11 +32,11 @@ import {
 } from "./mobile-http";
 import { renderQrDataUri } from "./qr-svg";
 
-export const ID_PARAM_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const ID_PARAM_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_WAITING_GRANTS_PER_MAKER = 50;
 export const MAX_PAIRING_LIST_LIMIT = 200;
 export const MAX_DISCONNECTED_SCAN_LIMIT = 500;
-export const HALL_ROTA_WEEKS = 26;
+const HALL_ROTA_WEEKS = 26;
 
 export const HALL_ROTA_HEADERS: Record<string, string> = {
   "content-type": "application/json; charset=utf-8",
@@ -149,18 +149,18 @@ export function hasOnlyAllowedKeys(
   return true;
 }
 
-export function formatNullableDateTime(raw: string | null | undefined): string | null {
+function formatNullableDateTime(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const ms = parseMobileDateTimeMs(raw);
   if (!Number.isFinite(ms)) return null;
   return formatMobileDateTime(new Date(ms));
 }
 
-export function isNeverExpires(raw: string | null | undefined): boolean {
+function isNeverExpires(raw: string | null | undefined): boolean {
   return raw === MOBILE_NEVER_EXPIRES || raw === MOBILE_NEVER_EXPIRES_ISO;
 }
 
-export function computeConnectionStatus(
+function computeConnectionStatus(
   revokedAt: string | null | undefined,
   refreshExpiresAt: string,
   lastSeenAt: string | null | undefined,
@@ -387,7 +387,7 @@ export function buildPairingPersonEntry(
   };
 }
 
-export function formatConnectLinkRow(
+function formatConnectLinkRow(
   grant: PairingGrantRowLike,
   participantsById: Record<string, ParticipantRowLike>,
   nowMs: number,
@@ -432,19 +432,19 @@ export function formatConnectLinkRow(
   return base;
 }
 
-export function buildBaseSiteUrl(): string {
+function buildBaseSiteUrl(): string {
   return String(home_url("")).replace(/\/+$/, "");
 }
 
-export function buildMobileServerUrl(): string {
+function buildMobileServerUrl(): string {
   return `${buildBaseSiteUrl()}/clm-mobile/v1`;
 }
 
-export function buildWebAppUrl(): string {
+function buildWebAppUrl(): string {
   return `${buildBaseSiteUrl()}/app/`;
 }
 
-export function buildConnectLinkUrl(code: string, isAdmin: boolean): string {
+function buildConnectLinkUrl(code: string, isAdmin: boolean): string {
   const encodedServer = encodeURIComponent("/clm-mobile/v1");
   const modeSuffix = isAdmin ? "&m=a" : "";
   return `${buildBaseSiteUrl()}/clm/connect/#c=${code}&r=${encodedServer}${modeSuffix}`;

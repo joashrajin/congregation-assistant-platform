@@ -92,7 +92,7 @@ function isNonPublicIpv4Octets(a: number, b: number, c: number, d: number): bool
   return false;
 }
 
-export function isNonPublicIpv4(ip: string): boolean {
+function isNonPublicIpv4(ip: string): boolean {
   const octets = parseIpv4Octets(ip.trim());
   if (!octets) {
     return true;
@@ -199,7 +199,7 @@ function parseIpv6Groups(raw: string): number[] | null {
   return groups;
 }
 
-export function isNonPublicIpv6(ip: string): boolean {
+function isNonPublicIpv6(ip: string): boolean {
   const groups = parseIpv6Groups(ip);
   if (!groups) {
     return true;

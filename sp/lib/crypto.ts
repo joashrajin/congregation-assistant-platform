@@ -107,7 +107,7 @@ function resolveConfiguredKey(kind: "data" | "token", override?: Buffer): Buffer
   return kind === "data" ? keys.dataKey : keys.tokenKey;
 }
 
-export function deriveEnvelopeKey(masterKey: Buffer, purpose: string, keyId: string): Buffer {
+function deriveEnvelopeKey(masterKey: Buffer, purpose: string, keyId: string): Buffer {
   if (masterKey.length !== 32) {
     throw new Error("crypto_key_invalid: Master key must be 32 bytes.");
   }

@@ -20,7 +20,7 @@ import {
 
 export const MOBILE_LAST_SEEN_THROTTLE_MS = 5 * 60 * 1000;
 export const MOBILE_NONCE_PRUNE_BATCH_SIZE = 20;
-export const MOBILE_NONCE_PRUNE_THRESHOLD = 10;
+const MOBILE_NONCE_PRUNE_THRESHOLD = 10;
 
 export interface QueryLike {
   entries(): [string, string][];

@@ -47,7 +47,7 @@ export interface BranchReportSummary {
   note: string;
 }
 
-export const MAX_MONTHLY_HOURS = 744;
+const MAX_MONTHLY_HOURS = 744;
 export const MAX_BIBLE_STUDIES = 200;
 export const MAX_REMARKS_CHARS = 1000;
 
@@ -160,7 +160,7 @@ export function monthName(month: number): string {
   return names[month - 1] ?? "Month";
 }
 
-export function formatReadableDate(isoDate: string): string {
+function formatReadableDate(isoDate: string): string {
   const year = Number(isoDate.slice(0, 4));
   const month = Number(isoDate.slice(5, 7));
   const day = Number(isoDate.slice(8, 10));
