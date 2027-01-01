@@ -1,12 +1,11 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import { runInBoundedBatches } from "../../../../../lib/mobile-batch";
 import {
   type InboxNotificationRow,
   formatInboxFeedPayload,
   mobileJson,
   requireMobileAuth,
 } from "../../../../../lib/mobile-http";
-
-const READ_ALL_BATCH_SIZE = 25;
 
 export const access = "anyone";
 
@@ -36,21 +35,19 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   const nowIso = new Date().toISOString();
   const updatedById: Record<string, boolean> = {};
+  const toMarkRead: { id: number }[] = [];
 
-  for (let start = 0; start < unreadRows.length; start += READ_ALL_BATCH_SIZE) {
-    const end = Math.min(start + READ_ALL_BATCH_SIZE, unreadRows.length);
-    const batch: Promise<unknown>[] = [];
-    for (let i = start; i < end; i += 1) {
-      const row = unreadRows[i];
-      if (row && !row.readAt) {
-        updatedById[String(row.id)] = true;
-        batch.push(db.system.mobile_notifications.update(row.id, { readAt: nowIso }));
-      }
-    }
-    if (batch.length > 0) {
-      await Promise.all(batch);
+  for (let i = 0; i < unreadRows.length; i += 1) {
+    const row = unreadRows[i];
+    if (row && !row.readAt) {
+      updatedById[String(row.id)] = true;
+      toMarkRead.push({ id: row.id });
     }
   }
+
+  await runInBoundedBatches(toMarkRead, (row) =>
+    db.system.mobile_notifications.update(row.id, { readAt: nowIso }),
+  );
 
   const feedRows: InboxNotificationRow[] = [];
   for (let i = 0; i < latestRows.length; i += 1) {

@@ -17,7 +17,9 @@ import {
   mondayOfDate,
   type HallCongregationIndex,
   type HallDutyGroup,
+  type HallDutyRowLike,
 } from "../../../../../lib/mobile-hall-duties";
+import { runInBoundedBatches } from "../../../../../lib/mobile-batch";
 import {
   mobileError,
   mobileJson,
@@ -32,6 +34,17 @@ const MAX_PATTERN_LENGTH = 10;
 interface PatternSlot {
   holderPeerId: string;
   localGroupLabel: string | null;
+}
+
+interface PlannedHallDutyCreate {
+  dutyKey: string;
+  hallUid: string;
+  weekStart: string;
+  duty: BridgeDutyKind;
+  holderPeerId: string;
+  localGroupLabel: string | null;
+  rowVersion: number;
+  updatedAtIso: string;
 }
 
 interface ResolvePatternResult {
@@ -211,7 +224,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const nowIso = new Date().toISOString();
-  let filled = 0;
+  const plannedCreates: PlannedHallDutyCreate[] = [];
   const changedDutyKeys: string[] = [];
 
   for (let w = 0; w < weeksCountRaw; w += 1) {
@@ -229,7 +242,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       // Fill only updates empty slots (matches contract fixture fill=7 out of 8 with 1 pre-filled).
       if (existing) continue;
 
-      await db.system.hall_bridge_duties.create({
+      plannedCreates.push({
         dutyKey,
         hallUid: defaultHallUid,
         weekStart,
@@ -239,19 +252,52 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
         rowVersion: 1,
         updatedAtIso: nowIso,
       });
-      filled += 1;
       changedDutyKeys.push(dutyKey);
     }
   }
+
+  await runInBoundedBatches(plannedCreates, (item) =>
+    db.system.hall_bridge_duties.create({
+      dutyKey: item.dutyKey,
+      hallUid: item.hallUid,
+      weekStart: item.weekStart,
+      duty: item.duty,
+      holderPeerId: item.holderPeerId,
+      localGroupLabel: item.localGroupLabel,
+      rowVersion: item.rowVersion,
+      updatedAtIso: item.updatedAtIso,
+    }),
+  );
+
+  const filled = plannedCreates.length;
 
   if (changedDutyKeys.length > 0 && activePeer) {
     await hallBridgePushJob.enqueue({ hallUid: defaultHallUid, dutyKeys: changedDutyKeys });
   }
 
-  const refreshed = await db.system.hall_bridge_duties.list({
-    where: { weekStart: { gte: startWeek, lte: endWeek } },
-    limit: 200,
-  });
+  const mergedDutyRows: HallDutyRowLike[] = [];
+  for (let i = 0; i < existingDuties.length; i += 1) {
+    const row = existingDuties[i];
+    if (row) {
+      mergedDutyRows.push({
+        weekStart: row.weekStart,
+        duty: row.duty,
+        holderPeerId: row.holderPeerId,
+        localGroupLabel: row.localGroupLabel,
+      });
+    }
+  }
+  for (let i = 0; i < plannedCreates.length; i += 1) {
+    const created = plannedCreates[i];
+    if (created) {
+      mergedDutyRows.push({
+        weekStart: created.weekStart,
+        duty: created.duty,
+        holderPeerId: created.holderPeerId,
+        localGroupLabel: created.localGroupLabel,
+      });
+    }
+  }
 
   const plan = buildHallDutyPlanResponse({
     canEdit: true,
@@ -263,7 +309,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     weekCount: weeksCountRaw,
     groups,
     congIndex,
-    dutyRows: refreshed,
+    dutyRows: mergedDutyRows,
   });
 
   return mobileJson(200, {

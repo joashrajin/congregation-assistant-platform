@@ -19,6 +19,7 @@ import {
   type HallCongregationIndex,
   type HallDutyGroup,
 } from "../../../../lib/mobile-hall-duties";
+import { runInBoundedBatches } from "../../../../lib/mobile-batch";
 import {
   mobileError,
   mobileJson,
@@ -26,8 +27,6 @@ import {
   readQueryParam,
   requireMobileAuth,
 } from "../../../../lib/mobile-http";
-
-const HALL_DUTY_WRITE_BATCH_SIZE = 25;
 
 export const access = "anyone";
 
@@ -466,50 +465,39 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const nowIso = new Date().toISOString();
-  for (let start = 0; start < writeOps.length; start += HALL_DUTY_WRITE_BATCH_SIZE) {
-    const end = Math.min(start + HALL_DUTY_WRITE_BATCH_SIZE, writeOps.length);
-    const batch: Promise<unknown>[] = [];
-    for (let i = start; i < end; i += 1) {
-      const op = writeOps[i];
-      if (!op) continue;
-      const item = op.item;
-      const resolution = item.resolution;
-      if (op.kind === "purge" && item.existingId !== null) {
-        batch.push(db.system.hall_bridge_duties.purge(item.existingId));
-      } else if (op.kind === "updateHolder" && item.existingId !== null) {
-        batch.push(
-          db.system.hall_bridge_duties.update(item.existingId, {
-            holderPeerId: resolution.holderPeerId,
-            localGroupLabel: resolution.localGroupLabel,
-            rowVersion: item.existingRowVersion + 1,
-            updatedAtIso: nowIso,
-          }),
-        );
-      } else if (op.kind === "updateGroup" && item.existingId !== null) {
-        batch.push(
-          db.system.hall_bridge_duties.update(item.existingId, {
-            localGroupLabel: resolution.localGroupLabel,
-          }),
-        );
-      } else if (op.kind === "create") {
-        batch.push(
-          db.system.hall_bridge_duties.create({
-            dutyKey: item.dutyKey,
-            hallUid: defaultHallUid,
-            weekStart: item.weekStart,
-            duty: item.duty,
-            holderPeerId: resolution.holderPeerId,
-            localGroupLabel: resolution.localGroupLabel,
-            rowVersion: 1,
-            updatedAtIso: nowIso,
-          }),
-        );
-      }
+  await runInBoundedBatches(writeOps, (op) => {
+    const item = op.item;
+    const resolution = item.resolution;
+    if (op.kind === "purge" && item.existingId !== null) {
+      return db.system.hall_bridge_duties.purge(item.existingId);
     }
-    if (batch.length > 0) {
-      await Promise.all(batch);
+    if (op.kind === "updateHolder" && item.existingId !== null) {
+      return db.system.hall_bridge_duties.update(item.existingId, {
+        holderPeerId: resolution.holderPeerId,
+        localGroupLabel: resolution.localGroupLabel,
+        rowVersion: item.existingRowVersion + 1,
+        updatedAtIso: nowIso,
+      });
     }
-  }
+    if (op.kind === "updateGroup" && item.existingId !== null) {
+      return db.system.hall_bridge_duties.update(item.existingId, {
+        localGroupLabel: resolution.localGroupLabel,
+      });
+    }
+    if (op.kind === "create") {
+      return db.system.hall_bridge_duties.create({
+        dutyKey: item.dutyKey,
+        hallUid: defaultHallUid,
+        weekStart: item.weekStart,
+        duty: item.duty,
+        holderPeerId: resolution.holderPeerId,
+        localGroupLabel: resolution.localGroupLabel,
+        rowVersion: 1,
+        updatedAtIso: nowIso,
+      });
+    }
+    return Promise.resolve();
+  });
 
   const pushHallUids: string[] = [];
   const pushKeysByHall: Record<string, string[]> = {};

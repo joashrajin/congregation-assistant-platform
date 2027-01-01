@@ -4,7 +4,9 @@ import {
   canAccessAttendance,
   computeMeetingSlotsForMonth,
   type AttendanceMeetingKind,
+  type AttendanceRecordLike,
 } from "../../../../lib/mobile-attendance";
+import { runInBoundedBatches } from "../../../../lib/mobile-batch";
 import { addDaysIso, mondayOfDate } from "../../../../lib/mobile-hall-duties";
 import {
   mobileError,
@@ -41,6 +43,20 @@ interface SlotRow {
   weekStart: string;
   date: string;
   circuitVisit: boolean;
+}
+
+interface PendingAttendanceWrite {
+  recordKey: string;
+  weekStart: string;
+  kind: AttendanceMeetingKind;
+  meetingDate: string;
+  attendance: number | null;
+  inPersonAttendance: number | null;
+  onlineAttendance: number | null;
+  skipped: boolean;
+  skipReason: string | null;
+  circuitVisit: boolean;
+  existingId: number | null;
 }
 
 function parseMonthYear(
@@ -242,7 +258,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const rangeStart = addDaysIso(`${monthPrefix}-01`, -7);
   const rangeEnd = addDaysIso(`${monthPrefix}-28`, 10);
 
-  const [settingsRows, events, existingRecords] = await Promise.all([
+  const [settingsRows, events, existingRecords, memorialRows] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.special_events.list({
       where: { startDate: { lte: rangeEnd }, endDate: { gte: rangeStart } },
@@ -252,6 +268,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       where: { meetingDate: { gte: rangeStart, lte: rangeEnd } },
       limit: 60,
     }),
+    db.system.memorial_attendance.list({ where: { year: parsed.year }, limit: 1 }),
   ]);
 
   const settings = settingsRows[0];
@@ -279,19 +296,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     if (s) slotByKey[`s:${buildAttendanceRecordKey(s.weekStart, s.kind)}`] = s;
   }
 
-  const pendingWrites: {
-    recordKey: string;
-    weekStart: string;
-    kind: AttendanceMeetingKind;
-    meetingDate: string;
-    attendance: number | null;
-    inPersonAttendance: number | null;
-    onlineAttendance: number | null;
-    skipped: boolean;
-    skipReason: string | null;
-    circuitVisit: boolean;
-    existingId: number | null;
-  }[] = [];
+  const pendingWrites: PendingAttendanceWrite[] = [];
 
   for (let i = 0; i < meetingsList.length; i += 1) {
     const item = meetingsList[i];
@@ -392,26 +397,26 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     });
   }
 
-  const nowIso = new Date().toISOString();
+  // Coalesce duplicate recordKey entries (keeping the last entry for each key)
+  // so parallel writes never race on the same row or recordKey.
+  const lastIndexByKey: Record<string, number> = {};
+  for (let i = 0; i < pendingWrites.length; i += 1) {
+    const w = pendingWrites[i];
+    if (w) lastIndexByKey[`r:${w.recordKey}`] = i;
+  }
+
+  const coalescedWrites: PendingAttendanceWrite[] = [];
   for (let i = 0; i < pendingWrites.length; i += 1) {
     const w = pendingWrites[i];
     if (!w) continue;
+    if (lastIndexByKey[`r:${w.recordKey}`] !== i) continue;
+    coalescedWrites.push(w);
+  }
+
+  const nowIso = new Date().toISOString();
+  await runInBoundedBatches(coalescedWrites, (w) => {
     if (w.existingId !== null) {
-      await db.system.attendance_records.update(w.existingId, {
-        meetingDate: w.meetingDate,
-        attendance: w.attendance,
-        inPersonAttendance: w.inPersonAttendance,
-        onlineAttendance: w.onlineAttendance,
-        skipped: w.skipped,
-        skipReason: w.skipReason,
-        circuitVisit: w.circuitVisit,
-        updatedAt: nowIso,
-      });
-    } else {
-      await db.system.attendance_records.create({
-        recordKey: w.recordKey,
-        weekStart: w.weekStart,
-        kind: w.kind,
+      return db.system.attendance_records.update(w.existingId, {
         meetingDate: w.meetingDate,
         attendance: w.attendance,
         inPersonAttendance: w.inPersonAttendance,
@@ -422,15 +427,74 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         updatedAt: nowIso,
       });
     }
+    return db.system.attendance_records.create({
+      recordKey: w.recordKey,
+      weekStart: w.weekStart,
+      kind: w.kind,
+      meetingDate: w.meetingDate,
+      attendance: w.attendance,
+      inPersonAttendance: w.inPersonAttendance,
+      onlineAttendance: w.onlineAttendance,
+      skipped: w.skipped,
+      skipReason: w.skipReason,
+      circuitVisit: w.circuitVisit,
+      updatedAt: nowIso,
+    });
+  });
+
+  const writtenByKey: Record<string, AttendanceRecordLike> = {};
+  for (let i = 0; i < coalescedWrites.length; i += 1) {
+    const w = coalescedWrites[i];
+    if (!w) continue;
+    writtenByKey[`r:${w.recordKey}`] = {
+      recordKey: w.recordKey,
+      weekStart: w.weekStart,
+      kind: w.kind,
+      meetingDate: w.meetingDate,
+      attendance: w.attendance,
+      inPersonAttendance: w.inPersonAttendance,
+      onlineAttendance: w.onlineAttendance,
+      skipped: w.skipped,
+      skipReason: w.skipReason,
+      circuitVisit: w.circuitVisit,
+    };
   }
 
-  const [freshRecords, memorialRows] = await Promise.all([
-    db.system.attendance_records.list({
-      where: { meetingDate: { gte: rangeStart, lte: rangeEnd } },
-      limit: 60,
-    }),
-    db.system.memorial_attendance.list({ where: { year: parsed.year }, limit: 1 }),
-  ]);
+  const mergedRecords: AttendanceRecordLike[] = [];
+  const includedKeys: Record<string, true> = {};
+  for (let i = 0; i < existingRecords.length; i += 1) {
+    const rec = existingRecords[i];
+    if (!rec) continue;
+    const mapKey = `r:${rec.recordKey}`;
+    includedKeys[mapKey] = true;
+    const updated = Object.hasOwn(writtenByKey, mapKey) ? writtenByKey[mapKey] : undefined;
+    if (updated) {
+      mergedRecords.push(updated);
+    } else {
+      mergedRecords.push({
+        recordKey: rec.recordKey,
+        weekStart: rec.weekStart,
+        kind: rec.kind,
+        meetingDate: rec.meetingDate,
+        attendance: rec.attendance,
+        inPersonAttendance: rec.inPersonAttendance,
+        onlineAttendance: rec.onlineAttendance,
+        skipped: rec.skipped,
+        skipReason: rec.skipReason,
+        circuitVisit: rec.circuitVisit,
+      });
+    }
+  }
+  for (let i = 0; i < coalescedWrites.length; i += 1) {
+    const w = coalescedWrites[i];
+    if (!w) continue;
+    const mapKey = `r:${w.recordKey}`;
+    if (Object.hasOwn(includedKeys, mapKey)) continue;
+    const created = writtenByKey[mapKey];
+    if (created) {
+      mergedRecords.push(created);
+    }
+  }
 
   const freshMeetings = computeMeetingSlotsForMonth({
     month: parsed.month,
@@ -438,7 +502,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     midweekDay,
     weekendDay,
     events,
-    records: freshRecords,
+    records: mergedRecords,
   });
 
   const memorialRec = memorialRows[0];

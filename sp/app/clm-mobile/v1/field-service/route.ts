@@ -14,6 +14,7 @@ import {
   tenthsToHours,
   type ServiceReportRowLike,
 } from "../../../../lib/mobile-field-service";
+import { runInBoundedBatches } from "../../../../lib/mobile-batch";
 import {
   mobileError,
   mobileJson,
@@ -28,6 +29,21 @@ interface ParticipantLookupRow {
   participantUid: string;
   groupLabel: string | null;
   active: boolean;
+}
+
+interface PlannedFieldServiceMutation {
+  kind: "clear" | "update" | "create";
+  participantUid: string;
+  participantId: number;
+  existingId: number | null;
+  reportKey: string;
+  sharedInMinistry: boolean;
+  bibleStudies: number;
+  auxiliaryPioneer: boolean;
+  hoursTenths: number | null;
+  creditHoursTenths: number | null;
+  remarks: string | null;
+  submittedBy: "leader" | "congregation";
 }
 
 function parseMonthYear(
@@ -287,8 +303,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const leaderGroup = device.participantGroupLabel ? device.participantGroupLabel.trim() : "";
-  const nowIso = new Date().toISOString();
-  let savedCount = 0;
+  const planned: PlannedFieldServiceMutation[] = [];
 
   for (let i = 0; i < items.length; i += 1) {
     const raw = items[i];
@@ -328,9 +343,20 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
           "Group overseers cannot clear saved reports.",
         );
       }
-      if (existing) {
-        await db.system.service_reports.purge(existing.id);
-      }
+      planned.push({
+        kind: "clear",
+        participantUid: participant.participantUid,
+        participantId: participant.id,
+        existingId: existing ? existing.id : null,
+        reportKey: buildReportKey(participant.participantUid, year, month),
+        sharedInMinistry: false,
+        bibleStudies: 0,
+        auxiliaryPioneer: false,
+        hoursTenths: null,
+        creditHoursTenths: null,
+        remarks: null,
+        submittedBy: "congregation",
+      });
       continue;
     }
 
@@ -408,41 +434,85 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
     const reportKey = buildReportKey(participant.participantUid, year, month);
     const submitter: "leader" | "congregation" = isLeader ? "leader" : "congregation";
-    if (existing) {
-      await db.system.service_reports.update(existing.id, {
-        sharedInMinistry: ministry,
-        bibleStudies: bibleStudiesRaw,
-        auxiliaryPioneer: pioneerAux,
-        hoursTenths: hoursOpt.value,
-        creditHoursTenths,
-        remarks,
-        submittedBy: submitter,
+    planned.push({
+      kind: existing ? "update" : "create",
+      participantUid: participant.participantUid,
+      participantId: participant.id,
+      existingId: existing ? existing.id : null,
+      reportKey,
+      sharedInMinistry: ministry,
+      bibleStudies: bibleStudiesRaw,
+      auxiliaryPioneer: pioneerAux,
+      hoursTenths: hoursOpt.value,
+      creditHoursTenths,
+      remarks,
+      submittedBy: submitter,
+    });
+  }
+
+  // Coalesce duplicate participantId entries (keeping the last entry for each key)
+  // so parallel writes never race on the same row or reportKey.
+  const lastIndexByUid: Record<string, number> = {};
+  for (let i = 0; i < planned.length; i += 1) {
+    const op = planned[i];
+    if (!op) continue;
+    lastIndexByUid[`p:${op.participantUid}`] = i;
+  }
+
+  const writeOps: PlannedFieldServiceMutation[] = [];
+  let savedCount = 0;
+  for (let i = 0; i < planned.length; i += 1) {
+    const op = planned[i];
+    if (!op) continue;
+    if (lastIndexByUid[`p:${op.participantUid}`] !== i) continue;
+    if (op.kind === "clear") {
+      if (op.existingId !== null) {
+        writeOps.push(op);
+      }
+      continue;
+    }
+    writeOps.push(op);
+    savedCount += 1;
+  }
+
+  const nowIso = new Date().toISOString();
+  await runInBoundedBatches(writeOps, (op) => {
+    if (op.kind === "clear" && op.existingId !== null) {
+      return db.system.service_reports.purge(op.existingId);
+    }
+    if (op.kind === "update" && op.existingId !== null) {
+      return db.system.service_reports.update(op.existingId, {
+        sharedInMinistry: op.sharedInMinistry,
+        bibleStudies: op.bibleStudies,
+        auxiliaryPioneer: op.auxiliaryPioneer,
+        hoursTenths: op.hoursTenths,
+        creditHoursTenths: op.creditHoursTenths,
+        remarks: op.remarks,
+        submittedBy: op.submittedBy,
         submittedByParticipantId: device.participantRowId,
         locked: isAdmin,
-        updatedAt: nowIso,
-      });
-    } else {
-      await db.system.service_reports.create({
-        reportKey,
-        participantId: participant.id,
-        participantUid: participant.participantUid,
-        month,
-        year,
-        sharedInMinistry: ministry,
-        bibleStudies: bibleStudiesRaw,
-        auxiliaryPioneer: pioneerAux,
-        hoursTenths: hoursOpt.value,
-        creditHoursTenths,
-        remarks,
-        submittedBy: submitter,
-        submittedByParticipantId: device.participantRowId,
-        locked: isAdmin,
-        createdAt: nowIso,
         updatedAt: nowIso,
       });
     }
-    savedCount += 1;
-  }
+    return db.system.service_reports.create({
+      reportKey: op.reportKey,
+      participantId: op.participantId,
+      participantUid: op.participantUid,
+      month,
+      year,
+      sharedInMinistry: op.sharedInMinistry,
+      bibleStudies: op.bibleStudies,
+      auxiliaryPioneer: op.auxiliaryPioneer,
+      hoursTenths: op.hoursTenths,
+      creditHoursTenths: op.creditHoursTenths,
+      remarks: op.remarks,
+      submittedBy: op.submittedBy,
+      submittedByParticipantId: device.participantRowId,
+      locked: isAdmin,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  });
 
   return mobileJson(200, { saved: savedCount, month, year });
 }
