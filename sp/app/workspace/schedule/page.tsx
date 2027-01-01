@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
@@ -26,6 +27,7 @@ export const search = {
 export default async function WorkspaceSchedulePage({
   db,
   search: query,
+  user,
 }: PageProps<"workspace/schedule", { week?: string }>) {
   const weekState = useFormState(createMeetingWeek);
   const partState = useFormState(addMeetingPart);
@@ -86,7 +88,7 @@ export default async function WorkspaceSchedulePage({
 
   const participantsById = indexParticipantsById(participants);
   return (
-    <>
+    <AppShell currentPath="/workspace/schedule" user={user}>
       <h1>Meeting schedule</h1>
       <p className="lead">
         Create meeting weeks and assign parts right from your phone. Assigning a part automatically
@@ -317,6 +319,6 @@ export default async function WorkspaceSchedulePage({
           </>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

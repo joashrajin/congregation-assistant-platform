@@ -1,3 +1,4 @@
+import { AppShell } from "../../../../components/AppShell";
 import { f } from "spacepress";
 import { Link, type PageProps } from "spacepress/app";
 import {
@@ -27,6 +28,7 @@ export const search = {
 export default async function PrintBranchReportPage({
   db,
   search: query,
+  user,
 }: PageProps<"workspace/prints/branch-report", { month?: string; year?: string }>) {
   const today = new Date().toISOString().slice(0, 10);
   const prev = previousMonthPeriod(today);
@@ -73,7 +75,7 @@ export default async function PrintBranchReportPage({
   const nextYear = month === 12 ? year + 1 : year;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/prints/branch-report" user={user}>
       <div className="print-toolbar no-print">
         <Link className="pill-link" href="/workspace/prints">
           ← Printable sheets
@@ -144,6 +146,6 @@ export default async function PrintBranchReportPage({
           </table>
         </div>
       </section>
-    </>
+    </AppShell>
   );
 }

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
@@ -21,7 +22,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceHallPage({ db }: PageProps) {
+export default async function WorkspaceHallPage({ db, user }: PageProps) {
   const pairingState = useFormState(createHallBridgePairingCode);
   const joinState = useFormState(joinHallBridge);
   const syncState = useFormState(syncHallBridgeNow);
@@ -138,7 +139,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
   } | null;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/hall" user={user}>
       <h1>Shared Kingdom Hall</h1>
       <p className="lead">
         Link congregations that share this Kingdom Hall using{" "}
@@ -546,6 +547,6 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -26,7 +27,7 @@ function findParticipantName(
   return uid;
 }
 
-export default async function WorkspaceWitnessingPage({ db }: PageProps) {
+export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
   const createState = useFormState(createWitnessingShift);
   const deleteState = useFormState(deleteWitnessingShift);
   const cancelState = useFormState(cancelWitnessingBooking);
@@ -61,7 +62,7 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
     createState.error?.message ?? deleteState.error?.message ?? cancelState.error?.message ?? "";
 
   return (
-    <>
+    <AppShell currentPath="/workspace/witnessing" user={user}>
       <h1>Public Witnessing</h1>
       <p className="lead">
         Add upcoming cart or public witnessing shifts, review bookings, and cancel slots when plans
@@ -221,6 +222,6 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

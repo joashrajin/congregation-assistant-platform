@@ -1,4 +1,5 @@
-import { Link } from "spacepress/app";
+import { Link, type PageProps } from "spacepress/app";
+import { AppShell } from "../../components/AppShell";
 
 export const metadata = {
   title: "Self-hosting on WordPress",
@@ -6,9 +7,9 @@ export const metadata = {
     "How a single congregation can download, verify, and self-host Congregation Assistant Platform on WordPress.",
 };
 
-export default function SelfHostPage() {
+export default function SelfHostPage({ user }: PageProps) {
   return (
-    <>
+    <AppShell currentPath="/self-host" user={user}>
       <h1>Self-hosting on WordPress</h1>
       <p className="lead">
         Congregations that prefer to manage their own server do not need a hosted Spacefast
@@ -106,6 +107,6 @@ openssl rand -hex 32   # CLM_TOKEN_KEY`}</code>
           </Link>
         </div>
       </section>
-    </>
+    </AppShell>
   );
 }

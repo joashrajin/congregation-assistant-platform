@@ -731,6 +731,7 @@ describe("mobile hall duties & maintenance parity", () => {
     const factory = new Function(
       "__h",
       "__Fragment",
+      "AppShell",
       "Link",
       "useFormState",
       "assignHallDutyLocalGroup",
@@ -745,6 +746,7 @@ describe("mobile hall duties & maintenance parity", () => {
       "WorkspaceSubnav",
       `${body}\nreturn WorkspaceHallPage;`,
     );
+    const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
     const Link = (props: Record<string, unknown>) => h("a", props, props.children);
     const WorkspaceSubnav = (props: Record<string, unknown>) =>
       h("nav", { className: "subnav-pills", "data-active": props.active });
@@ -752,6 +754,7 @@ describe("mobile hall duties & maintenance parity", () => {
     const WorkspaceHallPage = factory(
       h,
       FRAGMENT,
+      AppShell,
       Link,
       useFormState,
       { __action: "assignHallDutyLocalGroup" },

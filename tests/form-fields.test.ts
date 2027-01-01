@@ -158,8 +158,9 @@ async function loadPageRenderer(
       `$1function ${exportName}`,
     );
 
-  const argNames = ["__h", "__Fragment", ...Object.keys(bindings)];
-  const argVals = [h, FRAGMENT, ...Object.values(bindings)];
+  const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
+  const argNames = ["__h", "__Fragment", "AppShell", ...Object.keys(bindings)];
+  const argVals = [h, FRAGMENT, AppShell, ...Object.values(bindings)];
   const factory = new Function(...argNames, `${body}\nreturn ${exportName};`);
   return factory(...argVals) as (...args: unknown[]) => unknown;
 }

@@ -1,4 +1,5 @@
 import { Link, type PageProps } from "spacepress/app";
+import { AppShell } from "../components/AppShell";
 import { isPlatformMode } from "../lib/app-mode";
 
 export const metadata = {
@@ -26,7 +27,7 @@ export default async function Home({ user, db }: PageProps) {
     }
 
     return (
-      <>
+      <AppShell currentPath="/" user={user}>
         <section className="hero">
           <p className="eyebrow-note">Congregation workspace · /clm-mobile/v1 compatible</p>
           <h1>{congregationTitle}</h1>
@@ -58,12 +59,12 @@ export default async function Home({ user, db }: PageProps) {
             schedule slots, and personal inbox alerts.
           </p>
         </section>
-      </>
+      </AppShell>
     );
   }
 
   return (
-    <>
+    <AppShell currentPath="/" user={user}>
       <section className="hero">
         <p className="eyebrow-note">Open-source · Mobile-first · /clm-mobile/v1 compatible</p>
         <h1>Phone-first tools, separate congregation databases.</h1>
@@ -148,6 +149,6 @@ export default async function Home({ user, db }: PageProps) {
           </li>
         </ol>
       </section>
-    </>
+    </AppShell>
   );
 }

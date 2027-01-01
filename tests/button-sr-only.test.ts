@@ -112,8 +112,10 @@ async function loadPageFn(
     .replace(/export\s+const\s+/g, "const ")
     .replace(new RegExp(`export\\s+default\\s+async\\s+function\\s+${fnName}`), `async function ${fnName}`);
 
-  const argNames = ["__h", "__Fragment", ...Object.keys(bindings)];
-  const argValues = [h, FRAGMENT, ...Object.values(bindings)];
+  const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
+  const allBindings = { AppShell, ...bindings };
+  const argNames = ["__h", "__Fragment", ...Object.keys(allBindings)];
+  const argValues = [h, FRAGMENT, ...Object.values(allBindings)];
   const factory = new Function(...argNames, `${body}\nreturn ${fnName};`);
   return factory(...argValues) as (props: Record<string, unknown>) => Promise<unknown>;
 }

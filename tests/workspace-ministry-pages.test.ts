@@ -496,6 +496,7 @@ async function loadTerritoriesPageFn(): Promise<
   const factory = new Function(
     "__h",
     "__Fragment",
+    "AppShell",
     "useFormState",
     "WorkspaceSubnav",
     "decideWorkspaceTerritoryRequest",
@@ -507,6 +508,7 @@ async function loadTerritoriesPageFn(): Promise<
   return factory(
     h,
     FRAGMENT,
+    (props: Record<string, unknown>) => h(FRAGMENT, null, props.children),
     (action: unknown) =>
       territoryFormStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
     (props: Record<string, unknown>) =>

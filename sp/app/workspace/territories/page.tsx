@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -14,7 +15,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
+export default async function WorkspaceTerritoriesPage({ db, user }: PageProps) {
   const issueState = useFormState(issueWorkspaceTerritory);
   const returnState = useFormState(returnWorkspaceTerritory);
   const decideState = useFormState(decideWorkspaceTerritoryRequest);
@@ -36,7 +37,7 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
     issueState.error?.message ?? returnState.error?.message ?? decideState.error?.message;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/territories" user={user}>
       <h1>Territories &amp; Requests</h1>
       <p className="lead">
         Track checked-out territory cards, record returns, and approve or decline pending requests.
@@ -192,6 +193,6 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -16,7 +17,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceTalksPage({ db }: PageProps) {
+export default async function WorkspaceTalksPage({ db, user }: PageProps) {
   const createTalkState = useFormState(createWorkspacePublicTalk);
   const toggleDraftState = useFormState(toggleWorkspacePublicTalkDraft);
   const deleteTalkState = useFormState(deleteWorkspacePublicTalk);
@@ -36,7 +37,7 @@ export default async function WorkspaceTalksPage({ db }: PageProps) {
     deleteAwayState.error?.message;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/talks" user={user}>
       <h1>Public Talks &amp; Away Talks</h1>
       <p className="lead">
         Manage incoming weekend talks and outgoing speaker assignments. Draft talks stay hidden
@@ -242,6 +243,6 @@ export default async function WorkspaceTalksPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

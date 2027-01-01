@@ -1,3 +1,4 @@
+import { AppShell } from "../../../../components/AppShell";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../../components/WorkspaceSubnav";
 import {
@@ -38,7 +39,7 @@ const EXAMPLE_PAYLOAD = `{
   ]
 }`;
 
-export default function WorkspaceScheduleImportPage(_props: PageProps) {
+export default function WorkspaceScheduleImportPage({ user }: PageProps) {
   const previewState = useFormState(previewScheduleImport);
   const applyState = useFormState(applyScheduleImport);
   const previewResult = previewState.result
@@ -52,7 +53,7 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
     applyState.values.scheduleJson ?? previewState.values.scheduleJson ?? "";
 
   return (
-    <>
+    <AppShell currentPath="/workspace/schedule/import" user={user}>
       <h1>Bulk schedule import</h1>
       <p className="lead">
         Paste a structured JSON schedule to run a dry-run preview before importing. Re-importing the
@@ -214,6 +215,6 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
           </button>
         </form>
       </section>
-    </>
+    </AppShell>
   );
 }

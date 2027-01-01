@@ -1,3 +1,4 @@
+import { AppShell } from "../../components/AppShell";
 import { WorkspaceSubnav } from "../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
@@ -17,7 +18,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspacePage({ db }: PageProps) {
+export default async function WorkspacePage({ db, user }: PageProps) {
   const settingsState = useFormState(saveWorkspaceSettings);
   const addPersonState = useFormState(createParticipant);
   const toggleState = useFormState(toggleParticipantActive);
@@ -90,7 +91,7 @@ export default async function WorkspacePage({ db }: PageProps) {
         : false;
 
   return (
-    <>
+    <AppShell currentPath="/workspace" user={user}>
       <h1>Congregation workspace</h1>
       <p className="lead">
         Manage people, meeting schedules, and paired phones without entering <code>wp-admin</code>.
@@ -468,6 +469,6 @@ export default async function WorkspacePage({ db }: PageProps) {
           </button>
         </form>
       </section>
-    </>
+    </AppShell>
   );
 }

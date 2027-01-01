@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { describe, expect, it } from "vitest";
+import { ariaCurrentPage, isNavPathActive } from "../sp/lib/nav-state";
 
 interface VNode {
   tag: string | symbol | ((props: Record<string, unknown>) => unknown);
@@ -71,16 +72,28 @@ async function loadWorkspaceSubnav(): Promise<
     .replace("export function WorkspaceSubnav", "function WorkspaceSubnav");
 
   const Link = (props: Record<string, unknown>) =>
-    h("a", { href: props.href, className: props.className }, props.children);
+    h(
+      "a",
+      {
+        href: props.href,
+        className: props.className,
+        "aria-current": props["aria-current"],
+      },
+      props.children,
+    );
 
   const factory = new Function(
     "__h",
     "__Fragment",
     "Link",
+    "isNavPathActive",
+    "ariaCurrentPage",
     `${body}\nreturn WorkspaceSubnav;`,
   );
 
-  return factory(h, FRAGMENT, Link) as (props: { active: string }) => unknown;
+  return factory(h, FRAGMENT, Link, isNavPathActive, ariaCurrentPage) as (props: {
+    active: string;
+  }) => unknown;
 }
 
 const EXPECTED_SECTIONS: Array<{ key: string; href: string }> = [
@@ -117,15 +130,20 @@ describe("WorkspaceSubnav", () => {
     expect(hrefs).toHaveLength(18);
   });
 
-  it("marks only the active section with pill-link-active", async () => {
+  it("marks only the active section with pill-link-active and aria-current='page'", async () => {
     const WorkspaceSubnav = await loadWorkspaceSubnav();
 
     for (const section of EXPECTED_SECTIONS) {
       const html = renderToHtml(WorkspaceSubnav({ active: section.key }));
       const activeMatches = Array.from(
-        html.matchAll(/<a href="([^"]+)" class="pill-link pill-link-active">/g),
+        html.matchAll(/<a href="([^"]+)" class="pill-link pill-link-active" aria-current="page">/g),
       ).map((m) => m[1]);
       expect(activeMatches).toEqual([section.href]);
+
+      const ariaCurrentMatches = Array.from(
+        html.matchAll(/href="([^"]+)"[^>]*aria-current="page"/g),
+      ).map((m) => m[1]);
+      expect(ariaCurrentMatches).toEqual([section.href]);
     }
   });
 });

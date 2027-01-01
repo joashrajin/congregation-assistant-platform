@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { useFormState, type PageProps } from "spacepress/app";
@@ -73,7 +74,7 @@ export default async function WorkspaceImportPage({ db, user }: PageProps) {
   const overrideBundleValue = applyState.values.bundleJson ?? "";
 
   return (
-    <>
+    <AppShell currentPath="/workspace/import" user={user}>
       <h1>Import from WordPress</h1>
       <p className="lead">
         Move a congregation from the WordPress plugin using an encrypted{" "}
@@ -360,6 +361,6 @@ export default async function WorkspaceImportPage({ db, user }: PageProps) {
           </button>
         </form>
       </section>
-    </>
+    </AppShell>
   );
 }
