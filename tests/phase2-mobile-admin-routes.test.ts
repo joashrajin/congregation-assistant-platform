@@ -5,6 +5,8 @@ import { POST as postHallRota } from "../sp/app/clm-mobile/v1/hall-rota/route";
 import { GET as getMobileParticipants } from "../sp/app/clm-mobile/v1/mobile/participants/route";
 import { GET as getMobileDevices } from "../sp/app/clm-mobile/v1/mobile/devices/route";
 import { DELETE as deleteMobileDevice } from "../sp/app/clm-mobile/v1/mobile/devices/[id]/route";
+import { GET as getLegacyDevices } from "../sp/app/clm-mobile/v1/devices/route";
+import { POST as postLegacyRevoke } from "../sp/app/clm-mobile/v1/devices/[id]/revoke/route";
 import { POST as postClearDisconnected } from "../sp/app/clm-mobile/v1/mobile/devices/clear-disconnected/route";
 import { GET as getPairingPeople } from "../sp/app/clm-mobile/v1/mobile/pairing-people/route";
 import { GET as getPairingTargets } from "../sp/app/clm-mobile/v1/mobile/pairing-targets/route";
@@ -1070,6 +1072,267 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       expect(clearRes.status).toBe(200);
       expect(readJson(clearRes).cleared).toBe(1);
       expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_fail_child_cleanup")).toBe(false);
+    });
+  });
+
+  describe("Legacy GET /clm-mobile/v1/devices and POST /clm-mobile/v1/devices/[id]/revoke", () => {
+    it("filters listed devices by canManageDeviceRow for secretary vs coordinator", async () => {
+      const peerAdminKey = makeKeyPair();
+      const mock = seedBase({
+        participants: [
+          {
+            id: 6,
+            participantUid: "part_sec_02",
+            displayName: "Taylor Peer Secretary",
+            groupLabel: "Group 1",
+            roleKind: "secretary",
+            active: true,
+            privacyNoticeRevisionAck: 1,
+          },
+        ],
+        mobile_devices: [
+          {
+            id: 105,
+            deviceUid: "dev_peer_sec_android",
+            participantId: 6,
+            mode: "admin",
+            platform: "android",
+            deviceName: "Peer Secretary Phone",
+            appVersion: "1.2.0",
+            publicKeySpkiB64: peerAdminKey.spkiB64,
+            scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+            accessTokenHash: hashMobileSecret("mobile.access", "peer_sec_tok", tokenKeyBuf),
+            accessExpiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+            refreshTokenHash: hashMobileSecret("mobile.refresh", "ref_ps", tokenKeyBuf),
+            refreshExpiresAt: "9999-12-31T23:59:59.000Z",
+            inboxVersionTokenHash: hashMobileSecret("mobile.inbox-check", "ibx_ps", tokenKeyBuf),
+            revokedAt: null,
+            lastSeenAt: new Date().toISOString(),
+            createdAt: "2026-10-05T10:00:00.000Z",
+          },
+        ],
+      });
+
+      const secListRes = await getLegacyDevices(
+        makeSignedRequest({
+          method: "GET",
+          routePath: "/clm-mobile/v1/devices",
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(secListRes.status).toBe(200);
+      assertNoSecretsLeak((secListRes as { body: string }).body);
+      const secBody = readJson(secListRes);
+      const secDeviceIds = (secBody.devices as { id: string }[]).map((d) => d.id);
+      expect(secDeviceIds).not.toContain("dev_coord_android");
+      expect(secDeviceIds).not.toContain("dev_peer_sec_android");
+      expect(secDeviceIds).toContain("dev_sec_android");
+      expect(secDeviceIds).toContain("dev_sec_web");
+      expect(secDeviceIds).toContain("dev_pub_android");
+
+      const coordListRes = await getLegacyDevices(
+        makeSignedRequest({
+          method: "GET",
+          routePath: "/clm-mobile/v1/devices",
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(coordListRes.status).toBe(200);
+      const coordBody = readJson(coordListRes);
+      const coordDeviceIds = (coordBody.devices as { id: string }[]).map((d) => d.id);
+      expect(coordDeviceIds).toContain("dev_coord_android");
+      expect(coordDeviceIds).toContain("dev_sec_android");
+      expect(coordDeviceIds).toContain("dev_sec_web");
+      expect(coordDeviceIds).toContain("dev_peer_sec_android");
+      expect(coordDeviceIds).toContain("dev_pub_android");
+    });
+
+    it("enforces canManageDeviceRow, route ID validation, push cleanup, and edge cases on legacy revoke", async () => {
+      const peerAdminKey = makeKeyPair();
+      const mock = seedBase({
+        participants: [
+          {
+            id: 6,
+            participantUid: "part_sec_02",
+            displayName: "Taylor Peer Secretary",
+            groupLabel: "Group 1",
+            roleKind: "secretary",
+            active: true,
+            privacyNoticeRevisionAck: 1,
+          },
+        ],
+        mobile_devices: [
+          {
+            id: 105,
+            deviceUid: "dev_peer_sec_android",
+            participantId: 6,
+            mode: "admin",
+            platform: "android",
+            deviceName: "Peer Secretary Phone",
+            appVersion: "1.2.0",
+            publicKeySpkiB64: peerAdminKey.spkiB64,
+            scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+            accessTokenHash: hashMobileSecret("mobile.access", "peer_sec_tok", tokenKeyBuf),
+            accessExpiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+            refreshTokenHash: hashMobileSecret("mobile.refresh", "ref_ps", tokenKeyBuf),
+            refreshExpiresAt: "9999-12-31T23:59:59.000Z",
+            inboxVersionTokenHash: hashMobileSecret("mobile.inbox-check", "ibx_ps", tokenKeyBuf),
+            revokedAt: null,
+            lastSeenAt: new Date().toISOString(),
+            createdAt: "2026-10-05T10:00:00.000Z",
+          },
+        ],
+        push_subscriptions: [
+          { id: 301, deviceId: 101, deviceUid: "dev_coord_android", participantId: 1, endpoint: "https://push.test/coord", p256dh: "k", authSecret: "a" },
+          { id: 302, deviceId: 104, deviceUid: "dev_pub_android", participantId: 3, endpoint: "https://push.test/pub", p256dh: "k", authSecret: "a" },
+          { id: 303, deviceId: 102, deviceUid: "dev_sec_android", participantId: 2, endpoint: "https://push.test/sec", p256dh: "k", authSecret: "a" },
+        ],
+      });
+
+      // Secretary cannot revoke coordinator device
+      const secRevokeCoord = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_coord_android/revoke",
+          routeParams: { id: "dev_coord_android" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(secRevokeCoord.status).toBe(403);
+      expect(readJson(secRevokeCoord).message).toBe("You are not allowed to revoke this device.");
+      expect(mock.tables.mobile_devices.find((d) => d.deviceUid === "dev_coord_android")?.revokedAt).toBeNull();
+      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_coord_android")).toBe(true);
+
+      // Secretary cannot revoke peer admin device
+      const secRevokePeer = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_peer_sec_android/revoke",
+          routeParams: { id: "dev_peer_sec_android" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(secRevokePeer.status).toBe(403);
+      expect(mock.tables.mobile_devices.find((d) => d.deviceUid === "dev_peer_sec_android")?.revokedAt).toBeNull();
+
+      // Self-revocation returns 409
+      const selfRevoke = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_sec_android/revoke",
+          routeParams: { id: "dev_sec_android" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(selfRevoke.status).toBe(409);
+
+      // Unknown device returns 404
+      const missingRevoke = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_does_not_exist/revoke",
+          routeParams: { id: "dev_does_not_exist" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(missingRevoke.status).toBe(404);
+
+      // Invalid route ID returns 400
+      const invalidIdRevoke = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/bad$id/revoke",
+          routeParams: { id: "bad$id" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(invalidIdRevoke.status).toBe(400);
+
+      // Secretary can revoke participant device and purges its push subscriptions
+      const secRevokePub = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_pub_android/revoke",
+          routeParams: { id: "dev_pub_android" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(secRevokePub.status).toBe(200);
+      expect(readJson(secRevokePub).success).toBe(true);
+      expect(mock.tables.mobile_devices.find((d) => d.deviceUid === "dev_pub_android")?.revokedAt).not.toBeNull();
+      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_pub_android")).toBe(false);
+
+      // Idempotent HTTP 200 when revoking an already-revoked permitted device
+      const secRevokePubAgain = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_pub_android/revoke",
+          routeParams: { id: "dev_pub_android" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(secRevokePubAgain.status).toBe(200);
+      expect(readJson(secRevokePubAgain).success).toBe(true);
+
+      // Secretary can revoke their own secondary device
+      const secRevokeOwnSecondary = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_sec_web/revoke",
+          routeParams: { id: "dev_sec_web" },
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(secRevokeOwnSecondary.status).toBe(200);
+      expect(readJson(secRevokeOwnSecondary).success).toBe(true);
+      expect(mock.tables.mobile_devices.find((d) => d.deviceUid === "dev_sec_web")?.revokedAt).not.toBeNull();
+
+      // Coordinator can still revoke secretary device and purges its push subscriptions
+      const coordRevokeSec = await postLegacyRevoke(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/devices/dev_sec_android/revoke",
+          routeParams: { id: "dev_sec_android" },
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(coordRevokeSec.status).toBe(200);
+      expect(readJson(coordRevokeSec).success).toBe(true);
+      expect(mock.tables.mobile_devices.find((d) => d.deviceUid === "dev_sec_android")?.revokedAt).not.toBeNull();
+      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_sec_android")).toBe(false);
     });
   });
 
