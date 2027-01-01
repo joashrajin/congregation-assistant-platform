@@ -10,10 +10,13 @@ export interface MobileBatchRange {
  * `DEFAULT_MOBILE_BATCH_SIZE` (25).
  */
 export function normalizeMobileBatchSize(batchSize?: number): number {
-  if (typeof batchSize === "number" && Number.isInteger(batchSize) && batchSize > 0) {
-    return batchSize;
+  if (typeof batchSize !== "number") {
+    return DEFAULT_MOBILE_BATCH_SIZE;
   }
-  return DEFAULT_MOBILE_BATCH_SIZE;
+  if (!Number.isInteger(batchSize) || batchSize <= 0) {
+    return DEFAULT_MOBILE_BATCH_SIZE;
+  }
+  return batchSize;
 }
 
 /**
