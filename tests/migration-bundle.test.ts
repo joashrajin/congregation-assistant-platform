@@ -5,7 +5,6 @@ import {
   chunkUids,
   decryptAndValidateMigrationBundle,
   encryptMigrationBundle,
-  summarizeMigrationBundle,
   type MigrationBundleV1,
 } from "../sp/lib/migration-bundle";
 
@@ -114,20 +113,17 @@ describe("clm-migration-v1 encrypted bundle", () => {
     );
 
     expect(openedHex.sourceSite.congregationName).toBe("Central Congregation");
+    expect(openedHex.exportedAt).toBe("2026-12-25T12:00:00.000Z");
+    expect(openedHex.participants).toHaveLength(1);
+    expect(openedHex.meetingWeeks).toHaveLength(1);
+    expect(openedHex.meetingParts).toHaveLength(1);
+    expect(openedHex.mobileDevices).toHaveLength(1);
+    expect(openedHex.deferredModules).toEqual([
+      { module: "web_push_subscriptions", count: 14 },
+      { module: "field_service_reports", count: 320 },
+    ]);
     expect(openedHex.mobileDevices[0]?.refreshExpiresAt).toBe("9999-12-31T23:59:59.000Z");
     expect(openedB64.participants).toHaveLength(1);
-    expect(summarizeMigrationBundle(openedHex)).toEqual({
-      congregationName: "Central Congregation",
-      exportedAt: "2026-12-25T12:00:00.000Z",
-      participantCount: 1,
-      weekCount: 1,
-      partCount: 1,
-      deviceCount: 1,
-      deferredModules: [
-        { module: "web_push_subscriptions", count: 14 },
-        { module: "field_service_reports", count: 320 },
-      ],
-    });
   });
 
   it("rejects wrong transfer key, tampered ciphertext/tag, and unsupported format", () => {
@@ -439,12 +435,10 @@ describe("clm-migration-v1 encrypted bundle", () => {
     const opened = decryptAndValidateMigrationBundle(sealed, key);
     const elapsedMs = Date.now() - startMs;
 
-    expect(summarizeMigrationBundle(opened)).toMatchObject({
-      participantCount: 2000,
-      weekCount: 500,
-      partCount: 5000,
-      deviceCount: 500,
-    });
+    expect(opened.participants).toHaveLength(2000);
+    expect(opened.meetingWeeks).toHaveLength(500);
+    expect(opened.meetingParts).toHaveLength(5000);
+    expect(opened.mobileDevices).toHaveLength(500);
     expect(elapsedMs).toBeLessThan(1000);
   });
 

@@ -52,7 +52,6 @@ import {
   type MobileAuthResult,
   authenticateMobileRequest,
   buildMobileTerminology,
-  extractQueryRecord,
   extractStrictQueryRecord,
   parseMobileDateRange,
   pruneExpiredMobileNonces,
@@ -1493,10 +1492,6 @@ describe("strict query key validation and parameter smuggling prevention", () =>
         toString: "safe",
       });
     }
-    expect(extractQueryRecord(makeRouteQuery("from=2026-01-01&to=2026-01-07"))).toEqual({
-      from: "2026-01-01",
-      to: "2026-01-07",
-    });
 
     const dup = extractStrictQueryRecord(
       makeRouteQuery("from=2020-01-01&from=2026-01-01"),
@@ -1506,9 +1501,6 @@ describe("strict query key validation and parameter smuggling prevention", () =>
       expect(dup.error.status).toBe(400);
       expect(parseResponseBody(dup.error)).toMatchObject({ code: "clm_invalid_query" });
     }
-    expect(() =>
-      extractQueryRecord(makeRouteQuery("from=2020-01-01&from=2026-01-01")),
-    ).toThrow(/invalid_query/);
 
     const dupProtoName = extractStrictQueryRecord(
       makeRouteQuery("constructor=first&constructor=second"),

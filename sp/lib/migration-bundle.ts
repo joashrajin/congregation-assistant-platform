@@ -266,16 +266,6 @@ export interface MigrationBundleV1 {
   extended?: MigrationExtendedModules;
 }
 
-export interface MigrationBundleSummary {
-  congregationName: string;
-  exportedAt: string;
-  participantCount: number;
-  weekCount: number;
-  partCount: number;
-  deviceCount: number;
-  deferredModules: MigrationDeferredModule[];
-}
-
 export function migrationUidKey(uid: string): string {
   return `u:${uid}`;
 }
@@ -1319,16 +1309,4 @@ export function chunkUids(
     }
   }
   return chunks;
-}
-
-export function summarizeMigrationBundle(bundle: MigrationBundleV1): MigrationBundleSummary {
-  return {
-    congregationName: bundle.sourceSite.congregationName,
-    exportedAt: bundle.exportedAt,
-    participantCount: bundle.participants.length,
-    weekCount: bundle.meetingWeeks.length,
-    partCount: bundle.meetingParts.length,
-    deviceCount: bundle.mobileDevices.length,
-    deferredModules: bundle.deferredModules,
-  };
 }

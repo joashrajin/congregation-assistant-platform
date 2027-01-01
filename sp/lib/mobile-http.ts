@@ -204,15 +204,6 @@ export function extractStrictQueryRecord(query: QueryLike): StrictQueryResult {
   return { ok: true, query: out, error: null };
 }
 
-export function extractQueryRecord(query: QueryLike): Record<string, string> {
-  const parsed = extractStrictQueryRecord(query);
-  const verifiedQuery = parsed.query;
-  if (!parsed.ok || !verifiedQuery) {
-    throw new Error("invalid_query: Query parameters must have non-empty unique keys.");
-  }
-  return verifiedQuery;
-}
-
 export function parseJsonObject(raw: string): Record<string, unknown> | null {
   if (raw.trim() === "") {
     return {};
