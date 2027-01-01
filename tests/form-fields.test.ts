@@ -8,7 +8,22 @@ import {
   fieldAriaInvalid,
   fieldDescribedBy,
   fieldErrorId,
+  scopedFieldId,
 } from "../sp/lib/form-fields";
+import {
+  buildServiceYearAttendance,
+  computeMeetingSlotsForMonth,
+  currentServiceYearFor,
+} from "../sp/lib/mobile-attendance";
+import {
+  buildBranchReportSummary,
+  buildPeriodKey,
+  computeMonthlyS1Totals,
+  monthName,
+  previousMonthPeriod,
+  tenthsToHours,
+} from "../sp/lib/mobile-field-service";
+import { addDaysIso } from "../sp/lib/mobile-hall-duties";
 import { AGREEMENT_VERSION } from "../sp/lib/validation";
 import { createParticipant, saveWorkspaceSettings } from "../sp/workspace-actions";
 
@@ -138,7 +153,10 @@ async function loadPageRenderer(
   const body = transformed.code
     .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
     .replace(/export\s+const\s+/g, "const ")
-    .replace(new RegExp(`export\\s+default\\s+(async\\s+)?function\\s+${exportName}`), `$1function ${exportName}`);
+    .replace(
+      new RegExp(`export\\s+(?:default\\s+)?(async\\s+)?function\\s+${exportName}`),
+      `$1function ${exportName}`,
+    );
 
   const argNames = ["__h", "__Fragment", ...Object.keys(bindings)];
   const argVals = [h, FRAGMENT, ...Object.values(bindings)];
@@ -175,6 +193,42 @@ describe("sp/lib/form-fields helpers", () => {
       ariaInvalid: "true",
       ariaDescribedBy: "hint-token err-token",
     });
+  });
+
+  it("builds deterministic, valid, collision-free scoped HTML IDs via scopedFieldId", () => {
+    const id1 = scopedFieldId("2026-04-06:midweek", "inPersonAttendance");
+    const id2 = scopedFieldId("2026-04-06:midweek", "inPersonAttendance");
+    expect(id1).toBe(id2);
+    expect(id1).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
+
+    const trickyScopes = [
+      "pub-1",
+      "pub:1",
+      "pub 1",
+      "pub_1",
+      "pub__1",
+      "pub.1",
+      "pub!1",
+      "pub~1",
+      "pub*1",
+      "pub'1",
+      "pub(1)",
+      "pub/1?x=1&y=2",
+      "pub%3A1",
+      "pub_3A1",
+      "αβγ:1",
+      "",
+    ];
+    const generated = trickyScopes.map((scope) => scopedFieldId(scope, "bibleStudies"));
+    for (const id of generated) {
+      expect(id).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
+    }
+    expect(new Set(generated).size).toBe(trickyScopes.length);
+
+    // Scope/field boundary collisions must be impossible
+    expect(scopedFieldId("a-b", "c")).not.toBe(scopedFieldId("a", "b-c"));
+    expect(scopedFieldId("a__b", "c")).not.toBe(scopedFieldId("a", "b__c"));
+    expect(scopedFieldId("a:b", "c")).not.toBe(scopedFieldId("a", "b:c"));
   });
 });
 
@@ -530,5 +584,234 @@ describe("rendered page accessibility attributes", () => {
     expect(html).toContain('class="field-error" id="err-displayName"');
     expect(html).toContain('aria-describedby="err-privacyNoticeText"');
     expect(html).toContain('class="field-error" id="err-privacyNoticeText"');
+  });
+
+  it("renders FormField with scoped IDs, hints, and FieldError accessibility attributes", async () => {
+    const FormField = await loadPageRenderer("sp/components/FormField.tsx", "FormField", {
+      bindFieldA11y,
+      scopedFieldId,
+      FieldError: FieldErrorComponent,
+    });
+
+    const expectedId = scopedFieldId("slot:1", "inPersonAttendance");
+    const html = renderToHtml(
+      FormField({
+        scope: "slot:1",
+        name: "inPersonAttendance",
+        label: "In person",
+        type: "number",
+        min: 0,
+        max: 2000,
+        defaultValue: "42",
+        hint: "Enter total in-person count.",
+        error: "Must be a whole number.",
+      }),
+    );
+
+    expect(html).toContain('<div class="field">');
+    expect(html).toContain(`<label for="${expectedId}">In person</label>`);
+    expect(html).toContain(`id="${expectedId}"`);
+    expect(html).toContain('name="inPersonAttendance"');
+    expect(html).toContain('type="number"');
+    expect(html).toContain('min="0"');
+    expect(html).toContain('max="2000"');
+    expect(html).toContain('value="42"');
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain(`aria-describedby="hint-${expectedId} err-${expectedId}"`);
+    expect(html).toContain(`class="field-hint" id="hint-${expectedId}"`);
+    expect(html).toContain(`class="field-error" id="err-${expectedId}"`);
+  });
+
+  it("renders unique paired label/input IDs for all repeated meeting slots on /workspace/attendance", async () => {
+    const FormField = await loadPageRenderer("sp/components/FormField.tsx", "FormField", {
+      bindFieldA11y,
+      scopedFieldId,
+      FieldError: FieldErrorComponent,
+    });
+    const mockSaveAttendance = { __action: "saveWorkspaceAttendance" };
+    const mockSaveMemorial = { __action: "saveWorkspaceMemorial" };
+
+    const WorkspaceAttendancePage = await loadPageRenderer(
+      "sp/app/workspace/attendance/page.tsx",
+      "WorkspaceAttendancePage",
+      {
+        FormField,
+        WorkspaceSubnav: (props: Record<string, unknown>) =>
+          h("nav", { className: "subnav-pills", "data-active": props.active }),
+        f: { text: () => ({ optional: () => ({}) }) },
+        Link: (props: Record<string, unknown>) => h("a", props, props.children),
+        useFormState: (action: unknown) => formStates.get(action) ?? emptyFormState(),
+        buildServiceYearAttendance,
+        computeMeetingSlotsForMonth,
+        currentServiceYearFor,
+        addDaysIso,
+        saveWorkspaceAttendance: mockSaveAttendance,
+        saveWorkspaceMemorial: mockSaveMemorial,
+      },
+    );
+
+    const db = {
+      system: {
+        workspace_settings: {
+          list: vi.fn(async () => [{ midweekMeetingDay: "thursday", weekendMeetingDay: "sunday" }]),
+        },
+        special_events: { list: vi.fn(async () => []) },
+        attendance_records: {
+          list: vi.fn(async () => [
+            {
+              recordKey: "2026-03-30:midweek",
+              meetingDate: "2026-04-02",
+              weekStart: "2026-03-30",
+              kind: "midweek",
+              inPersonAttendance: 64,
+              onlineAttendance: 12,
+              attendance: 76,
+              skipped: false,
+              skipReason: null,
+              circuitVisit: false,
+            },
+          ]),
+        },
+        memorial_attendance: { list: vi.fn(async () => []) },
+      },
+    };
+
+    const html = renderToHtml(
+      await WorkspaceAttendancePage({ db, search: { year: "2026", month: "4" } }),
+    );
+
+    // Every id attribute on the page must be unique
+    const allIds = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    expect(allIds.length).toBeGreaterThan(20);
+    expect(new Set(allIds).size).toBe(allIds.length);
+
+    // Every repeated attendance input must have a matching <label for="...">
+    const expectedSlots = computeMeetingSlotsForMonth({
+      month: 4,
+      year: 2026,
+      midweekDay: "thursday",
+      weekendDay: "sunday",
+      events: [],
+      records: [],
+    });
+    expect(expectedSlots.length).toBeGreaterThanOrEqual(8);
+
+    for (const slot of expectedSlots) {
+      const scope = `${slot.weekStart}:${slot.kind}`;
+      const expectedFields = [
+        { name: "inPersonAttendance", label: "In person" },
+        { name: "onlineAttendance", label: "Online" },
+        { name: "skipReason", label: "Skip reason (if cancelled)" },
+      ];
+      for (const field of expectedFields) {
+        const id = scopedFieldId(scope, field.name);
+        expect(html).toContain(`<label for="${id}">${field.label}</label>`);
+        expect(html).toContain(`<input id="${id}" name="${field.name}"`);
+      }
+    }
+
+    // Preserve form action and existing Memorial form IDs
+    expect(html).toContain('action="saveWorkspaceAttendance"');
+    expect(html).toContain('min="0" max="2000"');
+    expect(html).toContain('maxLength="240"');
+    expect(html).toContain('value="64"');
+    expect(html).toContain('value="12"');
+    expect(html).toContain('id="memDate"');
+    expect(html).toContain('id="memPartakers"');
+  });
+
+  it("renders unique paired label/input IDs for all publisher cards on /workspace/reports", async () => {
+    const FormField = await loadPageRenderer("sp/components/FormField.tsx", "FormField", {
+      bindFieldA11y,
+      scopedFieldId,
+      FieldError: FieldErrorComponent,
+    });
+    const mockSaveReport = { __action: "saveWorkspaceServiceReport" };
+    const mockMarkSent = { __action: "markBranchReportSent" };
+
+    const WorkspaceReportsPage = await loadPageRenderer(
+      "sp/app/workspace/reports/page.tsx",
+      "WorkspaceReportsPage",
+      {
+        f: { text: () => ({ optional: () => ({}) }) },
+        Link: (props: Record<string, unknown>) => h("a", props, props.children),
+        FormField,
+        WorkspaceSubnav: (props: Record<string, unknown>) =>
+          h("nav", { className: "subnav-pills", "data-active": props.active }),
+        useFormState: (action: unknown) => formStates.get(action) ?? emptyFormState(),
+        buildBranchReportSummary,
+        buildPeriodKey,
+        computeMonthlyS1Totals,
+        monthName,
+        previousMonthPeriod,
+        tenthsToHours,
+        markBranchReportSent: mockMarkSent,
+        saveWorkspaceServiceReport: mockSaveReport,
+      },
+    );
+
+    const participants = [
+      { participantUid: "pub-001", displayName: "Alice Example", groupLabel: "Group 1", active: true },
+      { participantUid: "pub:001", displayName: "Bob Colon", groupLabel: "Group 1", active: true },
+      { participantUid: "pub 001", displayName: "Carol Space", groupLabel: "Group 2", active: true },
+      { participantUid: "pub_001", displayName: "Dan Underscore", groupLabel: "Group 2", active: true },
+      { participantUid: "pub.001!~*'()", displayName: "Eve Punctuation", groupLabel: "Group 3", active: true },
+    ];
+
+    const db = {
+      system: {
+        participants: { list: vi.fn(async () => participants) },
+        service_reports: {
+          list: vi.fn(async () => [
+            {
+              participantUid: "pub-001",
+              year: 2026,
+              month: 3,
+              sharedInMinistry: true,
+              auxiliaryPioneer: false,
+              bibleStudies: 3,
+              hoursTenths: 125,
+              creditHoursTenths: 15,
+              remarks: "Regular pioneer note",
+              submittedBy: "secretary",
+            },
+          ]),
+        },
+        branch_report_submissions: { list: vi.fn(async () => []) },
+      },
+    };
+
+    const html = renderToHtml(
+      await WorkspaceReportsPage({ db, search: { year: "2026", month: "3" } }),
+    );
+
+    // Every id attribute on the page must be unique
+    const allIds = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    expect(allIds.length).toBe(participants.length * 4 + 1); // 4 per publisher + #lateReportCount
+    expect(new Set(allIds).size).toBe(allIds.length);
+
+    for (const p of participants) {
+      const expectedFields = [
+        { name: "bibleStudies", label: "Bible studies" },
+        { name: "hours", label: "Hours" },
+        { name: "creditHours", label: "Credit hours" },
+        { name: "remarks", label: "Secretary remarks (optional)" },
+      ];
+      for (const field of expectedFields) {
+        const id = scopedFieldId(p.participantUid, field.name);
+        expect(html).toContain(`<label for="${id}">${field.label}</label>`);
+        expect(html).toContain(`<input id="${id}" name="${field.name}"`);
+      }
+    }
+
+    // Preserve form attributes, values, action, and S-1 form ID
+    expect(html).toContain('action="saveWorkspaceServiceReport"');
+    expect(html).toContain('step="0.5"');
+    expect(html).toContain('maxLength="1000"');
+    expect(html).toContain('value="3"');
+    expect(html).toContain('value="12.5"');
+    expect(html).toContain('value="1.5"');
+    expect(html).toContain('value="Regular pioneer note"');
+    expect(html).toContain('id="lateReportCount"');
   });
 });

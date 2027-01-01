@@ -1,5 +1,6 @@
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
+import { FormField } from "../../../components/FormField";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
   buildBranchReportSummary,
@@ -210,48 +211,44 @@ export default async function WorkspaceReportsPage({
                         Aux pioneer
                       </label>
                     </div>
-                    <div className="field">
-                      <label>Bible studies</label>
-                      <input
-                        name="bibleStudies"
-                        type="number"
-                        min={0}
-                        max={200}
-                        defaultValue={rep ? String(rep.bibleStudies) : "0"}
-                      />
-                    </div>
-                    <div className="field">
-                      <label>Hours</label>
-                      <input
-                        name="hours"
-                        type="number"
-                        step="0.5"
-                        min={0}
-                        max={744}
-                        defaultValue={hoursVal !== null ? String(hoursVal) : ""}
-                      />
-                    </div>
-                    <div className="field">
-                      <label>Credit hours</label>
-                      <input
-                        name="creditHours"
-                        type="number"
-                        step="0.5"
-                        min={0}
-                        max={744}
-                        defaultValue={creditVal !== null ? String(creditVal) : ""}
-                      />
-                    </div>
-                  </div>
-                  <div className="field">
-                    <label>Secretary remarks (optional)</label>
-                    <input
-                      name="remarks"
-                      type="text"
-                      maxLength={1000}
-                      defaultValue={rep && rep.remarks ? rep.remarks : ""}
+                    <FormField
+                      scope={p.participantUid}
+                      name="bibleStudies"
+                      label="Bible studies"
+                      type="number"
+                      min={0}
+                      max={200}
+                      defaultValue={rep ? String(rep.bibleStudies) : "0"}
+                    />
+                    <FormField
+                      scope={p.participantUid}
+                      name="hours"
+                      label="Hours"
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={744}
+                      defaultValue={hoursVal !== null ? String(hoursVal) : ""}
+                    />
+                    <FormField
+                      scope={p.participantUid}
+                      name="creditHours"
+                      label="Credit hours"
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={744}
+                      defaultValue={creditVal !== null ? String(creditVal) : ""}
                     />
                   </div>
+                  <FormField
+                    scope={p.participantUid}
+                    name="remarks"
+                    label="Secretary remarks (optional)"
+                    type="text"
+                    maxLength={1000}
+                    defaultValue={rep && rep.remarks ? rep.remarks : ""}
+                  />
                   <button type="submit" className="btn">
                     Save report
                   </button>
