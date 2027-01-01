@@ -328,21 +328,12 @@ export default async function WorkspaceSchedulePage({
                         ) ?? "Assigned")
                       : null;
                   return (
-                    <div
-                      className="part-row"
-                      key={part.id}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "0.75rem",
-                      }}
-                    >
-                      <div style={{ flex: "1 1 0%", minWidth: 0 }}>
-                        <p style={{ marginBottom: 0 }}>
+                    <div className="part-row part-row-summary" key={part.id}>
+                      <div className="part-row-summary-body">
+                        <p>
                           <strong>{part.title}</strong>
                         </p>
-                        <p className="eyebrow-note" style={{ marginBottom: 0 }}>
+                        <p className="eyebrow-note">
                           ({part.section}
                           {part.duration ? `, ${part.duration} min` : ""}) — {currentName}
                           {assistantName ? ` · Assistant: ${assistantName}` : ""}
@@ -351,7 +342,6 @@ export default async function WorkspaceSchedulePage({
                       <Link
                         className="button button-secondary"
                         href={`/workspace/schedule?week=${selectedWeek.id}&part=${part.id}`}
-                        style={{ flexShrink: 0 }}
                       >
                         Edit
                         <span className="sr-only">
