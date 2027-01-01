@@ -19,6 +19,40 @@ const CLIENT_JS = `"use strict";
   var renderSeq = 0;
   var activeAbortController = null;
   var nextDomId = 0;
+  var CACHE_FRESH_TTL_MS = 30000;
+  var responseCache = Object.create(null);
+
+  function getCacheEntry(routePath) {
+    var entry = responseCache[routePath];
+    if (!entry) return null;
+    return {
+      data: entry.data,
+      fetchedAt: entry.fetchedAt,
+      isFresh: (Date.now() - entry.fetchedAt) < CACHE_FRESH_TTL_MS,
+    };
+  }
+
+  function setCacheEntry(routePath, data) {
+    responseCache[routePath] = {
+      data: data,
+      fetchedAt: Date.now(),
+    };
+  }
+
+  function invalidateCache(routePath) {
+    delete responseCache[routePath];
+  }
+
+  function clearCache() {
+    responseCache = Object.create(null);
+  }
+
+  function rememberGet(routePath, promise) {
+    return promise.then(function (data) {
+      setCacheEntry(routePath, data);
+      return data;
+    });
+  }
 
   function b64url(bytes) {
     var bin = "";
@@ -212,6 +246,7 @@ const CLIENT_JS = `"use strict";
       activeAbortController = null;
     }
     currentMe = null;
+    clearCache();
     currentTab = "home";
     currentScheduleView = "mine";
     currentLookupView = "talks";
@@ -364,7 +399,10 @@ const CLIENT_JS = `"use strict";
     el.textContent = msg || "";
   }
 
-  function appendPushSection(container) {
+  function appendPushSection(container, opts) {
+    var pushOpts = opts || {};
+    var pushSignal = pushOpts.signal;
+    var pushSeq = pushOpts.seq;
     var wrap = document.createElement("div");
     wrap.className = "inline-form";
     wrap.appendChild(makeTextEl("h3", "Push Notifications"));
@@ -435,6 +473,7 @@ const CLIENT_JS = `"use strict";
                 notifyReports: false,
               })
             );
+            invalidateCache("/clm-mobile/v1/web-push/subscription");
             setStatusMsg(feedback, "Push notifications enabled.", false);
             renderPushState(saved, true);
           } catch (err) {
@@ -474,6 +513,7 @@ const CLIENT_JS = `"use strict";
           disableBtn.disabled = true;
           try {
             await signedFetch("DELETE", "/clm-mobile/v1/web-push/subscription");
+            invalidateCache("/clm-mobile/v1/web-push/subscription");
             if ("serviceWorker" in navigator) {
               try {
                 var reg = await navigator.serviceWorker.ready;
@@ -502,11 +542,35 @@ const CLIENT_JS = `"use strict";
       }
     }
 
-    signedFetch("GET", "/clm-mobile/v1/web-push/subscription")
+    if (Object.prototype.hasOwnProperty.call(pushOpts, "info")) {
+      renderPushState(pushOpts.info, false);
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(pushOpts, "error")) {
+      var initErr = pushOpts.error;
+      if (initErr && initErr.name === "AbortError") return;
+      if (initErr && initErr.status === 401) {
+        handleUnauthorized(initErr);
+        return;
+      }
+      msgEl.textContent = "Could not load push settings.";
+      setStatusMsg(feedback, initErr && initErr.message ? initErr.message : "Request failed.", true);
+      return;
+    }
+
+    var pushReq = pushOpts.promise || rememberGet(
+      "/clm-mobile/v1/web-push/subscription",
+      signedFetch("GET", "/clm-mobile/v1/web-push/subscription", undefined, pushSignal)
+    );
+    pushReq
       .then(function (info) {
+        if (pushSeq !== undefined && pushSeq !== renderSeq) return;
         renderPushState(info, false);
       })
       .catch(function (err) {
+        if ((pushSeq !== undefined && pushSeq !== renderSeq) || (err && err.name === "AbortError")) {
+          return;
+        }
         if (err && err.status === 401) {
           handleUnauthorized(err);
           return;
@@ -566,6 +630,7 @@ const CLIENT_JS = `"use strict";
             body: bodyVal,
           })
         );
+        invalidateCache("/clm-mobile/v1/messages?board=1");
         titleInput.value = "";
         bodyInput.value = "";
         await renderTab("notices", { noticePosted: true });
@@ -729,6 +794,7 @@ const CLIENT_JS = `"use strict";
               hours: aux ? hoursVal : null,
             })
           );
+          invalidateCache("/clm-mobile/v1/reports");
           setStatusMsg(feedback, "Report saved.", false);
           metaEl.textContent = "Submitted";
         } catch (err) {
@@ -748,7 +814,277 @@ const CLIENT_JS = `"use strict";
     container.appendChild(wrap);
   }
 
+  function renderHomeView(me, pushOpts) {
+    clearChildren(contentEl);
+    var displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
+    addHeading(displayName);
+    addItem("Mode", me.mode || "participant");
+    var firstGroup = me.groupLeader && me.groupLeader.groups && me.groupLeader.groups[0] ? me.groupLeader.groups[0].label : "";
+    if (firstGroup) {
+      addItem("Group", firstGroup);
+    }
+    statusEl.textContent = "Paired as " + displayName;
+    var quickWrap = document.createElement("div");
+    quickWrap.className = "inline-form";
+    quickWrap.appendChild(makeTextEl("h3", "Quick Lookup"));
+    var quickRow = document.createElement("div");
+    quickRow.className = "row";
+    var talksBtn = makeButton("Public talks", "secondary");
+    talksBtn.addEventListener("click", function () {
+      currentLookupView = "talks";
+      renderTab("lookup");
+    });
+    var terrBtn = makeButton("My territories", "secondary");
+    terrBtn.addEventListener("click", function () {
+      currentLookupView = "territories";
+      renderTab("lookup");
+    });
+    quickRow.appendChild(talksBtn);
+    quickRow.appendChild(terrBtn);
+    quickWrap.appendChild(quickRow);
+    contentEl.appendChild(quickWrap);
+    appendPushSection(contentEl, pushOpts);
+  }
+
+  function renderScheduleMineView(schedSubtabs, data) {
+    clearChildren(contentEl);
+    addHeading("Schedule");
+    appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
+      currentScheduleView = nextKey;
+      renderTab("schedule");
+    });
+    var list = data.assignments || [];
+    if (list.length === 0) addItem("No upcoming parts", "Check back after the next schedule update.");
+    for (var j = 0; j < list.length; j += 1) {
+      var item = list[j];
+      var meta = [item.meetingDate || item.date || "", item.roleLabel || ""].filter(Boolean).join(" • ");
+      var partBadge = item.cancelled ? "Cancelled" : (item.circuitVisit ? "CO visit" : (item.rescheduled ? "Rescheduled" : ""));
+      addItem(item.title || "Assignment", meta, partBadge);
+    }
+    var myEvents = data.specialEvents || [];
+    if (myEvents.length > 0) {
+      addSubheading("Upcoming Special Events");
+      for (var e = 0; e < myEvents.length; e += 1) {
+        var ev = myEvents[e];
+        var evDates = [ev.startDate || "", ev.endDate && ev.endDate !== ev.startDate ? ev.endDate : ""].filter(Boolean).join(" to ");
+        addItem(ev.label || "Special event", evDates, ev.type || "");
+      }
+    }
+  }
+
+  function renderScheduleCongregationView(schedSubtabs, sched) {
+    clearChildren(contentEl);
+    addHeading("Congregation Schedule");
+    appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
+      currentScheduleView = nextKey;
+      renderTab("schedule");
+    });
+    var schedWeeks = sched.weeks || [];
+    if (schedWeeks.length === 0) addItem("No upcoming meetings", "Check back after the next schedule update.");
+    for (var sw = 0; sw < schedWeeks.length; sw += 1) {
+      var wk = schedWeeks[sw];
+      var wkBadge = wk.cancelled ? "Cancelled" : (wk.circuitVisit ? "CO visit" : (wk.rescheduled ? "Rescheduled" : ""));
+      var wkHeading = (wk.meetingDate || wk.weekDate || "Meeting week");
+      addSubheading(wk.bibleReading ? (wkHeading + " — " + wk.bibleReading) : wkHeading);
+      if (wkBadge) {
+        addItem("Week status", wkBadge, wkBadge);
+      }
+      var parts = wk.parts || [];
+      if (parts.length === 0) {
+        addItem("No parts listed", "");
+      }
+      for (var p = 0; p < parts.length; p += 1) {
+        var pt = parts[p];
+        var assignedNames = [];
+        var ptAssigns = pt.assignments || [];
+        for (var a = 0; a < ptAssigns.length; a += 1) {
+          if (ptAssigns[a] && ptAssigns[a].displayName) {
+            assignedNames.push(ptAssigns[a].displayName);
+          }
+        }
+        var ptMeta = [pt.section || "", assignedNames.join(", ")].filter(Boolean).join(" • ");
+        addItem(pt.title || "Part", ptMeta);
+      }
+    }
+  }
+
+  function renderScheduleRequestsView(schedSubtabs, reqs) {
+    clearChildren(contentEl);
+    addHeading("Pending Requests");
+    appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
+      currentScheduleView = nextKey;
+      renderTab("schedule");
+    });
+    var openReqs = reqs.publisherNotices || [];
+    if (openReqs.length === 0) {
+      addItem("No pending requests", "All swap and assignment notices have been handled.");
+    }
+    for (var r = 0; r < openReqs.length; r += 1) {
+      var nr = openReqs[r];
+      var nrTitle = nr.part || nr.target || "Assignment request";
+      var nrMeta = [nr.participantName || "", nr.date || "", nr.role || "", nr.reason || ""].filter(Boolean).join(" • ");
+      addItem(nrTitle, nrMeta, nr.kind || "open");
+    }
+    var handledCount = reqs.handledNotices ? reqs.handledNotices.length : 0;
+    if (handledCount > 0) {
+      addItem("Recently handled", handledCount + " notice" + (handledCount === 1 ? "" : "s") + " resolved.");
+    }
+  }
+
+  function renderNoticesView(msgs, opts) {
+    clearChildren(contentEl);
+    addHeading("Notice Board");
+    if (currentMe && currentMe.isAdministrator === true) {
+      appendAdminNoticeForm(contentEl, opts);
+    }
+    var notices = msgs.messages || [];
+    if (notices.length === 0) addItem("No active notices", "");
+    for (var k = 0; k < notices.length; k += 1) {
+      var n = notices[k];
+      var nMeta = [n.body || "", n.authorName ? ("Posted by " + n.authorName) : "", n.createdAt || ""].filter(Boolean).join(" • ");
+      addItem(n.title || "Notice", nMeta, n.isPinned ? "Pinned" : "");
+    }
+  }
+
+  function renderReportsView(rep) {
+    clearChildren(contentEl);
+    addHeading("Field Service Reports");
+    var selfPerson = rep.people && rep.people[0] ? rep.people[0] : null;
+    var months = selfPerson && selfPerson.reports ? selfPerson.reports : (rep.months || []);
+    if (months.length === 0) addItem("No open report months", "");
+    for (var m = 0; m < months.length; m += 1) {
+      appendReportItem(contentEl, months[m]);
+    }
+  }
+
+  function renderHallView(hall) {
+    clearChildren(contentEl);
+    addHeading("Shared Hall Duties");
+    var weeks = hall.weeks || [];
+    if (weeks.length === 0) addItem("No duties scheduled", "");
+    for (var w = 0; w < weeks.length; w += 1) {
+      var c = weeks[w].cleaning;
+      var g = weeks[w].gardening;
+      var cLabel = c && typeof c === "object" ? (c.label || "-") : (c || "-");
+      var gLabel = g && typeof g === "object" ? (g.label || "-") : (g || "-");
+      var weekBadge = (hall.thisWeek && weeks[w].weekStart === hall.thisWeek) ? "This week" : "";
+      addItem(weeks[w].weekStart || "Week", "Cleaning: " + cLabel + " | Gardening: " + gLabel, weekBadge);
+    }
+  }
+
+  function renderLookupTalksView(lookupSubtabs, ptData) {
+    clearChildren(contentEl);
+    addHeading("Public Talks");
+    appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
+      currentLookupView = nextKey;
+      renderTab("lookup");
+    });
+    var talks = ptData.talks || [];
+    if (talks.length === 0) {
+      addItem("No public talks scheduled", "");
+    }
+    for (var t = 0; t < talks.length; t += 1) {
+      var tk = talks[t];
+      var tkTitle = tk.title || (tk.outlineNumber ? ("Outline #" + tk.outlineNumber) : "Public talk");
+      var tkMeta = [
+        tk.date || "",
+        tk.speakerName || "",
+        tk.speakerCongregation || "",
+        tk.chairmanName ? ("Chair: " + tk.chairmanName) : "",
+        tk.watchtowerReaderName ? ("WT reader: " + tk.watchtowerReaderName) : "",
+      ].filter(Boolean).join(" • ");
+      addItem(tkTitle, tkMeta, tk.isDraft ? "Draft" : "");
+    }
+    var awayTalks = ptData.awayTalks || [];
+    if (awayTalks.length > 0) {
+      addSubheading("Away Talks");
+      for (var at = 0; at < awayTalks.length; at += 1) {
+        var awk = awayTalks[at];
+        var awkMeta = [awk.date || "", awk.speakerName || "", awk.hostCongregation || ""].filter(Boolean).join(" • ");
+        addItem(awk.title || "Away talk", awkMeta);
+      }
+    }
+  }
+
+  function renderLookupTerritoriesView(lookupSubtabs, trData) {
+    clearChildren(contentEl);
+    addHeading("My Territories");
+    appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
+      currentLookupView = nextKey;
+      renderTab("lookup");
+    });
+    var cards = trData.territories || [];
+    if (cards.length === 0) {
+      addItem("No assigned territories", "Cards assigned to you will appear here.");
+    }
+    for (var cIdx = 0; cIdx < cards.length; cIdx += 1) {
+      var card = cards[cIdx];
+      var cardTitle = [card.code || "", card.label || ""].filter(Boolean).join(" — ") || "Territory";
+      var cardMeta = [
+        card.checkedOutDate ? ("Checked out: " + card.checkedOutDate) : "",
+        card.dueDate ? ("Due: " + card.dueDate) : "",
+        card.lastWorkedDate ? ("Worked: " + card.lastWorkedDate) : "",
+      ].filter(Boolean).join(" • ");
+      addItem(cardTitle, cardMeta, card.category || "");
+    }
+    var trReqs = trData.requests || [];
+    if (trReqs.length > 0) {
+      addSubheading("Territory Requests");
+      for (var trIdx = 0; trIdx < trReqs.length; trIdx += 1) {
+        var trReq = trReqs[trIdx];
+        var trMeta = [trReq.note || "", trReq.decidedAt ? ("Decided: " + trReq.decidedAt) : ""].filter(Boolean).join(" • ");
+        addItem(trReq.territoryId || "Territory request", trMeta, trReq.status || "");
+      }
+    }
+  }
+
+  function getScheduleSubtabs(me) {
+    var isAdmin = Boolean(me && me.isAdministrator === true);
+    var schedSubtabs = [
+      { key: "mine", label: "My Parts" },
+      { key: "congregation", label: "Congregation" },
+    ];
+    if (isAdmin) {
+      schedSubtabs.push({ key: "requests", label: "Requests" });
+    }
+    return schedSubtabs;
+  }
+
+  async function loadCachedEndpoint(routePath, signal, controller, seq, forceRefresh, renderFn) {
+    var cached = !forceRefresh ? getCacheEntry(routePath) : null;
+    if (cached) {
+      renderFn(cached.data);
+      if (!cached.isFresh) {
+        rememberGet(routePath, signedFetch("GET", routePath, undefined, signal))
+          .then(function (freshData) {
+            if (seq !== renderSeq) return;
+            renderFn(freshData);
+          })
+          .catch(function (err) {
+            if (seq !== renderSeq || (err && err.name === "AbortError")) return;
+            if (err && err.status === 401) {
+              handleUnauthorized(err);
+            }
+          })
+          .finally(function () {
+            if (seq === renderSeq && activeAbortController === controller) {
+              activeAbortController = null;
+            }
+          });
+        return true;
+      }
+      return false;
+    }
+    clearChildren(contentEl);
+    addHeading("Loading...");
+    var data = await rememberGet(routePath, signedFetch("GET", routePath, undefined, signal));
+    if (seq !== renderSeq) return false;
+    renderFn(data);
+    return false;
+  }
+
   async function renderTab(tab, opts) {
+    var forceRefresh = Boolean(opts && opts.forceRefresh);
     renderSeq += 1;
     var seq = renderSeq;
     if (activeAbortController) {
@@ -771,271 +1107,268 @@ const CLIENT_JS = `"use strict";
       }
     }
     showErr(appError, "");
-    clearChildren(contentEl);
-    var loadingHeading = addHeading("Loading...");
-    if (opts && opts.focusHeading) {
-      focusElement(loadingHeading, true);
-    }
+    var backgroundPending = false;
     try {
       if (tab === "home") {
-        var me = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
-        if (seq !== renderSeq) return;
-        currentMe = me;
-        clearChildren(contentEl);
-        var displayName = me.participant ? (me.participant.displayName || me.participant.name || "Connected") : "Connected";
-        addHeading(displayName);
-        addItem("Mode", me.mode || "participant");
-        var firstGroup = me.groupLeader && me.groupLeader.groups && me.groupLeader.groups[0] ? me.groupLeader.groups[0].label : "";
-        if (firstGroup) {
-          addItem("Group", firstGroup);
+        var meCached = !forceRefresh ? getCacheEntry("/clm-mobile/v1/me") : null;
+        var pushCached = !forceRefresh ? getCacheEntry("/clm-mobile/v1/web-push/subscription") : null;
+        if (meCached && pushCached) {
+          currentMe = meCached.data;
+          renderHomeView(currentMe, { info: pushCached.data, signal: signal, seq: seq });
+          if (!meCached.isFresh || !pushCached.isFresh) {
+            backgroundPending = true;
+            var meBg = meCached.isFresh
+              ? Promise.resolve(meCached.data)
+              : rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal));
+            var pushBg = pushCached.isFresh
+              ? Promise.resolve(pushCached.data)
+              : rememberGet("/clm-mobile/v1/web-push/subscription", signedFetch("GET", "/clm-mobile/v1/web-push/subscription", undefined, signal));
+            Promise.allSettled([meBg, pushBg])
+              .then(function (results) {
+                if (seq !== renderSeq) return;
+                var meRes = results[0];
+                var pushRes = results[1];
+                if (meRes.status === "rejected" && meRes.reason && meRes.reason.status === 401) {
+                  handleUnauthorized(meRes.reason);
+                  return;
+                }
+                if (pushRes.status === "rejected" && pushRes.reason && pushRes.reason.status === 401) {
+                  handleUnauthorized(pushRes.reason);
+                  return;
+                }
+                var updated = false;
+                var nextMe = meCached.data;
+                if (meRes.status === "fulfilled") {
+                  nextMe = meRes.value;
+                  currentMe = nextMe;
+                  if (!meCached.isFresh) updated = true;
+                }
+                var nextPushOpts = { info: pushCached.data, signal: signal, seq: seq };
+                if (pushRes.status === "fulfilled") {
+                  nextPushOpts = { info: pushRes.value, signal: signal, seq: seq };
+                  if (!pushCached.isFresh) updated = true;
+                }
+                if (updated) {
+                  renderHomeView(nextMe, nextPushOpts);
+                }
+              })
+              .finally(function () {
+                if (seq === renderSeq && activeAbortController === controller) {
+                  activeAbortController = null;
+                }
+              });
+          }
+        } else if (meCached && !pushCached) {
+          currentMe = meCached.data;
+          backgroundPending = true;
+          var pushFillPromise = rememberGet(
+            "/clm-mobile/v1/web-push/subscription",
+            signedFetch("GET", "/clm-mobile/v1/web-push/subscription", undefined, signal)
+          );
+          renderHomeView(currentMe, { promise: pushFillPromise, signal: signal, seq: seq });
+          if (!meCached.isFresh) {
+            var meStaleBg = rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal));
+            Promise.allSettled([meStaleBg, pushFillPromise])
+              .then(function (results) {
+                if (seq !== renderSeq) return;
+                var meRes = results[0];
+                var pushRes = results[1];
+                if (meRes.status === "rejected" && meRes.reason && meRes.reason.status === 401) {
+                  handleUnauthorized(meRes.reason);
+                  return;
+                }
+                if (pushRes.status === "rejected" && pushRes.reason && pushRes.reason.status === 401) {
+                  handleUnauthorized(pushRes.reason);
+                  return;
+                }
+                if (meRes.status === "fulfilled") {
+                  currentMe = meRes.value;
+                  var resolvedPushOpts = pushRes.status === "fulfilled"
+                    ? { info: pushRes.value, signal: signal, seq: seq }
+                    : { error: pushRes.reason, signal: signal, seq: seq };
+                  renderHomeView(currentMe, resolvedPushOpts);
+                }
+              })
+              .finally(function () {
+                if (seq === renderSeq && activeAbortController === controller) {
+                  activeAbortController = null;
+                }
+              });
+          } else {
+            pushFillPromise.catch(function () {}).finally(function () {
+              if (seq === renderSeq && activeAbortController === controller) {
+                activeAbortController = null;
+              }
+            });
+          }
+        } else {
+          clearChildren(contentEl);
+          addHeading("Loading...");
+          var mePromise = rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal));
+          var pushPromise = rememberGet(
+            "/clm-mobile/v1/web-push/subscription",
+            signedFetch("GET", "/clm-mobile/v1/web-push/subscription", undefined, signal)
+          );
+          var homeResults = await Promise.allSettled([mePromise, pushPromise]);
+          if (seq !== renderSeq) return;
+          var meResult = homeResults[0];
+          var pushResult = homeResults[1];
+          if (meResult.status === "rejected") {
+            throw meResult.reason;
+          }
+          if (pushResult.status === "rejected" && pushResult.reason && pushResult.reason.status === 401) {
+            handleUnauthorized(pushResult.reason);
+            return;
+          }
+          currentMe = meResult.value;
+          var homePushOpts = pushResult.status === "fulfilled"
+            ? { info: pushResult.value, signal: signal, seq: seq }
+            : { error: pushResult.reason, signal: signal, seq: seq };
+          renderHomeView(currentMe, homePushOpts);
         }
-        statusEl.textContent = "Paired as " + displayName;
-        var quickWrap = document.createElement("div");
-        quickWrap.className = "inline-form";
-        quickWrap.appendChild(makeTextEl("h3", "Quick Lookup"));
-        var quickRow = document.createElement("div");
-        quickRow.className = "row";
-        var talksBtn = makeButton("Public talks", "secondary");
-        talksBtn.addEventListener("click", function () {
-          currentLookupView = "talks";
-          renderTab("lookup");
-        });
-        var terrBtn = makeButton("My territories", "secondary");
-        terrBtn.addEventListener("click", function () {
-          currentLookupView = "territories";
-          renderTab("lookup");
-        });
-        quickRow.appendChild(talksBtn);
-        quickRow.appendChild(terrBtn);
-        quickWrap.appendChild(quickRow);
-        contentEl.appendChild(quickWrap);
-        appendPushSection(contentEl);
       } else if (tab === "schedule") {
         if (!currentMe) {
-          var schedMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
-          if (seq !== renderSeq) return;
-          currentMe = schedMe;
+          if (currentScheduleView === "requests") {
+            clearChildren(contentEl);
+            addHeading("Loading...");
+            var reqMe = await rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal));
+            if (seq !== renderSeq) return;
+            currentMe = reqMe;
+          } else {
+            clearChildren(contentEl);
+            addHeading("Loading...");
+            var coldSchedRoute = currentScheduleView === "congregation"
+              ? "/clm-mobile/v1/schedule"
+              : "/clm-mobile/v1/assignments";
+            var schedPair = await Promise.all([
+              rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal)),
+              rememberGet(coldSchedRoute, signedFetch("GET", coldSchedRoute, undefined, signal)),
+            ]);
+            if (seq !== renderSeq) return;
+            currentMe = schedPair[0];
+            var coldSchedSubtabs = getScheduleSubtabs(currentMe);
+            if (currentScheduleView === "congregation") {
+              renderScheduleCongregationView(coldSchedSubtabs, schedPair[1]);
+            } else {
+              renderScheduleMineView(coldSchedSubtabs, schedPair[1]);
+            }
+            if (seq === renderSeq && !backgroundPending) activeAbortController = null;
+            return;
+          }
         }
         var isAdmin = Boolean(currentMe && currentMe.isAdministrator === true);
         if (currentScheduleView === "requests" && !isAdmin) {
           currentScheduleView = "mine";
         }
-        var schedSubtabs = [
-          { key: "mine", label: "My Parts" },
-          { key: "congregation", label: "Congregation" },
-        ];
-        if (isAdmin) {
-          schedSubtabs.push({ key: "requests", label: "Requests" });
-        }
+        var schedSubtabs = getScheduleSubtabs(currentMe);
         if (currentScheduleView === "mine") {
-          var data = await signedFetch("GET", "/clm-mobile/v1/assignments", undefined, signal);
-          if (seq !== renderSeq) return;
-          clearChildren(contentEl);
-          addHeading("Schedule");
-          appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
-            currentScheduleView = nextKey;
-            renderTab("schedule");
-          });
-          var list = data.assignments || [];
-          if (list.length === 0) addItem("No upcoming parts", "Check back after the next schedule update.");
-          for (var j = 0; j < list.length; j += 1) {
-            var item = list[j];
-            var meta = [item.meetingDate || item.date || "", item.roleLabel || ""].filter(Boolean).join(" • ");
-            var partBadge = item.cancelled ? "Cancelled" : (item.circuitVisit ? "CO visit" : (item.rescheduled ? "Rescheduled" : ""));
-            addItem(item.title || "Assignment", meta, partBadge);
-          }
-          var myEvents = data.specialEvents || [];
-          if (myEvents.length > 0) {
-            addSubheading("Upcoming Special Events");
-            for (var e = 0; e < myEvents.length; e += 1) {
-              var ev = myEvents[e];
-              var evDates = [ev.startDate || "", ev.endDate && ev.endDate !== ev.startDate ? ev.endDate : ""].filter(Boolean).join(" to ");
-              addItem(ev.label || "Special event", evDates, ev.type || "");
+          backgroundPending = await loadCachedEndpoint(
+            "/clm-mobile/v1/assignments",
+            signal,
+            controller,
+            seq,
+            forceRefresh,
+            function (data) {
+              renderScheduleMineView(schedSubtabs, data);
             }
-          }
+          );
         } else if (currentScheduleView === "congregation") {
-          var sched = await signedFetch("GET", "/clm-mobile/v1/schedule", undefined, signal);
-          if (seq !== renderSeq) return;
-          clearChildren(contentEl);
-          addHeading("Congregation Schedule");
-          appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
-            currentScheduleView = nextKey;
-            renderTab("schedule");
-          });
-          var schedWeeks = sched.weeks || [];
-          if (schedWeeks.length === 0) addItem("No upcoming meetings", "Check back after the next schedule update.");
-          for (var sw = 0; sw < schedWeeks.length; sw += 1) {
-            var wk = schedWeeks[sw];
-            var wkBadge = wk.cancelled ? "Cancelled" : (wk.circuitVisit ? "CO visit" : (wk.rescheduled ? "Rescheduled" : ""));
-            var wkHeading = (wk.meetingDate || wk.weekDate || "Meeting week");
-            addSubheading(wk.bibleReading ? (wkHeading + " — " + wk.bibleReading) : wkHeading);
-            if (wkBadge) {
-              addItem("Week status", wkBadge, wkBadge);
+          backgroundPending = await loadCachedEndpoint(
+            "/clm-mobile/v1/schedule",
+            signal,
+            controller,
+            seq,
+            forceRefresh,
+            function (sched) {
+              renderScheduleCongregationView(schedSubtabs, sched);
             }
-            var parts = wk.parts || [];
-            if (parts.length === 0) {
-              addItem("No parts listed", "");
-            }
-            for (var p = 0; p < parts.length; p += 1) {
-              var pt = parts[p];
-              var assignedNames = [];
-              var ptAssigns = pt.assignments || [];
-              for (var a = 0; a < ptAssigns.length; a += 1) {
-                if (ptAssigns[a] && ptAssigns[a].displayName) {
-                  assignedNames.push(ptAssigns[a].displayName);
-                }
-              }
-              var ptMeta = [pt.section || "", assignedNames.join(", ")].filter(Boolean).join(" • ");
-              addItem(pt.title || "Part", ptMeta);
-            }
-          }
+          );
         } else if (currentScheduleView === "requests") {
-          var reqs = await signedFetch("GET", "/clm-mobile/v1/assignment-notices", undefined, signal);
-          if (seq !== renderSeq) return;
-          clearChildren(contentEl);
-          addHeading("Pending Requests");
-          appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
-            currentScheduleView = nextKey;
-            renderTab("schedule");
-          });
-          var openReqs = reqs.publisherNotices || [];
-          if (openReqs.length === 0) {
-            addItem("No pending requests", "All swap and assignment notices have been handled.");
-          }
-          for (var r = 0; r < openReqs.length; r += 1) {
-            var nr = openReqs[r];
-            var nrTitle = nr.part || nr.target || "Assignment request";
-            var nrMeta = [nr.participantName || "", nr.date || "", nr.role || "", nr.reason || ""].filter(Boolean).join(" • ");
-            addItem(nrTitle, nrMeta, nr.kind || "open");
-          }
-          var handledCount = reqs.handledNotices ? reqs.handledNotices.length : 0;
-          if (handledCount > 0) {
-            addItem("Recently handled", handledCount + " notice" + (handledCount === 1 ? "" : "s") + " resolved.");
-          }
+          backgroundPending = await loadCachedEndpoint(
+            "/clm-mobile/v1/assignment-notices",
+            signal,
+            controller,
+            seq,
+            forceRefresh,
+            function (reqs) {
+              renderScheduleRequestsView(schedSubtabs, reqs);
+            }
+          );
         }
       } else if (tab === "notices") {
         if (!currentMe) {
-          var noticeMe = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
+          clearChildren(contentEl);
+          addHeading("Loading...");
+          var noticePair = await Promise.all([
+            rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal)),
+            rememberGet("/clm-mobile/v1/messages?board=1", signedFetch("GET", "/clm-mobile/v1/messages?board=1", undefined, signal)),
+          ]);
           if (seq !== renderSeq) return;
-          currentMe = noticeMe;
-        }
-        var msgs = await signedFetch("GET", "/clm-mobile/v1/messages?board=1", undefined, signal);
-        if (seq !== renderSeq) return;
-        clearChildren(contentEl);
-        addHeading("Notice Board");
-        if (currentMe && currentMe.isAdministrator === true) {
-          appendAdminNoticeForm(contentEl, opts);
-        }
-        var notices = msgs.messages || [];
-        if (notices.length === 0) addItem("No active notices", "");
-        for (var k = 0; k < notices.length; k += 1) {
-          var n = notices[k];
-          var nMeta = [n.body || "", n.authorName ? ("Posted by " + n.authorName) : "", n.createdAt || ""].filter(Boolean).join(" • ");
-          addItem(n.title || "Notice", nMeta, n.isPinned ? "Pinned" : "");
+          currentMe = noticePair[0];
+          renderNoticesView(noticePair[1], opts);
+        } else {
+          backgroundPending = await loadCachedEndpoint(
+            "/clm-mobile/v1/messages?board=1",
+            signal,
+            controller,
+            seq,
+            forceRefresh,
+            function (msgs) {
+              renderNoticesView(msgs, opts);
+            }
+          );
         }
       } else if (tab === "reports") {
-        var rep = await signedFetch("GET", "/clm-mobile/v1/reports", undefined, signal);
-        if (seq !== renderSeq) return;
-        clearChildren(contentEl);
-        addHeading("Field Service Reports");
-        var selfPerson = rep.people && rep.people[0] ? rep.people[0] : null;
-        var months = selfPerson && selfPerson.reports ? selfPerson.reports : (rep.months || []);
-        if (months.length === 0) addItem("No open report months", "");
-        for (var m = 0; m < months.length; m += 1) {
-          appendReportItem(contentEl, months[m]);
-        }
+        backgroundPending = await loadCachedEndpoint(
+          "/clm-mobile/v1/reports",
+          signal,
+          controller,
+          seq,
+          forceRefresh,
+          renderReportsView
+        );
       } else if (tab === "hall") {
-        var hall = await signedFetch("GET", "/clm-mobile/v1/hall-duties", undefined, signal);
-        if (seq !== renderSeq) return;
-        clearChildren(contentEl);
-        addHeading("Shared Hall Duties");
-        var weeks = hall.weeks || [];
-        if (weeks.length === 0) addItem("No duties scheduled", "");
-        for (var w = 0; w < weeks.length; w += 1) {
-          var c = weeks[w].cleaning;
-          var g = weeks[w].gardening;
-          var cLabel = c && typeof c === "object" ? (c.label || "-") : (c || "-");
-          var gLabel = g && typeof g === "object" ? (g.label || "-") : (g || "-");
-          var weekBadge = (hall.thisWeek && weeks[w].weekStart === hall.thisWeek) ? "This week" : "";
-          addItem(weeks[w].weekStart || "Week", "Cleaning: " + cLabel + " | Gardening: " + gLabel, weekBadge);
-        }
+        backgroundPending = await loadCachedEndpoint(
+          "/clm-mobile/v1/hall-duties",
+          signal,
+          controller,
+          seq,
+          forceRefresh,
+          renderHallView
+        );
       } else if (tab === "lookup") {
         var lookupSubtabs = [
           { key: "talks", label: "Public Talks" },
           { key: "territories", label: "Territories" },
         ];
         if (currentLookupView === "talks") {
-          var ptData = await signedFetch("GET", "/clm-mobile/v1/public-talks", undefined, signal);
-          if (seq !== renderSeq) return;
-          clearChildren(contentEl);
-          addHeading("Public Talks");
-          appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
-            currentLookupView = nextKey;
-            renderTab("lookup");
-          });
-          var talks = ptData.talks || [];
-          if (talks.length === 0) {
-            addItem("No public talks scheduled", "");
-          }
-          for (var t = 0; t < talks.length; t += 1) {
-            var tk = talks[t];
-            var tkTitle = tk.title || (tk.outlineNumber ? ("Outline #" + tk.outlineNumber) : "Public talk");
-            var tkMeta = [
-              tk.date || "",
-              tk.speakerName || "",
-              tk.speakerCongregation || "",
-              tk.chairmanName ? ("Chair: " + tk.chairmanName) : "",
-              tk.watchtowerReaderName ? ("WT reader: " + tk.watchtowerReaderName) : "",
-            ].filter(Boolean).join(" • ");
-            addItem(tkTitle, tkMeta, tk.isDraft ? "Draft" : "");
-          }
-          var awayTalks = ptData.awayTalks || [];
-          if (awayTalks.length > 0) {
-            addSubheading("Away Talks");
-            for (var at = 0; at < awayTalks.length; at += 1) {
-              var awk = awayTalks[at];
-              var awkMeta = [awk.date || "", awk.speakerName || "", awk.hostCongregation || ""].filter(Boolean).join(" • ");
-              addItem(awk.title || "Away talk", awkMeta);
+          backgroundPending = await loadCachedEndpoint(
+            "/clm-mobile/v1/public-talks",
+            signal,
+            controller,
+            seq,
+            forceRefresh,
+            function (ptData) {
+              renderLookupTalksView(lookupSubtabs, ptData);
             }
-          }
+          );
         } else {
-          var trData = await signedFetch("GET", "/clm-mobile/v1/my-territories", undefined, signal);
-          if (seq !== renderSeq) return;
-          clearChildren(contentEl);
-          addHeading("My Territories");
-          appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
-            currentLookupView = nextKey;
-            renderTab("lookup");
-          });
-          var cards = trData.territories || [];
-          if (cards.length === 0) {
-            addItem("No assigned territories", "Cards assigned to you will appear here.");
-          }
-          for (var cIdx = 0; cIdx < cards.length; cIdx += 1) {
-            var card = cards[cIdx];
-            var cardTitle = [card.code || "", card.label || ""].filter(Boolean).join(" — ") || "Territory";
-            var cardMeta = [
-              card.checkedOutDate ? ("Checked out: " + card.checkedOutDate) : "",
-              card.dueDate ? ("Due: " + card.dueDate) : "",
-              card.lastWorkedDate ? ("Worked: " + card.lastWorkedDate) : "",
-            ].filter(Boolean).join(" • ");
-            addItem(cardTitle, cardMeta, card.category || "");
-          }
-          var trReqs = trData.requests || [];
-          if (trReqs.length > 0) {
-            addSubheading("Territory Requests");
-            for (var trIdx = 0; trIdx < trReqs.length; trIdx += 1) {
-              var trReq = trReqs[trIdx];
-              var trMeta = [trReq.note || "", trReq.decidedAt ? ("Decided: " + trReq.decidedAt) : ""].filter(Boolean).join(" • ");
-              addItem(trReq.territoryId || "Territory request", trMeta, trReq.status || "");
+          backgroundPending = await loadCachedEndpoint(
+            "/clm-mobile/v1/my-territories",
+            signal,
+            controller,
+            seq,
+            forceRefresh,
+            function (trData) {
+              renderLookupTerritoriesView(lookupSubtabs, trData);
             }
-          }
+          );
         }
       }
       if (opts && opts.focusHeading) {
         focusElement(findFirstHeading(contentEl, "h2"), true);
       }
-      if (seq === renderSeq) activeAbortController = null;
+      if (seq === renderSeq && !backgroundPending) activeAbortController = null;
     } catch (err) {
       if (seq !== renderSeq || (err && err.name === "AbortError")) return;
       activeAbortController = null;
@@ -1113,6 +1446,7 @@ const CLIENT_JS = `"use strict";
         privateKeyPkcs8: b64url(pkcs8),
       });
       currentMe = null;
+      clearCache();
       currentTab = "home";
       currentScheduleView = "mine";
       currentLookupView = "talks";
@@ -1123,11 +1457,12 @@ const CLIENT_JS = `"use strict";
   });
 
   document.getElementById("refresh-btn").addEventListener("click", function () {
-    renderTab(currentTab);
+    renderTab(currentTab, { forceRefresh: true });
   });
 
   document.getElementById("disconnect-btn").addEventListener("click", async function () {
     renderSeq += 1;
+    clearCache();
     if (activeAbortController) {
       try { activeAbortController.abort(); } catch (e) {}
       activeAbortController = null;

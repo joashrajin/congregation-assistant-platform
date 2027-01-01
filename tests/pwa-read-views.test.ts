@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GET as getClientHtml } from "../sp/app/app/client/route";
 import { GET as getClientJs } from "../sp/app/app/client.js/route";
 
@@ -223,6 +223,9 @@ async function flushAsync(turns = 12): Promise<void> {
 
 interface SandboxOptions {
   paired?: boolean;
+  windowProps?: Record<string, unknown>;
+  navigatorProps?: Record<string, unknown>;
+  notification?: Record<string, unknown>;
   fetchImpl: (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
     ok: boolean;
     status: number;
@@ -326,8 +329,8 @@ function createSandbox(js: string, options: SandboxOptions) {
     return options.fetchImpl(url, init);
   };
 
-  const fakeWindow = {};
-  const fakeNavigator = {};
+  const fakeWindow = { ...(options.windowProps ?? {}) };
+  const fakeNavigator = { ...(options.navigatorProps ?? {}) };
 
   const runner = new Function(
     "document",
@@ -336,6 +339,7 @@ function createSandbox(js: string, options: SandboxOptions) {
     "fetch",
     "window",
     "navigator",
+    "Notification",
     "URLSearchParams",
     "AbortController",
     "TextEncoder",
@@ -351,6 +355,7 @@ function createSandbox(js: string, options: SandboxOptions) {
     fakeFetch,
     fakeWindow,
     fakeNavigator,
+    options.notification,
     URLSearchParams,
     AbortController,
     TextEncoder,
@@ -678,8 +683,9 @@ describe("Companion PWA read-only parity views", () => {
     expect(collectTexts(app.el("content"))).toContain("Field Service Reports");
     expect(collectTexts(app.el("content"))).not.toContain("Shared Hall Duties");
 
-    // Now test disconnect during in-flight /clm-mobile/v1/me
+    // Now test disconnect during in-flight /clm-mobile/v1/me (use #refresh-btn to bypass fresh cache)
     app.clickTab("home");
+    app.el("refresh-btn").dispatchClick();
     await flushAsync(2);
     expect(meDeferred).not.toBeNull();
 
@@ -766,5 +772,519 @@ describe("Companion PWA read-only parity views", () => {
     app.el("pair-btn").dispatchClick();
     await flushAsync();
     assertCurrentTab("home");
+  });
+
+  it("launches /me and /web-push/subscription in parallel on Home and still renders Home if push lookup fails", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let meDeferred: DeferredResponse | null = null;
+    let pushDeferred: DeferredResponse | null = null;
+
+    const app = createSandbox(js, {
+      fetchImpl: (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          return new Promise((resolve, reject) => {
+            meDeferred = { resolve, reject };
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return new Promise((resolve, reject) => {
+            pushDeferred = { resolve, reject };
+          });
+        }
+        return Promise.resolve(makeResponse(404, {}));
+      },
+    });
+
+    await flushAsync(4);
+
+    // Both requests must be started concurrently before either resolves (1 RTT instead of 2)
+    expect(meDeferred).not.toBeNull();
+    expect(pushDeferred).not.toBeNull();
+    expect(app.fetchCalls.map((c) => c.url)).toEqual([
+      "/clm-mobile/v1/me",
+      "/clm-mobile/v1/web-push/subscription",
+    ]);
+
+    // Resolve /me and fail push lookup; Promise.allSettled must still render Home + push error
+    meDeferred!.resolve(
+      makeResponse(200, {
+        mode: "participant",
+        isAdministrator: false,
+        participant: { displayName: "Parallel User" },
+      }),
+    );
+    pushDeferred!.resolve(makeResponse(500, { message: "Push service unavailable" }));
+    await flushAsync();
+
+    const texts = collectTexts(app.el("content"));
+    expect(texts).toContain("Parallel User");
+    expect(texts).toContain("Quick Lookup");
+    expect(texts).toContain("Could not load push settings.");
+    expect(texts).toContain("Push service unavailable");
+  });
+
+  it("aborts in-flight /web-push/subscription on tab switch and suppresses late DOM mutation", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let meDeferred: DeferredResponse | null = null;
+    let pushDeferred: DeferredResponse | null = null;
+    let pushSignal: AbortSignal | undefined;
+
+    const app = createSandbox(js, {
+      fetchImpl: (url, init) => {
+        if (url === "/clm-mobile/v1/me") {
+          return new Promise((resolve, reject) => {
+            meDeferred = { resolve, reject };
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          pushSignal = init?.signal;
+          return new Promise((resolve, reject) => {
+            pushDeferred = { resolve, reject };
+          });
+        }
+        if (url === "/clm-mobile/v1/reports") {
+          return Promise.resolve(makeResponse(200, { months: [] }));
+        }
+        return Promise.resolve(makeResponse(404, {}));
+      },
+    });
+
+    await flushAsync(4);
+    expect(pushSignal).toBeDefined();
+    expect(pushSignal!.aborted).toBe(false);
+
+    // Switch to Reports while Home /me and /web-push/subscription are still in flight
+    app.clickTab("reports");
+    await flushAsync();
+
+    expect(pushSignal!.aborted).toBe(true);
+    expect(collectTexts(app.el("content"))).toContain("Field Service Reports");
+
+    // Late resolution of both Home requests must NOT overwrite Reports
+    meDeferred!.resolve(
+      makeResponse(200, {
+        mode: "participant",
+        isAdministrator: false,
+        participant: { displayName: "Late Home" },
+      }),
+    );
+    pushDeferred!.resolve(makeResponse(200, { vapidPublicKey: "BKey", subscribed: true }));
+    await flushAsync();
+
+    const texts = collectTexts(app.el("content"));
+    expect(texts).toContain("Field Service Reports");
+    expect(texts).not.toContain("Late Home");
+    expect(texts).not.toContain("Notifications are enabled for this device.");
+  });
+
+  it("launches /me and tab data concurrently on cold Schedule and Notices loads", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const pending: Array<{ url: string; deferred: DeferredResponse }> = [];
+
+    const app = createSandbox(js, {
+      fetchImpl: (url) =>
+        new Promise((resolve, reject) => {
+          pending.push({ url, deferred: { resolve, reject } });
+        }),
+    });
+
+    await flushAsync(4);
+    // Home started /me and /web-push/subscription; switch immediately to Schedule while currentMe is still null
+    pending.length = 0;
+    app.clickTab("schedule");
+    await flushAsync(4);
+
+    expect(pending.map((p) => p.url)).toEqual([
+      "/clm-mobile/v1/me",
+      "/clm-mobile/v1/assignments",
+    ]);
+
+    // Before Schedule resolves, switch to Notices while currentMe is still null
+    pending.length = 0;
+    app.clickTab("notices");
+    await flushAsync(4);
+
+    expect(pending.map((p) => p.url)).toEqual([
+      "/clm-mobile/v1/me",
+      "/clm-mobile/v1/messages?board=1",
+    ]);
+
+    // Resolve Notices pair
+    pending[0].deferred.resolve(
+      makeResponse(200, {
+        mode: "admin",
+        isAdministrator: true,
+        participant: { displayName: "Cold Admin" },
+      }),
+    );
+    pending[1].deferred.resolve(
+      makeResponse(200, {
+        messages: [{ id: "m1", title: "Cold Notice", body: "Loaded in 1 RTT", isPinned: false }],
+      }),
+    );
+    await flushAsync();
+
+    const texts = collectTexts(app.el("content"));
+    expect(texts).toContain("Notice Board");
+    expect(texts).toContain("Post a Notice");
+    expect(texts).toContain("Cold Notice");
+  });
+
+  it("serves cached tabs/subtabs immediately without Loading flash, revalidates when stale, and bypasses cache on #refresh-btn", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let nowMs = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+
+    let assignmentsVersion = 1;
+    let scheduleVersion = 1;
+    let hallVersion = 1;
+    let staleHallDeferred: DeferredResponse | null = null;
+
+    try {
+      const app = createSandbox(js, {
+        fetchImpl: (url) => {
+          if (url === "/clm-mobile/v1/me") {
+            return Promise.resolve(
+              makeResponse(200, {
+                mode: "participant",
+                isAdministrator: false,
+                participant: { displayName: "Cached Member" },
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/web-push/subscription") {
+            return Promise.resolve(makeResponse(200, { vapidPublicKey: null, subscribed: false }));
+          }
+          if (url === "/clm-mobile/v1/assignments") {
+            return Promise.resolve(
+              makeResponse(200, {
+                assignments: [{ title: `My Part v${assignmentsVersion}`, meetingDate: "2026-12-10" }],
+                specialEvents: [],
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/schedule") {
+            return Promise.resolve(
+              makeResponse(200, {
+                weeks: [{ meetingDate: `Week v${scheduleVersion}`, parts: [] }],
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/hall-duties") {
+            if (hallVersion === 2) {
+              return new Promise((resolve, reject) => {
+                staleHallDeferred = { resolve, reject };
+              });
+            }
+            return Promise.resolve(
+              makeResponse(200, {
+                thisWeek: "2026-12-07",
+                weeks: [{ weekStart: `Hall v${hallVersion}`, cleaning: { label: "G1" }, gardening: { label: "G2" } }],
+              }),
+            );
+          }
+          return Promise.resolve(makeResponse(404, {}));
+        },
+      });
+
+      await flushAsync();
+      const countUrl = (u: string) => app.fetchCalls.filter((c) => c.url === u).length;
+
+      // Initial Home load: 1 /me + 1 /web-push/subscription
+      expect(countUrl("/clm-mobile/v1/me")).toBe(1);
+      expect(countUrl("/clm-mobile/v1/web-push/subscription")).toBe(1);
+
+      // Load Schedule (My Parts), switch to Congregation, switch back to My Parts
+      app.clickTab("schedule");
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("My Part v1");
+      expect(countUrl("/clm-mobile/v1/assignments")).toBe(1);
+
+      const congBtn = collectElements(app.el("content")).find(
+        (el) => el.getAttribute("role") === "tab" && el.textContent === "Congregation",
+      );
+      congBtn!.dispatchClick();
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("Week v1");
+      expect(countUrl("/clm-mobile/v1/schedule")).toBe(1);
+
+      // Switch back to My Parts synchronously -> renders cached content immediately with NO "Loading..." flash and 0 new requests
+      const myPartsBtn = collectElements(app.el("content")).find(
+        (el) => el.getAttribute("role") === "tab" && el.textContent === "My Parts",
+      );
+      myPartsBtn!.dispatchClick();
+      expect(collectTexts(app.el("content"))).toContain("My Part v1");
+      expect(collectTexts(app.el("content"))).not.toContain("Loading...");
+      await flushAsync();
+      expect(countUrl("/clm-mobile/v1/assignments")).toBe(1);
+
+      // Switch back to Home -> renders cached Home immediately with 0 new requests (before: 2 requests per visit; after: 0)
+      app.clickTab("home");
+      expect(collectTexts(app.el("content"))).toContain("Cached Member");
+      expect(collectTexts(app.el("content"))).not.toContain("Loading...");
+      await flushAsync();
+      expect(countUrl("/clm-mobile/v1/me")).toBe(1);
+      expect(countUrl("/clm-mobile/v1/web-push/subscription")).toBe(1);
+
+      // Load Hall once, then switch away
+      app.clickTab("hall");
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("Hall v1");
+      expect(countUrl("/clm-mobile/v1/hall-duties")).toBe(1);
+
+      app.clickTab("home");
+      await flushAsync();
+
+      // Advance time past 30s fresh TTL -> returning to Hall renders cached Hall v1 immediately AND refreshes in background
+      nowMs += 35_000;
+      hallVersion = 2;
+      app.clickTab("hall");
+      expect(collectTexts(app.el("content"))).toContain("Hall v1");
+      expect(collectTexts(app.el("content"))).not.toContain("Loading...");
+      await flushAsync(4);
+      expect(staleHallDeferred).not.toBeNull();
+      expect(countUrl("/clm-mobile/v1/hall-duties")).toBe(2);
+
+      // Background revalidation resolves with Hall v2 and updates active tab
+      staleHallDeferred!.resolve(
+        makeResponse(200, {
+          thisWeek: "2026-12-14",
+          weeks: [{ weekStart: "Hall v2", cleaning: { label: "G3" }, gardening: { label: "G4" } }],
+        }),
+      );
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("Hall v2");
+
+      // Clicking #refresh-btn on a fresh cached tab MUST bypass cache and fetch fresh data
+      assignmentsVersion = 2;
+      app.clickTab("schedule");
+      await flushAsync();
+      const beforeRefreshCount = countUrl("/clm-mobile/v1/assignments");
+      assignmentsVersion = 3;
+      app.el("refresh-btn").dispatchClick();
+      await flushAsync();
+      expect(countUrl("/clm-mobile/v1/assignments")).toBe(beforeRefreshCount + 1);
+      expect(collectTexts(app.el("content"))).toContain("My Part v3");
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("invalidates affected cache entries after posting a notice, saving a report, or toggling push notifications", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let noticesVersion = 1;
+    let reportsVersion = 1;
+    let pushSubscribed = false;
+
+    const notificationMock = {
+      requestPermission: async () => "granted",
+    };
+
+    const app = createSandbox(js, {
+      windowProps: { PushManager: {}, Notification: notificationMock },
+      navigatorProps: {
+        serviceWorker: {
+          register: async () => ({}),
+          ready: Promise.resolve({
+            pushManager: {
+              subscribe: async () => ({
+                toJSON: () => ({
+                  endpoint: "https://push.example/sub",
+                  keys: { p256dh: "p256dh_val", auth: "auth_val" },
+                }),
+              }),
+              getSubscription: async () => ({ unsubscribe: async () => true }),
+            },
+          }),
+        },
+      },
+      notification: notificationMock,
+      fetchImpl: async (url, init) => {
+        const method = init?.method ?? "GET";
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "admin",
+            isAdministrator: true,
+            participant: { displayName: "Admin Tester" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          if (method === "PUT") {
+            pushSubscribed = true;
+            return makeResponse(200, { vapidPublicKey: "AAAA", subscribed: true });
+          }
+          if (method === "DELETE") {
+            pushSubscribed = false;
+            return makeResponse(200, { ok: true });
+          }
+          return makeResponse(200, { vapidPublicKey: "AAAA", subscribed: pushSubscribed });
+        }
+        if (url === "/clm-mobile/v1/messages?board=1" && method === "GET") {
+          return makeResponse(200, {
+            messages: [{ id: `n${noticesVersion}`, title: `Notice v${noticesVersion}`, body: "Body" }],
+          });
+        }
+        if (url === "/clm-mobile/v1/messages" && method === "POST") {
+          noticesVersion += 1;
+          return makeResponse(201, { ok: true });
+        }
+        if (url === "/clm-mobile/v1/reports" && method === "GET") {
+          return makeResponse(200, {
+            months: [
+              {
+                year: 2026,
+                month: 12,
+                label: `2026-12 (v${reportsVersion})`,
+                due: true,
+                report: reportsVersion > 1 ? { sharedInMinistry: true, locked: false } : null,
+              },
+            ],
+          });
+        }
+        if (url === "/clm-mobile/v1/reports" && method === "PUT") {
+          reportsVersion += 1;
+          return makeResponse(200, { ok: true });
+        }
+        return makeResponse(404, {});
+      },
+    });
+
+    await flushAsync();
+    const countGet = (u: string) =>
+      app.fetchCalls.filter((c) => c.url === u && c.method === "GET").length;
+
+    // 1. Toggle push notifications -> invalidates /web-push/subscription cache
+    expect(countGet("/clm-mobile/v1/web-push/subscription")).toBe(1);
+    const enableBtn = collectElements(app.el("content")).find(
+      (el) => el.tagName === "BUTTON" && el.textContent === "Enable notifications",
+    );
+    expect(enableBtn).toBeDefined();
+    enableBtn!.dispatchClick();
+    await flushAsync();
+
+    // Switch away and back to Home -> must fetch fresh push subscription status
+    app.clickTab("notices");
+    await flushAsync();
+    expect(collectTexts(app.el("content"))).toContain("Notice v1");
+    expect(countGet("/clm-mobile/v1/messages?board=1")).toBe(1);
+
+    app.clickTab("home");
+    await flushAsync();
+    expect(countGet("/clm-mobile/v1/web-push/subscription")).toBe(2);
+    expect(collectTexts(app.el("content"))).toContain("Notifications are enabled for this device.");
+
+    // Disable push notifications -> invalidates /web-push/subscription cache again
+    const disableBtn = collectElements(app.el("content")).find(
+      (el) => el.tagName === "BUTTON" && el.textContent === "Disable notifications",
+    );
+    expect(disableBtn).toBeDefined();
+    disableBtn!.dispatchClick();
+    await flushAsync();
+
+    app.clickTab("notices");
+    await flushAsync();
+    app.clickTab("home");
+    await flushAsync();
+    expect(countGet("/clm-mobile/v1/web-push/subscription")).toBe(3);
+    expect(collectTexts(app.el("content"))).toContain("Notifications are currently disabled for this device.");
+
+    // 2. Post a notice -> invalidates /messages?board=1 and renders fresh notice
+    app.clickTab("notices");
+    await flushAsync();
+    const textarea = collectElements(app.el("content")).find((el) => el.tagName === "TEXTAREA");
+    const postBtn = collectElements(app.el("content")).find(
+      (el) => el.tagName === "BUTTON" && el.textContent === "Post notice",
+    );
+    textarea!.value = "Fresh congregation notice";
+    postBtn!.dispatchClick();
+    await flushAsync();
+    expect(countGet("/clm-mobile/v1/messages?board=1")).toBe(2);
+    expect(collectTexts(app.el("content"))).toContain("Notice v2");
+
+    // 3. Save a report -> invalidates /reports so returning to Reports fetches fresh data
+    app.clickTab("reports");
+    await flushAsync();
+    expect(collectTexts(app.el("content"))).toContain("2026-12 (v1)");
+    expect(countGet("/clm-mobile/v1/reports")).toBe(1);
+
+    const saveBtn = collectElements(app.el("content")).find(
+      (el) => el.tagName === "BUTTON" && el.textContent === "Save report",
+    );
+    saveBtn!.dispatchClick();
+    await flushAsync();
+
+    app.clickTab("home");
+    await flushAsync();
+    app.clickTab("reports");
+    await flushAsync();
+    expect(countGet("/clm-mobile/v1/reports")).toBe(2);
+    expect(collectTexts(app.el("content"))).toContain("2026-12 (v2)");
+  });
+
+  it("clears all cached entries on disconnect, 401, and new device pairing", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let userLabel = "User One";
+    let force401 = false;
+
+    const app = createSandbox(js, {
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/pair") {
+          return makeResponse(200, {
+            deviceId: "dev_new_02",
+            accessToken: "new_token_placeholder_00000000000000000000",
+          });
+        }
+        if (url === "/clm-mobile/v1/disconnect") {
+          return makeResponse(200, { ok: true });
+        }
+        if (force401) {
+          return makeResponse(401, { message: "Unauthorized" });
+        }
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: userLabel },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeResponse(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/hall-duties") {
+          return makeResponse(200, { weeks: [{ weekStart: userLabel, cleaning: "A", gardening: "B" }] });
+        }
+        return makeResponse(404, {});
+      },
+    });
+
+    await flushAsync();
+    expect(collectTexts(app.el("content"))).toContain("User One");
+
+    // Disconnect must clear cache; pairing as User Two must fetch fresh data
+    app.el("disconnect-btn").dispatchClick();
+    await flushAsync();
+
+    userLabel = "User Two";
+    app.el("pair-code").value = "123456";
+    app.el("pair-btn").dispatchClick();
+    await flushAsync();
+
+    expect(collectTexts(app.el("content"))).toContain("User Two");
+    expect(collectTexts(app.el("content"))).not.toContain("User One");
+
+    // Trigger 401 on Hall tab -> clears cache; re-pairing as User Three must fetch fresh data
+    force401 = true;
+    app.clickTab("hall");
+    await flushAsync();
+    expect(app.el("pair-view").classList.contains("hidden")).toBe(false);
+
+    force401 = false;
+    userLabel = "User Three";
+    app.el("pair-code").value = "654321";
+    app.el("pair-btn").dispatchClick();
+    await flushAsync();
+
+    expect(collectTexts(app.el("content"))).toContain("User Three");
+    expect(collectTexts(app.el("content"))).not.toContain("User Two");
   });
 });
