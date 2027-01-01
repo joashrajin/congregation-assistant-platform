@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -25,7 +26,7 @@ function weekdayLabel(weekday: number): string {
   return "Saturday";
 }
 
-export default async function WorkspaceFieldServicePage({ db }: PageProps) {
+export default async function WorkspaceFieldServicePage({ db, user }: PageProps) {
   const createArrState = useFormState(createWorkspaceFieldServiceArrangement);
   const deleteArrState = useFormState(deleteWorkspaceFieldServiceArrangement);
   const createVisitState = useFormState(createWorkspaceGroupVisit);
@@ -42,7 +43,7 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
     deleteVisitState.error?.message;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/field-service" user={user}>
       <h1>Field Service &amp; Group Visits</h1>
       <p className="lead">
         Maintain recurring meetings for field service, review upcoming date overrides, and schedule
@@ -256,6 +257,6 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../../components/AppShell";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { DataTable } from "../../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../../components/WorkspaceSubnav";
@@ -14,7 +15,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceHallCardsPage({ db }: PageProps) {
+export default async function WorkspaceHallCardsPage({ db, user }: PageProps) {
   const cardState = useFormState(createHallMaintenanceCard);
   const assignState = useFormState(createHallMaintenanceAssignment);
 
@@ -54,7 +55,7 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
   const defaultMonth = new Date().toISOString().slice(0, 7);
 
   return (
-    <>
+    <AppShell currentPath="/workspace/hall/cards" user={user}>
       <h1>Maintenance Cards &amp; Assignments</h1>
       <p className="lead">
         Create task cards and schedule monthly occurrences for your congregation or shared hall
@@ -218,6 +219,6 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
           />
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

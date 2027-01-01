@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { describe, expect, it } from "vitest";
 
+import { ariaCurrentPage, isShellNavItemActive } from "../sp/lib/nav-state";
+
 interface VNode {
   tag: string | symbol | ((props: Record<string, unknown>) => unknown);
   props: Record<string, unknown>;
@@ -60,7 +62,7 @@ function renderToHtml(node: unknown): string {
 async function loadLayout(platformMode: boolean): Promise<
   (props: { children?: unknown; user?: { role?: string } | null }) => unknown
 > {
-  const fullPath = resolve(process.cwd(), "sp/app/layout.tsx");
+  const fullPath = resolve(process.cwd(), "sp/components/AppShell.tsx");
   const source = readFileSync(fullPath, "utf8");
   const transformed = await transformWithOxc(source, fullPath, {
     jsx: { runtime: "classic", pragma: "__h", pragmaFrag: "__Fragment" },
@@ -69,24 +71,40 @@ async function loadLayout(platformMode: boolean): Promise<
     .replace(/import\s+[\s\S]*?from\s+["'][^"']+["'];?/g, "")
     .replace(/import\s+["'][^"']+["'];?/g, "")
     .replace(/export\s+const\s+/g, "const ")
-    .replace("export default function Layout", "function Layout");
+    .replace("export function AppShell", "function AppShell");
 
   const Link = (props: Record<string, unknown>) =>
-    h("a", { href: props.href, className: props.className }, props.children);
-  const isPlatformMode = () => platformMode;
+    h(
+      "a",
+      {
+        href: props.href,
+        className: props.className,
+        "aria-current": props["aria-current"],
+      },
+      props.children,
+    );
+  const getAppMode = () => (platformMode ? "platform" : "congregation");
 
   const factory = new Function(
     "__h",
     "__Fragment",
     "Link",
-    "isPlatformMode",
-    `${body}\nreturn Layout;`,
+    "getAppMode",
+    "ariaCurrentPage",
+    "isShellNavItemActive",
+    `${body}\nreturn AppShell;`,
   );
 
-  return factory(h, FRAGMENT, Link, isPlatformMode) as (props: {
-    children?: unknown;
-    user?: { role?: string } | null;
-  }) => unknown;
+  const AppShell = factory(
+    h,
+    FRAGMENT,
+    Link,
+    getAppMode,
+    ariaCurrentPage,
+    isShellNavItemActive,
+  ) as (props: { currentPath: string; children?: unknown; user?: { role?: string } | null }) => unknown;
+
+  return (props) => AppShell({ currentPath: "/", ...props });
 }
 
 describe("Root Layout skip link and main landmark", () => {

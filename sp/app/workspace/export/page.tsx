@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { exportMigrationBundle } from "../../../workspace-actions";
@@ -10,11 +11,11 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function WorkspaceExportPage(_props: PageProps) {
+export default function WorkspaceExportPage({ user }: PageProps) {
   const exportState = useFormState(exportMigrationBundle);
 
   return (
-    <>
+    <AppShell currentPath="/workspace/export" user={user}>
       <h1>Export congregation backup</h1>
       <p className="lead">
         Generate an encrypted <code>clm-migration-v1</code> envelope (HKDF-SHA256 + AES-256-GCM)
@@ -88,6 +89,6 @@ export default function WorkspaceExportPage(_props: PageProps) {
           </div>
         </section>
       )}
-    </>
+    </AppShell>
   );
 }

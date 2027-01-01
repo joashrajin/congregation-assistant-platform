@@ -79,6 +79,7 @@ async function loadAppPage(): Promise<() => unknown> {
     .replace(/export\s+const\s+/g, "const ")
     .replace("export default function MobileWebAppShellPage", "function MobileWebAppShellPage");
 
+  const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
   const Link = (props: Record<string, unknown>) =>
     h(
       "a",
@@ -93,11 +94,13 @@ async function loadAppPage(): Promise<() => unknown> {
   const factory = new Function(
     "__h",
     "__Fragment",
+    "AppShell",
     "Link",
     `${body}\nreturn MobileWebAppShellPage;`,
   );
 
-  return factory(h, FRAGMENT, Link) as () => unknown;
+  const Page = factory(h, FRAGMENT, AppShell, Link) as (props: Record<string, unknown>) => unknown;
+  return () => Page({});
 }
 
 describe("MobileWebAppShellPage (/app)", () => {

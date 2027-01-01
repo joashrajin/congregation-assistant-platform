@@ -1,3 +1,4 @@
+import { AppShell } from "../../../../components/AppShell";
 import { Link, type PageProps } from "spacepress/app";
 import {
   csvDataUri,
@@ -12,7 +13,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function PrintPublicTalksPage({ db }: PageProps) {
+export default async function PrintPublicTalksPage({ db, user }: PageProps) {
   const [settingsRows, talks, awayTalks] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.public_talks.list({
@@ -31,7 +32,7 @@ export default async function PrintPublicTalksPage({ db }: PageProps) {
   const downloadHref = csvDataUri(tableData.csv);
 
   return (
-    <>
+    <AppShell currentPath="/workspace/prints/public-talks" user={user}>
       <div className="print-toolbar no-print">
         <Link className="pill-link" href="/workspace/prints">
           ← Printable sheets
@@ -79,6 +80,6 @@ export default async function PrintPublicTalksPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

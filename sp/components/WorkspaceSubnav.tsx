@@ -1,4 +1,5 @@
 import { Link } from "spacepress/app";
+import { ariaCurrentPage, isNavPathActive } from "../lib/nav-state";
 
 export type WorkspaceSection =
   | "people"
@@ -20,65 +21,164 @@ export type WorkspaceSection =
   | "import"
   | "export";
 
-function pillClass(section: WorkspaceSection, active: WorkspaceSection): string {
-  return section === active ? "pill-link pill-link-active" : "pill-link";
+const WORKSPACE_SECTION_PATHS: Record<WorkspaceSection, string> = {
+  people: "/workspace",
+  schedule: "/workspace/schedule",
+  "schedule-import": "/workspace/schedule/import",
+  talks: "/workspace/talks",
+  territories: "/workspace/territories",
+  pioneers: "/workspace/pioneers",
+  "field-service": "/workspace/field-service",
+  witnessing: "/workspace/witnessing",
+  notices: "/workspace/notices",
+  requests: "/workspace/requests",
+  care: "/workspace/care",
+  attendance: "/workspace/attendance",
+  reports: "/workspace/reports",
+  prints: "/workspace/prints",
+  devices: "/workspace/devices",
+  hall: "/workspace/hall",
+  import: "/workspace/import",
+  export: "/workspace/export",
+};
+
+function pillClass(activePath: string, href: string): string {
+  return isNavPathActive(activePath, href) ? "pill-link pill-link-active" : "pill-link";
+}
+
+function pillCurrent(activePath: string, href: string): "page" | undefined {
+  return ariaCurrentPage(isNavPathActive(activePath, href));
 }
 
 export function WorkspaceSubnav({ active }: { active: WorkspaceSection }) {
+  const activePath = WORKSPACE_SECTION_PATHS[active];
+
   return (
     <nav className="subnav-pills no-print" aria-label="Workspace sections">
-      <Link className={pillClass("people", active)} href="/workspace">
+      <Link
+        className={pillClass(activePath, "/workspace")}
+        href="/workspace"
+        aria-current={pillCurrent(activePath, "/workspace")}
+      >
         People &amp; settings
       </Link>
-      <Link className={pillClass("schedule", active)} href="/workspace/schedule">
+      <Link
+        className={pillClass(activePath, "/workspace/schedule")}
+        href="/workspace/schedule"
+        aria-current={pillCurrent(activePath, "/workspace/schedule")}
+      >
         Schedule
       </Link>
-      <Link className={pillClass("schedule-import", active)} href="/workspace/schedule/import">
+      <Link
+        className={pillClass(activePath, "/workspace/schedule/import")}
+        href="/workspace/schedule/import"
+        aria-current={pillCurrent(activePath, "/workspace/schedule/import")}
+      >
         Schedule import
       </Link>
-      <Link className={pillClass("talks", active)} href="/workspace/talks">
+      <Link
+        className={pillClass(activePath, "/workspace/talks")}
+        href="/workspace/talks"
+        aria-current={pillCurrent(activePath, "/workspace/talks")}
+      >
         Talks
       </Link>
-      <Link className={pillClass("territories", active)} href="/workspace/territories">
+      <Link
+        className={pillClass(activePath, "/workspace/territories")}
+        href="/workspace/territories"
+        aria-current={pillCurrent(activePath, "/workspace/territories")}
+      >
         Territories
       </Link>
-      <Link className={pillClass("pioneers", active)} href="/workspace/pioneers">
+      <Link
+        className={pillClass(activePath, "/workspace/pioneers")}
+        href="/workspace/pioneers"
+        aria-current={pillCurrent(activePath, "/workspace/pioneers")}
+      >
         Pioneers
       </Link>
-      <Link className={pillClass("field-service", active)} href="/workspace/field-service">
+      <Link
+        className={pillClass(activePath, "/workspace/field-service")}
+        href="/workspace/field-service"
+        aria-current={pillCurrent(activePath, "/workspace/field-service")}
+      >
         Field service
       </Link>
-      <Link className={pillClass("witnessing", active)} href="/workspace/witnessing">
+      <Link
+        className={pillClass(activePath, "/workspace/witnessing")}
+        href="/workspace/witnessing"
+        aria-current={pillCurrent(activePath, "/workspace/witnessing")}
+      >
         Witnessing
       </Link>
-      <Link className={pillClass("notices", active)} href="/workspace/notices">
+      <Link
+        className={pillClass(activePath, "/workspace/notices")}
+        href="/workspace/notices"
+        aria-current={pillCurrent(activePath, "/workspace/notices")}
+      >
         Notices &amp; events
       </Link>
-      <Link className={pillClass("requests", active)} href="/workspace/requests">
+      <Link
+        className={pillClass(activePath, "/workspace/requests")}
+        href="/workspace/requests"
+        aria-current={pillCurrent(activePath, "/workspace/requests")}
+      >
         Requests
       </Link>
-      <Link className={pillClass("care", active)} href="/workspace/care">
+      <Link
+        className={pillClass(activePath, "/workspace/care")}
+        href="/workspace/care"
+        aria-current={pillCurrent(activePath, "/workspace/care")}
+      >
         Care &amp; emergency
       </Link>
-      <Link className={pillClass("attendance", active)} href="/workspace/attendance">
+      <Link
+        className={pillClass(activePath, "/workspace/attendance")}
+        href="/workspace/attendance"
+        aria-current={pillCurrent(activePath, "/workspace/attendance")}
+      >
         Attendance
       </Link>
-      <Link className={pillClass("reports", active)} href="/workspace/reports">
+      <Link
+        className={pillClass(activePath, "/workspace/reports")}
+        href="/workspace/reports"
+        aria-current={pillCurrent(activePath, "/workspace/reports")}
+      >
         Reports
       </Link>
-      <Link className={pillClass("prints", active)} href="/workspace/prints">
+      <Link
+        className={pillClass(activePath, "/workspace/prints")}
+        href="/workspace/prints"
+        aria-current={pillCurrent(activePath, "/workspace/prints")}
+      >
         Print sheets
       </Link>
-      <Link className={pillClass("devices", active)} href="/workspace/devices">
+      <Link
+        className={pillClass(activePath, "/workspace/devices")}
+        href="/workspace/devices"
+        aria-current={pillCurrent(activePath, "/workspace/devices")}
+      >
         Mobile devices
       </Link>
-      <Link className={pillClass("hall", active)} href="/workspace/hall">
+      <Link
+        className={pillClass(activePath, "/workspace/hall")}
+        href="/workspace/hall"
+        aria-current={pillCurrent(activePath, "/workspace/hall")}
+      >
         Shared hall
       </Link>
-      <Link className={pillClass("import", active)} href="/workspace/import">
+      <Link
+        className={pillClass(activePath, "/workspace/import")}
+        href="/workspace/import"
+        aria-current={pillCurrent(activePath, "/workspace/import")}
+      >
         Import
       </Link>
-      <Link className={pillClass("export", active)} href="/workspace/export">
+      <Link
+        className={pillClass(activePath, "/workspace/export")}
+        href="/workspace/export"
+        aria-current={pillCurrent(activePath, "/workspace/export")}
+      >
         Export
       </Link>
     </nav>

@@ -1,5 +1,6 @@
-import { notFound, useFormState } from "spacepress/app";
+import { notFound, useFormState, type PageProps } from "spacepress/app";
 import { submitApplication } from "../../actions";
+import { AppShell } from "../../components/AppShell";
 import { FieldError } from "../../components/FieldError";
 import { isPlatformMode } from "../../lib/app-mode";
 import { bindFieldA11y } from "../../lib/form-fields";
@@ -11,7 +12,7 @@ export const metadata = {
     "Submit a Coordinator or Secretary request for an isolated Congregation Assistant workspace.",
 };
 
-export default function ApplyPage() {
+export default function ApplyPage(props: PageProps) {
   if (!isPlatformMode()) {
     notFound();
   }
@@ -85,7 +86,7 @@ export default function ApplyPage() {
     v.agreementAccepted === "yes";
 
   return (
-    <>
+    <AppShell currentPath="/apply" user={props ? props.user : null}>
       <h1>Apply for a congregation workspace</h1>
       <p className="lead">
         Complete this form as the Coordinator or Secretary of your congregation. After submitting,
@@ -327,6 +328,6 @@ export default function ApplyPage() {
           </button>
         </div>
       </form>
-    </>
+    </AppShell>
   );
 }

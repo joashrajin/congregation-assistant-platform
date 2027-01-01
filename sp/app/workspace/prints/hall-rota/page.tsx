@@ -1,3 +1,4 @@
+import { AppShell } from "../../../../components/AppShell";
 import { Link, type PageProps } from "spacepress/app";
 import {
   csvDataUri,
@@ -12,7 +13,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function PrintHallRotaPage({ db }: PageProps) {
+export default async function PrintHallRotaPage({ db, user }: PageProps) {
   const [settingsRows, peers, duties] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.hall_bridge_peers.list({
@@ -45,7 +46,7 @@ export default async function PrintHallRotaPage({ db }: PageProps) {
   const downloadHref = csvDataUri(tableData.csv);
 
   return (
-    <>
+    <AppShell currentPath="/workspace/prints/hall-rota" user={user}>
       <div className="print-toolbar no-print">
         <Link className="pill-link" href="/workspace/prints">
           ← Printable sheets
@@ -92,6 +93,6 @@ export default async function PrintHallRotaPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { scopedFieldId } from "../../../lib/form-fields";
 import { f } from "spacepress";
@@ -26,6 +27,7 @@ export const search = {
 export default async function WorkspaceAttendancePage({
   db,
   search: query,
+  user,
 }: PageProps<"workspace/attendance", { month?: string; year?: string }>) {
   const saveState = useFormState(saveWorkspaceAttendance);
   const memorialState = useFormState(saveWorkspaceMemorial);
@@ -85,7 +87,7 @@ export default async function WorkspaceAttendancePage({
   const nextYear = month === 12 ? year + 1 : year;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/attendance" user={user}>
       <h1>Meeting Attendance</h1>
       <p className="lead">
         Enter in-person and online counts for each meeting. Totals automatically feed the{" "}
@@ -270,6 +272,6 @@ export default async function WorkspaceAttendancePage({
           </button>
         </form>
       </section>
-    </>
+    </AppShell>
   );
 }

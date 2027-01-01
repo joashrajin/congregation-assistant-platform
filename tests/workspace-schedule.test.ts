@@ -130,6 +130,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
   const factory = new Function(
     "__h",
     "__Fragment",
+    "AppShell",
     "f",
     "Link",
     "useFormState",
@@ -147,6 +148,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
       optional: () => ({ kind: "text", optional: true }),
     }),
   };
+  const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
   const Link = (props: Record<string, unknown>) => h("a", props, props.children);
   const WorkspaceSubnav = (props: Record<string, unknown>) =>
     h("nav", { className: "subnav-pills", "data-active": props.active });
@@ -156,6 +158,7 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
   return factory(
     h,
     FRAGMENT,
+    AppShell,
     f,
     Link,
     useFormState,

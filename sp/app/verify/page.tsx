@@ -1,6 +1,7 @@
 import { f } from "spacepress";
 import { Link, notFound, useFormState, type PageProps } from "spacepress/app";
 import { verifyApplicationEmail } from "../../actions";
+import { AppShell } from "../../components/AppShell";
 import { FieldError } from "../../components/FieldError";
 import { isPlatformMode } from "../../lib/app-mode";
 import { bindFieldA11y } from "../../lib/form-fields";
@@ -15,7 +16,10 @@ export const search = {
   token: f.text().optional(),
 };
 
-export default function VerifyPage({ search: query }: PageProps<"verify", { token?: string }>) {
+export default function VerifyPage({
+  search: query,
+  user,
+}: PageProps<"verify", { token?: string }>) {
   if (!isPlatformMode()) {
     notFound();
   }
@@ -26,7 +30,7 @@ export default function VerifyPage({ search: query }: PageProps<"verify", { toke
   const tokenField = bindFieldA11y("token", errorFields ? errorFields.token : undefined, "hint-token");
 
   return (
-    <>
+    <AppShell currentPath="/verify" user={user}>
       <h1>Verify application email</h1>
       <p className="lead">
         Select <strong>Confirm verification</strong> below to verify your email address and move
@@ -96,6 +100,6 @@ export default function VerifyPage({ search: query }: PageProps<"verify", { toke
           </div>
         </form>
       )}
-    </>
+    </AppShell>
   );
 }

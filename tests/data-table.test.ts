@@ -112,8 +112,10 @@ async function loadPage(
     .replace(/export\s+const\s+\w+\s*=[\s\S]*?;\n/g, "")
     .replace(/export\s+default\s+async\s+function\s+(\w+)/, "async function PageComponent");
 
-  const names = Object.keys(bindings);
-  const values = Object.values(bindings);
+  const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
+  const allBindings = { AppShell, ...bindings };
+  const names = Object.keys(allBindings);
+  const values = Object.values(allBindings);
   const factory = new Function(
     "__h",
     "__Fragment",

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -15,7 +16,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceRequestsPage({ db }: PageProps) {
+export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
   const proposalState = useFormState(decideNoticeProposal);
   const noticeState = useFormState(markAssignmentNoticeHandled);
   const awayState = useFormState(removeAwayDate);
@@ -35,7 +36,7 @@ export default async function WorkspaceRequestsPage({ db }: PageProps) {
     "";
 
   return (
-    <>
+    <AppShell currentPath="/workspace/requests" user={user}>
       <h1>Requests &amp; Proposals</h1>
       <p className="lead">
         Approve or decline notice proposals, clear open assignment notices, and manage upcoming
@@ -202,6 +203,6 @@ export default async function WorkspaceRequestsPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

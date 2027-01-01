@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -22,7 +23,7 @@ function statusLabel(status: string): string {
   return "None";
 }
 
-export default async function WorkspacePioneersPage({ db }: PageProps) {
+export default async function WorkspacePioneersPage({ db, user }: PageProps) {
   const statusState = useFormState(setWorkspacePioneerStatus);
   const appState = useFormState(decideWorkspaceAuxiliaryApplication);
 
@@ -55,7 +56,7 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
   const errorMessage = statusState.error?.message ?? appState.error?.message;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/pioneers" user={user}>
       <h1>Pioneers &amp; Auxiliary Applications</h1>
       <p className="lead">
         Review pending auxiliary pioneer applications and update publisher pioneer statuses.
@@ -191,6 +192,6 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { Link, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 
@@ -42,9 +43,9 @@ const PRINT_SHEETS = [
   },
 ] as const;
 
-export default function WorkspacePrintsIndexPage(_props: PageProps) {
+export default function WorkspacePrintsIndexPage({ user }: PageProps) {
   return (
-    <>
+    <AppShell currentPath="/workspace/prints" user={user}>
       <h1>Printable sheets</h1>
       <p className="lead">
         Clean, print-ready sheets for notice boards and binder records. Use your browser&apos;s Print
@@ -64,6 +65,6 @@ export default function WorkspacePrintsIndexPage(_props: PageProps) {
           </article>
         ))}
       </div>
-    </>
+    </AppShell>
   );
 }

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -28,7 +29,7 @@ function formatElders(one: string | null | undefined, two: string | null | undef
   return b;
 }
 
-export default async function WorkspaceCarePage({ db }: PageProps) {
+export default async function WorkspaceCarePage({ db, user }: PageProps) {
   const createCallState = useFormState(createShepherdingCall);
   const deleteCallState = useFormState(deleteShepherdingCall);
   const resolveState = useFormState(resolveEmergencyDeletionRequest);
@@ -63,7 +64,7 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
     "";
 
   return (
-    <>
+    <AppShell currentPath="/workspace/care" user={user}>
       <h1>Care &amp; Emergency</h1>
       <p className="lead">
         Shepherding notes and emergency contact records are envelope-encrypted at rest with{" "}
@@ -323,6 +324,6 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

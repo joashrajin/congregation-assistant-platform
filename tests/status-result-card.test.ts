@@ -133,6 +133,7 @@ async function loadStatusResultCard(): Promise<StatusResultCardComponent> {
   return factory(h, FRAGMENT) as StatusResultCardComponent;
 }
 
+const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
 const Link = (props: Record<string, unknown>) => h("a", props, props.children);
 const WorkspaceSubnav = (props: Record<string, unknown>) =>
   h("nav", { className: "subnav-pills", "data-active": props.active });
@@ -173,6 +174,7 @@ async function loadDevicesPage(StatusResultCard: StatusResultCardComponent) {
   const factory = new Function(
     "__h",
     "__Fragment",
+    "AppShell",
     "StatusResultCard",
     "WorkspaceSubnav",
     "Link",
@@ -189,6 +191,7 @@ async function loadDevicesPage(StatusResultCard: StatusResultCardComponent) {
   return factory(
     h,
     FRAGMENT,
+    AppShell,
     StatusResultCard,
     WorkspaceSubnav,
     Link,
@@ -220,6 +223,7 @@ async function loadImportPage(StatusResultCard: StatusResultCardComponent) {
   const factory = new Function(
     "__h",
     "__Fragment",
+    "AppShell",
     "StatusResultCard",
     "WorkspaceSubnav",
     "Link",
@@ -233,6 +237,7 @@ async function loadImportPage(StatusResultCard: StatusResultCardComponent) {
   return factory(
     h,
     FRAGMENT,
+    AppShell,
     StatusResultCard,
     WorkspaceSubnav,
     Link,
@@ -258,6 +263,7 @@ async function loadHallPage(StatusResultCard: StatusResultCardComponent) {
   const factory = new Function(
     "__h",
     "__Fragment",
+    "AppShell",
     "StatusResultCard",
     "WorkspaceSubnav",
     "Link",
@@ -277,6 +283,7 @@ async function loadHallPage(StatusResultCard: StatusResultCardComponent) {
   return factory(
     h,
     FRAGMENT,
+    AppShell,
     StatusResultCard,
     WorkspaceSubnav,
     Link,

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../../components/AppShell";
 import { f } from "spacepress";
 import { Link, type PageProps } from "spacepress/app";
 import { indexParticipantsById } from "../../../../lib/participant-lookup";
@@ -21,6 +22,7 @@ export const search = {
 export default async function PrintSchedulePage({
   db,
   search: query,
+  user,
 }: PageProps<"workspace/prints/schedule", { month?: string }>) {
   const monthFilter = (query?.month ?? "").trim();
   const hasValidMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(monthFilter);
@@ -65,7 +67,7 @@ export default async function PrintSchedulePage({
   const downloadHref = csvDataUri(tableData.csv);
 
   return (
-    <>
+    <AppShell currentPath="/workspace/prints/schedule" user={user}>
       <div className="print-toolbar no-print">
         <Link className="pill-link" href="/workspace/prints">
           ← Printable sheets
@@ -113,6 +115,6 @@ export default async function PrintSchedulePage({
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

@@ -1,4 +1,5 @@
 import { notFound, useFormState, type PageProps } from "spacepress/app";
+import { AppShell } from "../../../components/AppShell";
 import {
   recordCongregationProvisioning,
   resendApplicationVerification,
@@ -15,7 +16,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function AdminApplicationsPage({ db }: PageProps) {
+export default async function AdminApplicationsPage({ db, user }: PageProps) {
   if (!isPlatformMode()) {
     notFound();
   }
@@ -52,7 +53,7 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
     cryptoHealth.roundTripVerified;
 
   return (
-    <>
+    <AppShell currentPath="/admin/applications" user={user}>
       <h1>Operator review queue</h1>
       <p className="lead">
         Approve verified congregation requests, resend verification emails, and record Space
@@ -394,6 +395,6 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

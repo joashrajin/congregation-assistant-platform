@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { DataTable } from "../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { useFormState, type PageProps } from "spacepress/app";
@@ -18,7 +19,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceNoticesPage({ db }: PageProps) {
+export default async function WorkspaceNoticesPage({ db, user }: PageProps) {
   const noticeState = useFormState(postWorkspaceNotice);
   const pinState = useFormState(toggleWorkspaceNoticePin);
   const offState = useFormState(turnOffWorkspaceNotice);
@@ -33,7 +34,7 @@ export default async function WorkspaceNoticesPage({ db }: PageProps) {
   const activeNotices = notices.filter((n) => !n.turnedOffAt);
 
   return (
-    <>
+    <AppShell currentPath="/workspace/notices" user={user}>
       <h1>Notices &amp; Special Events</h1>
       <p className="lead">
         Announcements and upcoming events publish directly to connected Android and iPhone/iPad apps.
@@ -253,6 +254,6 @@ export default async function WorkspaceNoticesPage({ db }: PageProps) {
           />
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

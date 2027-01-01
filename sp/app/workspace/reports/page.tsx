@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -29,6 +30,7 @@ export const search = {
 export default async function WorkspaceReportsPage({
   db,
   search: query,
+  user,
 }: PageProps<"workspace/reports", { month?: string; year?: string }>) {
   const saveState = useFormState(saveWorkspaceServiceReport);
   const sendState = useFormState(markBranchReportSent);
@@ -72,7 +74,7 @@ export default async function WorkspaceReportsPage({
   const nextYear = month === 12 ? year + 1 : year;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/reports" user={user}>
       <h1>Field Service Reports</h1>
       <p className="lead">
         Track monthly publisher reports, record entries from the Secretary&apos;s phone, and mark
@@ -266,6 +268,6 @@ export default async function WorkspaceReportsPage({
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

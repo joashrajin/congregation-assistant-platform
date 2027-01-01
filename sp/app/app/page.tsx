@@ -1,4 +1,5 @@
-import { Link } from "spacepress/app";
+import { Link, type PageProps } from "spacepress/app";
+import { AppShell } from "../../components/AppShell";
 
 export const access = "anyone";
 
@@ -8,9 +9,10 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function MobileWebAppShellPage() {
+export default function MobileWebAppShellPage({ user }: PageProps) {
   return (
-    <div style={{ maxWidth: "480px", margin: "0 auto" }}>
+    <AppShell currentPath="/app" user={user}>
+      <div style={{ maxWidth: "480px", margin: "0 auto" }}>
       <header style={{ marginBottom: "1rem" }}>
         <p className="eyebrow-note" style={{ marginBottom: "0.25rem" }}>
           Congregation Assistant
@@ -91,6 +93,7 @@ export default function MobileWebAppShellPage() {
           Hall
         </Link>
       </nav>
-    </div>
+      </div>
+    </AppShell>
   );
 }

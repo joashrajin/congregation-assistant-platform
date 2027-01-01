@@ -1,3 +1,4 @@
+import { AppShell } from "../../../components/AppShell";
 import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
@@ -20,7 +21,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function WorkspaceDevicesPage({ db }: PageProps) {
+export default async function WorkspaceDevicesPage({ db, user }: PageProps) {
   const pairState = useFormState(createMobilePairingCode);
   const revokeGrantState = useFormState(revokePairingCode);
   const revokeDeviceState = useFormState(revokeMobileDevice);
@@ -37,7 +38,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
   const mobileServerUrl = `${String(home_url("")).replace(/\/+$/, "")}/clm-mobile/v1`;
 
   return (
-    <>
+    <AppShell currentPath="/workspace/devices" user={user}>
       <h1>Mobile devices</h1>
       <p className="lead">
         Pair your existing Android or iPhone/iPad Congregation Assistant app straight to this
@@ -211,6 +212,6 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }

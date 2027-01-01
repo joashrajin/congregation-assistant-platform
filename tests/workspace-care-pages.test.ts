@@ -281,6 +281,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
   const factory = new Function(
     "__h",
     "__Fragment",
+    "AppShell",
     "Link",
     "useFormState",
     "WorkspaceSubnav",
@@ -305,6 +306,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
   return factory(
     h,
     FRAGMENT,
+    (props: Record<string, unknown>) => h(FRAGMENT, null, props.children),
     (props: Record<string, unknown>) => h("a", { href: props.href }, props.children),
     (action: unknown) =>
       formStates.get(action) ?? { pending: false, error: null, result: null, values: {} },

@@ -1,3 +1,4 @@
+import { AppShell } from "../../../../components/AppShell";
 import { Link, type PageProps } from "spacepress/app";
 import {
   csvDataUri,
@@ -12,7 +13,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function PrintFieldServicePage({ db }: PageProps) {
+export default async function PrintFieldServicePage({ db, user }: PageProps) {
   const [settingsRows, arrangements, visits] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.field_service_arrangements.list({
@@ -31,7 +32,7 @@ export default async function PrintFieldServicePage({ db }: PageProps) {
   const downloadHref = csvDataUri(tableData.csv);
 
   return (
-    <>
+    <AppShell currentPath="/workspace/prints/field-service" user={user}>
       <div className="print-toolbar no-print">
         <Link className="pill-link" href="/workspace/prints">
           ← Printable sheets
@@ -79,6 +80,6 @@ export default async function PrintFieldServicePage({ db }: PageProps) {
           </div>
         )}
       </section>
-    </>
+    </AppShell>
   );
 }
