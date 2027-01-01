@@ -1,4 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import { canManageDeviceRow } from "../../../../lib/mobile-admin-pairing";
 import {
   formatMobileDateTime,
   parseMobileDateTimeMs,
@@ -41,6 +42,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   for (let i = 0; i < deviceRows.length; i += 1) {
     const row = deviceRows[i];
     if (!row) continue;
+    if (!canManageDeviceRow(row, device)) continue;
 
     const refreshExpMs = parseMobileDateTimeMs(row.refreshExpiresAt);
     let connectionStatus: "connected" | "inactive" | "expired" | "revoked" = "connected";
