@@ -213,8 +213,8 @@ async function loadImportPage(StatusResultCard: StatusResultCardComponent) {
     .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
     .replace(/export\s+const\s+/g, "const ")
     .replace(
-      /export\s+default\s+(async\s+)?function\s+WorkspaceImportPage/,
-      "$1function WorkspaceImportPage",
+      /export\s+default\s+async\s+function\s+WorkspaceImportPage/,
+      "async function WorkspaceImportPage",
     );
 
   const factory = new Function(

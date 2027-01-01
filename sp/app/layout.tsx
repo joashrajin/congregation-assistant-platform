@@ -85,7 +85,7 @@ export default function Layout({ children, user }: LayoutProps) {
           </nav>
         </div>
       </header>
-      <main id="main-content">
+      <main id="main-content" tabIndex={-1}>
         <div className="container">{children}</div>
       </main>
       <footer className="site-footer">
