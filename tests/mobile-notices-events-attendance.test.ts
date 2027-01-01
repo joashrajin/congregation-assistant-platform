@@ -11,8 +11,21 @@ import {
   computeNoticeBoardVersion,
 } from "../sp/lib/mobile-notices";
 import {
+  CLOSING_SONG_MAX,
+  CO_NAME_MAX_CHARS,
+  LABEL_MAX_CHARS,
+  NOTES_MAX_CHARS,
+  TALK_TITLE_MAX_CHARS,
+  buildSpecialEventWritePayload,
+  canManageSpecialEvents,
+  checkCircuitVisitConflict,
   filterOverviewEvents,
   filterPublicEventsForRange,
+  isCircuitVisitSpanValid,
+  normalizeSpecialEventCancellations,
+  parseSpecialEventOptionalFields,
+  readOptionalSong,
+  readOptionalText,
 } from "../sp/lib/mobile-special-events";
 import { GET as getMessages, POST as postMessages } from "../sp/app/clm-mobile/v1/messages/route";
 import { GET as getMessagesVersion } from "../sp/app/clm-mobile/v1/messages/version/route";
@@ -868,5 +881,279 @@ describe("notices, special events, and attendance mobile routes", () => {
     const sy = buildServiceYearAttendance(2027, [], "2026-11-15");
     expect(sy.months.length).toBe(12);
     expect(sy.currentServiceYear).toBe(2027);
+  });
+
+  it("validates shared special event validation, conflict, payload, and role helpers", async () => {
+    // Field limit constants
+    expect(LABEL_MAX_CHARS).toBe(190);
+    expect(NOTES_MAX_CHARS).toBe(2000);
+    expect(CO_NAME_MAX_CHARS).toBe(190);
+    expect(TALK_TITLE_MAX_CHARS).toBe(500);
+    expect(CLOSING_SONG_MAX).toBe(999);
+
+    // Coordinator authorization guard
+    expect(canManageSpecialEvents("admin", "coordinator")).toBe(true);
+    expect(canManageSpecialEvents("participant", "coordinator")).toBe(false);
+    expect(canManageSpecialEvents("admin", "elder")).toBe(false);
+    expect(canManageSpecialEvents("participant", "publisher")).toBe(false);
+
+    // Optional text and song parsers: create defaults vs update fallbacks & null clearing
+    expect(readOptionalText({}, "notes", NOTES_MAX_CHARS)).toEqual({ ok: true, value: null });
+    expect(readOptionalText({}, "notes", NOTES_MAX_CHARS, "Existing note")).toEqual({
+      ok: true,
+      value: "Existing note",
+    });
+    expect(readOptionalText({ notes: null }, "notes", NOTES_MAX_CHARS, "Existing note")).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(readOptionalText({ notes: "   " }, "notes", NOTES_MAX_CHARS, "Existing note")).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(readOptionalText({ notes: "  Trimmed  " }, "notes", NOTES_MAX_CHARS)).toEqual({
+      ok: true,
+      value: "Trimmed",
+    });
+    expect(readOptionalText({ notes: 42 }, "notes", NOTES_MAX_CHARS)).toEqual({
+      ok: false,
+      value: null,
+    });
+    expect(readOptionalText({ notes: "x".repeat(NOTES_MAX_CHARS + 1) }, "notes", NOTES_MAX_CHARS)).toEqual({
+      ok: false,
+      value: null,
+    });
+
+    expect(readOptionalSong({}, "closingSongNumber")).toEqual({ ok: true, value: null });
+    expect(readOptionalSong({}, "closingSongNumber", 88)).toEqual({ ok: true, value: 88 });
+    expect(readOptionalSong({ closingSongNumber: null }, "closingSongNumber", 88)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(readOptionalSong({ closingSongNumber: 120 }, "closingSongNumber")).toEqual({
+      ok: true,
+      value: 120,
+    });
+    expect(readOptionalSong({ closingSongNumber: 0 }, "closingSongNumber")).toEqual({
+      ok: false,
+      value: null,
+    });
+    expect(readOptionalSong({ closingSongNumber: CLOSING_SONG_MAX + 1 }, "closingSongNumber")).toEqual({
+      ok: false,
+      value: null,
+    });
+    expect(readOptionalSong({ closingSongNumber: 12.5 }, "closingSongNumber")).toEqual({
+      ok: false,
+      value: null,
+    });
+
+    // Combined optional fields parser: create defaults & update fallbacks
+    const createdFields = parseSpecialEventOptionalFields({
+      notes: "  Hospitality  ",
+      circuitOverseerName: "Br. Smith",
+      closingSongNumber: 55,
+    });
+    expect(createdFields).toEqual({
+      ok: true,
+      fields: {
+        notes: "Hospitality",
+        circuitOverseerName: "Br. Smith",
+        serviceTalkTitle: null,
+        closingSongNumber: 55,
+        publicTalkTitle: null,
+        concludingTalkTitle: null,
+        weekendClosingSongNumber: null,
+      },
+    });
+
+    const existingFields = {
+      notes: "Keep note",
+      circuitOverseerName: "Br. Existing",
+      serviceTalkTitle: "Old Service Talk",
+      closingSongNumber: 40,
+      publicTalkTitle: "Old Public Talk",
+      concludingTalkTitle: "Old Concluding",
+      weekendClosingSongNumber: 90,
+    };
+    const updatedFields = parseSpecialEventOptionalFields(
+      { notes: null, closingSongNumber: null, serviceTalkTitle: "New Service Talk" },
+      existingFields,
+    );
+    expect(updatedFields).toEqual({
+      ok: true,
+      fields: {
+        notes: null,
+        circuitOverseerName: "Br. Existing",
+        serviceTalkTitle: "New Service Talk",
+        closingSongNumber: null,
+        publicTalkTitle: "Old Public Talk",
+        concludingTalkTitle: "Old Concluding",
+        weekendClosingSongNumber: 90,
+      },
+    });
+    expect(parseSpecialEventOptionalFields({ weekendClosingSongNumber: "not-a-number" }).ok).toBe(false);
+
+    // Cancellation normalization: create defaults vs update fallbacks vs circuit-visit override
+    expect(normalizeSpecialEventCancellations("assembly", {})).toEqual({
+      cancelsMidweek: true,
+      cancelsWeekend: true,
+    });
+    expect(normalizeSpecialEventCancellations("convention", { cancelsMidweek: false })).toEqual({
+      cancelsMidweek: false,
+      cancelsWeekend: true,
+    });
+    expect(normalizeSpecialEventCancellations("memorial", {})).toEqual({
+      cancelsMidweek: false,
+      cancelsWeekend: false,
+    });
+    expect(
+      normalizeSpecialEventCancellations("circuit-visit", {
+        cancelsMidweek: true,
+        cancelsWeekend: true,
+      }),
+    ).toEqual({
+      cancelsMidweek: false,
+      cancelsWeekend: false,
+    });
+    expect(
+      normalizeSpecialEventCancellations("assembly", {}, { cancelsMidweek: false, cancelsWeekend: true }),
+    ).toEqual({
+      cancelsMidweek: false,
+      cancelsWeekend: true,
+    });
+    expect(
+      normalizeSpecialEventCancellations(
+        "circuit-visit",
+        {},
+        { cancelsMidweek: true, cancelsWeekend: true },
+      ),
+    ).toEqual({
+      cancelsMidweek: false,
+      cancelsWeekend: false,
+    });
+
+    // Circuit-visit span and overlap checks
+    expect(isCircuitVisitSpanValid("2027-02-02", "2027-02-08")).toBe(true);
+    expect(isCircuitVisitSpanValid("2027-02-02", "2027-02-09")).toBe(false);
+
+    const db = createMockDb({
+      special_events: [
+        {
+          id: 50,
+          eventUid: "ev_co_1",
+          eventType: "circuit-visit",
+          label: "CO Visit 1",
+          startDate: "2027-03-02",
+          endDate: "2027-03-07",
+          notes: null,
+          circuitOverseerName: null,
+          serviceTalkTitle: null,
+          closingSongNumber: null,
+          publicTalkTitle: null,
+          concludingTalkTitle: null,
+          weekendClosingSongNumber: null,
+          cancelsMidweek: false,
+          cancelsWeekend: false,
+          createdAt: "2027-01-01T00:00:00Z",
+          updatedAt: "2027-01-01T00:00:00Z",
+        },
+      ],
+    });
+
+    const nonCoCheck = await checkCircuitVisitConflict(
+      db as never,
+      "convention",
+      "2027-03-01",
+      "2027-03-15",
+    );
+    expect(nonCoCheck).toEqual({ ok: true });
+
+    const spanCheck = await checkCircuitVisitConflict(
+      db as never,
+      "circuit-visit",
+      "2027-04-01",
+      "2027-04-08",
+    );
+    expect(spanCheck).toEqual({
+      ok: false,
+      code: "circuit_visit_week_span",
+      message: "A circuit visit must fall within a single meeting week.",
+    });
+
+    const conflictCheck = await checkCircuitVisitConflict(
+      db as never,
+      "circuit-visit",
+      "2027-03-05",
+      "2027-03-08",
+    );
+    expect(conflictCheck).toEqual({
+      ok: false,
+      code: "circuit_visit_week_conflict",
+      message: "Another circuit visit is already scheduled for those dates.",
+    });
+
+    const selfExcludedCheck = await checkCircuitVisitConflict(
+      db as never,
+      "circuit-visit",
+      "2027-03-05",
+      "2027-03-08",
+      "ev_co_1",
+    );
+    expect(selfExcludedCheck).toEqual({ ok: true });
+
+    // Write payload assembly & null-stripping for non-circuit-visit events
+    const coPayload = buildSpecialEventWritePayload({
+      eventType: "circuit-visit",
+      label: "CO Visit",
+      startDate: "2027-05-04",
+      endDate: "2027-05-09",
+      optionalFields: existingFields,
+      cancelsMidweek: true,
+      cancelsWeekend: true,
+      updatedAt: "2027-01-02T00:00:00Z",
+    });
+    expect(coPayload).toEqual({
+      eventType: "circuit-visit",
+      label: "CO Visit",
+      startDate: "2027-05-04",
+      endDate: "2027-05-09",
+      notes: "Keep note",
+      circuitOverseerName: "Br. Existing",
+      serviceTalkTitle: "Old Service Talk",
+      closingSongNumber: 40,
+      publicTalkTitle: "Old Public Talk",
+      concludingTalkTitle: "Old Concluding",
+      weekendClosingSongNumber: 90,
+      cancelsMidweek: false,
+      cancelsWeekend: false,
+      updatedAt: "2027-01-02T00:00:00Z",
+    });
+
+    const strippedPayload = buildSpecialEventWritePayload({
+      eventType: "assembly",
+      label: "Circuit Assembly",
+      startDate: "2027-05-15",
+      endDate: "2027-05-15",
+      optionalFields: existingFields,
+      cancelsMidweek: false,
+      cancelsWeekend: true,
+      updatedAt: "2027-01-02T00:00:00Z",
+    });
+    expect(strippedPayload).toEqual({
+      eventType: "assembly",
+      label: "Circuit Assembly",
+      startDate: "2027-05-15",
+      endDate: "2027-05-15",
+      notes: "Keep note",
+      circuitOverseerName: null,
+      serviceTalkTitle: null,
+      closingSongNumber: null,
+      publicTalkTitle: null,
+      concludingTalkTitle: null,
+      weekendClosingSongNumber: null,
+      cancelsMidweek: false,
+      cancelsWeekend: true,
+      updatedAt: "2027-01-02T00:00:00Z",
+    });
   });
 });
