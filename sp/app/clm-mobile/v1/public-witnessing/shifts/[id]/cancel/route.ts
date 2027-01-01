@@ -1,6 +1,6 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { mobileError, mobileJson, requireMobileAuth } from "../../../../../../../lib/mobile-http";
-import { parseStringListJson } from "../../../../../../../lib/mobile-requests";
+import { migrateLegacyShiftBookings } from "../../../../../../../lib/witnessing-bookings";
 
 export const access = "anyone";
 
@@ -21,12 +21,21 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   if (!shift) {
     return mobileError(404, "not_found", "Witnessing shift not found.");
   }
-  const booked = parseStringListJson(shift.bookedJson).filter(
-    (uid) => uid !== device.participantUid,
-  );
-  await db.system.public_witnessing_shifts.update(shift.id, {
-    bookedJson: JSON.stringify(booked),
-    updatedAt: new Date().toISOString(),
+
+  await migrateLegacyShiftBookings(db, shift);
+
+  const ownRows = await db.system.public_witnessing_bookings.list({
+    where: { shiftUid: shift.shiftUid, participantUid: device.participantUid },
+    limit: 1,
   });
-  return mobileJson(200, { id: shift.shiftUid, booked: false, bookedCount: booked.length });
+  const ownBooking = ownRows[0];
+  if (ownBooking) {
+    await db.system.public_witnessing_bookings.purge(ownBooking.id);
+  }
+
+  const remaining = await db.system.public_witnessing_bookings.list({
+    where: { shiftUid: shift.shiftUid },
+    limit: Math.max(shift.capacity + 10, 50),
+  });
+  return mobileJson(200, { id: shift.shiftUid, booked: false, bookedCount: remaining.length });
 }
