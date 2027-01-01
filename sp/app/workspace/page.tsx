@@ -285,6 +285,13 @@ export default async function WorkspacePage({ db, user }: PageProps) {
                   {p.roleKind.replaceAll("_", " ")}
                   {p.groupLabel ? ` · ${p.groupLabel}` : ""}
                 </p>
+                <Link
+                  className="button button-secondary button-full"
+                  href={`/workspace/people?person=${p.id}`}
+                >
+                  Edit or delete
+                  <span className="sr-only"> {p.displayName}</span>
+                </Link>
                 <form action={toggleParticipantActive}>
                   <input type="hidden" name="participantId" value={String(p.id)} />
                   <input type="hidden" name="active" value={p.active ? "false" : "true"} />

@@ -54,6 +54,11 @@ import {
 } from "./lib/migration-extended";
 import { renderQrDataUri } from "./lib/qr-svg";
 import { OutboundHttpError, safeOutboundFetch } from "./lib/outbound-http";
+import {
+  listParticipantHistory,
+  purgeParticipant,
+  revokeAccessBeyondRole,
+} from "./lib/participant-admin";
 import { normalizeAndValidateTimezone } from "./lib/validation";
 import { purgePushSubscriptions } from "./lib/web-push-fanout";
 
@@ -188,47 +193,61 @@ export interface CreateParticipantInput {
   roleKind: string;
 }
 
+type ParticipantRoleKind =
+  | "publisher"
+  | "group_overseer"
+  | "ministerial_servant"
+  | "elder"
+  | "secretary"
+  | "coordinator";
+
+interface ParticipantDetails {
+  displayName: string;
+  groupLabel: string | null;
+  roleKind: ParticipantRoleKind;
+}
+
+function validateParticipantDetails(input: CreateParticipantInput): ParticipantDetails {
+  const displayName = input.displayName.trim();
+  if (displayName.length < 2 || displayName.length > 120) {
+    throw new HttpError(422, "invalid_input", "Enter a display name (2 to 120 characters).", "/displayName");
+  }
+
+  const groupLabel = (input.groupLabel ?? "").trim();
+  if (groupLabel.length > 60) {
+    throw new HttpError(422, "invalid_input", "Keep the group label under 60 characters.", "/groupLabel");
+  }
+
+  const roleRaw = input.roleKind.trim().toLowerCase();
+  let roleKind: ParticipantRoleKind = "publisher";
+  if (
+    roleRaw === "publisher" ||
+    roleRaw === "group_overseer" ||
+    roleRaw === "ministerial_servant" ||
+    roleRaw === "elder" ||
+    roleRaw === "secretary" ||
+    roleRaw === "coordinator"
+  ) {
+    roleKind = roleRaw;
+  } else {
+    throw new HttpError(422, "invalid_input", "Choose a valid congregation role.", "/roleKind");
+  }
+
+  return { displayName, groupLabel: groupLabel === "" ? null : groupLabel, roleKind };
+}
+
 export const createParticipant = mutation(
   { access: "admin", rateLimit: "60/min" },
   async ({ db, user }, input: CreateParticipantInput) => {
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
 
-    const displayName = input.displayName.trim();
-    if (displayName.length < 2 || displayName.length > 120) {
-      throw new HttpError(422, "invalid_input", "Enter a display name (2 to 120 characters).", "/displayName");
-    }
-
-    const groupLabel = (input.groupLabel ?? "").trim();
-    if (groupLabel.length > 60) {
-      throw new HttpError(422, "invalid_input", "Keep the group label under 60 characters.", "/groupLabel");
-    }
-
-    const roleRaw = input.roleKind.trim().toLowerCase();
-    let roleKind:
-      | "publisher"
-      | "group_overseer"
-      | "ministerial_servant"
-      | "elder"
-      | "secretary"
-      | "coordinator" = "publisher";
-    if (
-      roleRaw === "publisher" ||
-      roleRaw === "group_overseer" ||
-      roleRaw === "ministerial_servant" ||
-      roleRaw === "elder" ||
-      roleRaw === "secretary" ||
-      roleRaw === "coordinator"
-    ) {
-      roleKind = roleRaw;
-    } else {
-      throw new HttpError(422, "invalid_input", "Choose a valid congregation role.", "/roleKind");
-    }
+    const { displayName, groupLabel, roleKind } = validateParticipantDetails(input);
 
     const nowIso = new Date().toISOString();
     const created = await db.system.participants.create({
       participantUid: randomUUID() as string,
       displayName,
-      groupLabel: groupLabel === "" ? null : groupLabel,
+      groupLabel,
       roleKind,
       active: true,
       privacyNoticeRevisionAck: 0,
@@ -246,6 +265,113 @@ export const createParticipant = mutation(
     });
 
     return { ok: true, participantId: created.id, displayName };
+  },
+);
+
+export interface UpdateParticipantInput {
+  participantId: number;
+  displayName: string;
+  groupLabel?: string;
+  roleKind: string;
+}
+
+export const updateParticipant = mutation(
+  { access: "admin", rateLimit: "60/min" },
+  async ({ db, user }, input: UpdateParticipantInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+
+    const parsedId = Number(input.participantId);
+    if (!Number.isInteger(parsedId) || parsedId < 1) {
+      throw new HttpError(422, "invalid_input", "Invalid participant reference.");
+    }
+    const { displayName, groupLabel, roleKind } = validateParticipantDetails({
+      displayName: input.displayName,
+      groupLabel: input.groupLabel,
+      roleKind: input.roleKind,
+    });
+
+    const row = await db.system.participants.get(parsedId);
+    if (!row) {
+      throw new HttpError(404, "not_found", "Participant not found.");
+    }
+
+    // Before the role is saved: if this fails, saving again still finds the change of role.
+    let revokedDevices = 0;
+    if (row.roleKind !== roleKind) {
+      revokedDevices = await revokeAccessBeyondRole(db, row.id, roleKind);
+    }
+    await db.system.participants.update(row.id, { displayName, groupLabel, roleKind });
+
+    await db.system.audit_events.create({
+      action: "participant.updated",
+      targetType: "participant",
+      targetId: row.id,
+      actorUserId: user.id,
+      outcome: "ok",
+      summary:
+        row.roleKind === roleKind
+          ? "Participant details updated."
+          : `Participant role changed from ${row.roleKind} to ${roleKind}; ${revokedDevices} connected device(s) revoked.`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return { ok: true, participantId: row.id, displayName, revokedDevices };
+  },
+);
+
+export interface DeleteParticipantInput {
+  participantId: number;
+  confirmDelete?: string;
+}
+
+export const deleteParticipant = mutation(
+  { access: "admin", rateLimit: "30/min" },
+  async ({ db, user }, input: DeleteParticipantInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+
+    const parsedId = Number(input.participantId);
+    if (!Number.isInteger(parsedId) || parsedId < 1) {
+      throw new HttpError(422, "invalid_input", "Invalid participant reference.");
+    }
+    const confirmRaw = (input.confirmDelete ?? "").trim().toLowerCase();
+    if (confirmRaw !== "on" && confirmRaw !== "true" && confirmRaw !== "1") {
+      throw new HttpError(
+        422,
+        "confirmation_required",
+        "Confirm that you want to delete this person permanently.",
+        "/confirmDelete",
+      );
+    }
+
+    const row = await db.system.participants.get(parsedId);
+    if (!row) {
+      throw new HttpError(404, "not_found", "Participant not found.");
+    }
+
+    const history = await listParticipantHistory(db, row.id, row.participantUid);
+    if (history.length > 0) {
+      throw new HttpError(
+        409,
+        "participant_has_history",
+        `This person can't be deleted while they are on these records: ${history.join(", ")}. Pause them instead, or remove them from those records first.`,
+      );
+    }
+
+    // Paused first, so their phone can't add anything while their records are deleted.
+    await db.system.participants.update(row.id, { active: false });
+    await purgeParticipant(db, row.id, row.participantUid);
+
+    await db.system.audit_events.create({
+      action: "participant.deleted",
+      targetType: "participant",
+      targetId: row.id,
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: "Participant and their personal records deleted.",
+      createdAt: new Date().toISOString(),
+    });
+
+    return { ok: true, participantId: row.id };
   },
 );
 

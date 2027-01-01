@@ -1,0 +1,300 @@
+{
+  "version": 1,
+  "id": "20270101183835_0jheks_update",
+  "ops": [
+    {
+      "op": "createTable",
+      "table": "public_witnessing_bookings",
+      "physicalTable": "{prefix}sp_public_witnessing_bookings",
+      "def": {
+        "editor": false,
+        "drafts": false,
+        "columns": {
+          "id": {
+            "type": "integer",
+            "notNull": true,
+            "primaryKey": true,
+            "autoIncrement": true,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "shiftUid": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": 64.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "slotIndex": {
+            "type": "integer",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "participantUid": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": 64.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "bookedAt": {
+            "type": "timestamp",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": "1970-01-01T00:00:00.000Z",
+            "references": null
+          },
+          "author": {
+            "type": "integer",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "createdAt": {
+            "type": "timestamp",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": "1970-01-01T00:00:00.000Z",
+            "references": null
+          },
+          "updatedAt": {
+            "type": "timestamp",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": "1970-01-01T00:00:00.000Z",
+            "references": null
+          },
+          "deletedAt": {
+            "type": "timestamp",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "deletedBy": {
+            "type": "integer",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "deletedGroup": {
+            "type": "text",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": 36.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "_live": {
+            "type": "boolean",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": true,
+            "references": null
+          }
+        },
+        "softDelete": true,
+        "queried": [
+          "participantUid",
+          "shiftUid"
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "shiftUid",
+              "slotIndex"
+            ],
+            "unique": true
+          },
+          {
+            "columns": [
+              "shiftUid",
+              "participantUid"
+            ],
+            "unique": true
+          }
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "mobile_pairing_grants",
+      "meta": {
+        "addQueried": [
+          "participantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "mobile_devices",
+      "meta": {
+        "addQueried": [
+          "participantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "notices",
+      "meta": {
+        "addQueried": [
+          "turnedOffAt"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "service_reports",
+      "index": {
+        "name": "submittedByParticipantId_queried",
+        "unique": false,
+        "columns": [
+          "submittedByParticipantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "service_reports",
+      "meta": {
+        "addQueried": [
+          "submittedByParticipantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "push_subscriptions",
+      "meta": {
+        "addQueried": [
+          "participantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "assignment_notices",
+      "meta": {
+        "addQueried": [
+          "participantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "field_service_dates",
+      "meta": {
+        "addQueried": [
+          "conductorParticipantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "group_visits",
+      "meta": {
+        "addQueried": [
+          "overseerParticipantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "public_talks",
+      "meta": {
+        "addQueried": [
+          "chairmanParticipantId",
+          "hospitalityHostParticipantId",
+          "watchtowerReaderParticipantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "away_talks",
+      "meta": {
+        "addQueried": [
+          "speakerParticipantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "shepherding_calls",
+      "meta": {
+        "addQueried": [
+          "participantId"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "emergency_families",
+      "meta": {
+        "addQueried": [
+          "id"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "emergency_deletion_requests",
+      "meta": {
+        "addQueried": [
+          "requestedByParticipantId"
+        ]
+      }
+    }
+  ]
+}
