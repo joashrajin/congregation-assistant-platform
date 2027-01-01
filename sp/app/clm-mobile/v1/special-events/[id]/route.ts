@@ -97,7 +97,9 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     existing.eventUid,
   );
   if (!conflict.ok) {
-    return mobileError(409, conflict.code, conflict.message);
+    const code =
+      typeof conflict.code === "string" ? conflict.code : "circuit_visit_week_conflict";
+    return mobileError(409, code, conflict.message);
   }
 
   const nowIso = new Date().toISOString();

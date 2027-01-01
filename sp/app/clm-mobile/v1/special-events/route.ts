@@ -162,7 +162,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   const conflict = await checkCircuitVisitConflict(db, eventType, startDate, endDate);
   if (!conflict.ok) {
-    return mobileError(409, conflict.code, conflict.message);
+    const code =
+      typeof conflict.code === "string" ? conflict.code : "circuit_visit_week_conflict";
+    return mobileError(409, code, conflict.message);
   }
 
   const nowIso = new Date().toISOString();
