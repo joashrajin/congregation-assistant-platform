@@ -1,6 +1,6 @@
 export const AGREEMENT_VERSION = "2026-12-v1";
 
-export const RESERVED_SLUGS: readonly string[] = [
+const RESERVED_SLUGS: readonly string[] = [
   "www",
   "api",
   "app",

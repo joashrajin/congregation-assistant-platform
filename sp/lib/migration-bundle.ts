@@ -15,10 +15,10 @@ import {
 } from "./mobile-auth";
 import { normalizeAndValidateTimezone } from "./validation";
 
-export const MIGRATION_BUNDLE_FORMAT = "clm-migration-v1";
-export const MIGRATION_BUNDLE_ALG = "A256GCM";
-export const MIGRATION_BUNDLE_KDF = "hkdf-sha256";
-export const MIGRATION_BUNDLE_SCHEMA_VERSION = 1;
+const MIGRATION_BUNDLE_FORMAT = "clm-migration-v1";
+const MIGRATION_BUNDLE_ALG = "A256GCM";
+const MIGRATION_BUNDLE_KDF = "hkdf-sha256";
+const MIGRATION_BUNDLE_SCHEMA_VERSION = 1;
 const MIGRATION_BUNDLE_MAX_BYTES = 5 * 1024 * 1024;
 const MIGRATION_HKDF_INFO = "clm-migration-v1:bundle";
 const MIGRATION_AAD = "clm-migration-v1|A256GCM";

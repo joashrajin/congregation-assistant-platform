@@ -4,10 +4,10 @@ export { sha256Hex } from "./crypto";
 
 export const BRIDGE_PROTOCOL = "clm-hall-bridge/v1";
 export const BRIDGE_VERSION = 1;
-export const BRIDGE_SIGNATURE_PREFIX = "CLM-HALL-BRIDGE-V1";
+const BRIDGE_SIGNATURE_PREFIX = "CLM-HALL-BRIDGE-V1";
 export const BRIDGE_TIMESTAMP_SKEW_SEC = 300;
 export const BRIDGE_SECRET_PURPOSE = "hall-bridge.secret";
-export const BRIDGE_PAIRING_PURPOSE = "hall-bridge.pairing";
+const BRIDGE_PAIRING_PURPOSE = "hall-bridge.pairing";
 
 export type BridgeDutyKind = "cleaning" | "gardening";
 export type BridgeChecklistStatus = "done" | "na" | "";
@@ -151,7 +151,7 @@ export function buildBridgePathAndQuery(
   return `${routePath}?${parts.join("&")}`;
 }
 
-export function buildBridgeCanonicalRequest(
+function buildBridgeCanonicalRequest(
   method: string,
   pathAndQuery: string,
   timestamp: string,

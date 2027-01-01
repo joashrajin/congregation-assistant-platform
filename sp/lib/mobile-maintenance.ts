@@ -78,7 +78,7 @@ export interface MaintenanceAssignmentRowLike {
   updatedAtIso: string;
 }
 
-export function categoryLabelFor(category: string): string {
+function categoryLabelFor(category: string): string {
   const key = category.trim().toLowerCase();
   for (let i = 0; i < MAINTENANCE_CATEGORIES.length; i += 1) {
     const item = MAINTENANCE_CATEGORIES[i];
@@ -89,7 +89,7 @@ export function categoryLabelFor(category: string): string {
   return "General";
 }
 
-export function normalizeChecklistSections(raw: unknown[]): MaintenanceChecklistSection[] {
+function normalizeChecklistSections(raw: unknown[]): MaintenanceChecklistSection[] {
   const sections: MaintenanceChecklistSection[] = [];
   for (let i = 0; i < raw.length; i += 1) {
     const secRaw = raw[i];
