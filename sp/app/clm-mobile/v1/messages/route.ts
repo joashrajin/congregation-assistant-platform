@@ -42,28 +42,20 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const isAdmin = device.mode === "admin";
 
   let groups: HallDutyGroup[] = [];
-  const [allNotices, adminParticipants] =
+  const [allNotices, adminParticipants] = await Promise.all([
+    db.system.notices.list({
+      where: { turnedOffAt: { isNull: true } },
+      orderBy: { createdAt: "desc" },
+      limit: 150,
+    }),
     isBoard && isAdmin
-      ? await Promise.all([
-          db.system.notices.list({
-            where: { turnedOffAt: { isNull: true } },
-            orderBy: { createdAt: "desc" },
-            limit: 150,
-          }),
-          db.system.participants.list({
-            where: { active: true },
-            limit: 2500,
-            columns: { groupLabel: true },
-          }),
-        ])
-      : [
-          await db.system.notices.list({
-            where: { turnedOffAt: { isNull: true } },
-            orderBy: { createdAt: "desc" },
-            limit: 150,
-          }),
-          null,
-        ];
+      ? db.system.participants.list({
+          where: { active: true },
+          limit: 2500,
+          columns: { groupLabel: true },
+        })
+      : Promise.resolve(null),
+  ]);
 
   if (adminParticipants !== null) {
     groups = buildLocalGroups(adminParticipants);

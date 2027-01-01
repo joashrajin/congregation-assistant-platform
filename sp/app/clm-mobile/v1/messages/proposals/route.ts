@@ -39,23 +39,31 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const [waitingRows, answeredRows] = await Promise.all([
-    db.system.notice_proposals.list({
-      where: canApprove
-        ? { status: "waiting" }
-        : { status: "waiting", authorParticipantId: device.participantRowId },
-      orderBy: { createdAt: "desc" },
-      limit: PROPOSAL_LIMIT_WAITING,
-    }),
-    db.system.notice_proposals.list({
-      where: canApprove
-        ? { status: { in: ["approved", "declined"] } }
-        : {
+    canApprove
+      ? db.system.notice_proposals.list({
+          where: { status: "waiting" },
+          orderBy: { createdAt: "desc" },
+          limit: PROPOSAL_LIMIT_WAITING,
+        })
+      : db.system.notice_proposals.list({
+          where: { status: "waiting", authorParticipantId: device.participantRowId },
+          orderBy: { createdAt: "desc" },
+          limit: PROPOSAL_LIMIT_WAITING,
+        }),
+    canApprove
+      ? db.system.notice_proposals.list({
+          where: { status: { in: ["approved", "declined"] } },
+          orderBy: { updatedAt: "desc" },
+          limit: PROPOSAL_ANSWERED_LIMIT,
+        })
+      : db.system.notice_proposals.list({
+          where: {
             status: { in: ["approved", "declined"] },
             authorParticipantId: device.participantRowId,
           },
-      orderBy: { updatedAt: "desc" },
-      limit: PROPOSAL_ANSWERED_LIMIT,
-    }),
+          orderBy: { updatedAt: "desc" },
+          limit: PROPOSAL_ANSWERED_LIMIT,
+        }),
   ]);
 
   const waiting: unknown[] = [];
