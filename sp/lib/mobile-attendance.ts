@@ -224,16 +224,18 @@ export function buildServiceYearAttendance(
       const rec = records[r];
       if (!rec || rec.skipped || !rec.meetingDate.startsWith(prefix)) continue;
       if (rec.kind === "midweek") {
-        if (rec.attendance !== null) {
-          mwTotals.push(rec.attendance);
-          mwAll.push(rec.attendance);
+        const att = rec.attendance;
+        if (att !== null) {
+          mwTotals.push(att);
+          mwAll.push(att);
         }
         if (rec.inPersonAttendance !== null) mwInPerson.push(rec.inPersonAttendance);
         if (rec.onlineAttendance !== null) mwOnline.push(rec.onlineAttendance);
       } else {
-        if (rec.attendance !== null) {
-          weTotals.push(rec.attendance);
-          weAll.push(rec.attendance);
+        const att = rec.attendance;
+        if (att !== null) {
+          weTotals.push(att);
+          weAll.push(att);
         }
         if (rec.inPersonAttendance !== null) weInPerson.push(rec.inPersonAttendance);
         if (rec.onlineAttendance !== null) weOnline.push(rec.onlineAttendance);
