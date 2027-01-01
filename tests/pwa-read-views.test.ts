@@ -700,4 +700,71 @@ describe("Companion PWA read-only parity views", () => {
     expect(collectTexts(app.el("content"))).not.toContain("Stale Ghost");
     expect(app.storage.get("clm_pwa_device_v1")).toBeUndefined();
   });
+
+  it("synchronizes aria-current='page' across tab switches and reconnect", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createSandbox(js, {
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: "Test Member" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeResponse(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/assignments") {
+          return makeResponse(200, { assignments: [], specialEvents: [] });
+        }
+        if (url === "/clm-mobile/v1/public-talks") {
+          return makeResponse(200, { talks: [], awayTalks: [] });
+        }
+        if (url === "/clm-mobile/v1/disconnect") {
+          return makeResponse(200, { ok: true });
+        }
+        if (url === "/clm-mobile/v1/pair") {
+          return makeResponse(200, {
+            deviceId: "dev_repaired_02",
+            accessToken: "test_token_repaired_0000000000000000000",
+          });
+        }
+        return makeResponse(404, { message: "Unexpected " + url });
+      },
+    });
+
+    const tabButtons = () => app.el("tab-bar").querySelectorAll("button");
+    const assertCurrentTab = (expected: string) => {
+      for (const btn of tabButtons()) {
+        const tab = btn.getAttribute("data-tab");
+        if (tab === expected) {
+          expect(btn.classList.contains("active")).toBe(true);
+          expect(btn.getAttribute("aria-current")).toBe("page");
+        } else {
+          expect(btn.classList.contains("active")).toBe(false);
+          expect(btn.getAttribute("aria-current")).toBeNull();
+        }
+      }
+    };
+
+    await flushAsync();
+    assertCurrentTab("home");
+
+    app.clickTab("schedule");
+    await flushAsync();
+    assertCurrentTab("schedule");
+
+    app.clickTab("lookup");
+    await flushAsync();
+    assertCurrentTab("lookup");
+
+    // Disconnect and pair again; updateView() must re-sync aria-current="page" to home
+    app.el("disconnect-btn").dispatchClick();
+    await flushAsync();
+    app.el("pair-code").value = "123456";
+    app.el("pair-btn").dispatchClick();
+    await flushAsync();
+    assertCurrentTab("home");
+  });
 });
