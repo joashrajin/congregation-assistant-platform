@@ -41,7 +41,16 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
       orderBy: { scheduledDate: "desc" },
       limit: 120,
     }),
-    db.system.emergency_families.list({ limit: 200 }),
+    db.system.emergency_families.list({
+      limit: 200,
+      columns: {
+        familyUid: true,
+        groupLabel: true,
+        householdName: true,
+        memberParticipantUidsJson: true,
+        recordUpdatedAt: true,
+      },
+    }),
     db.system.emergency_deletion_requests.list({ limit: 100 }),
   ]);
 
@@ -291,8 +300,9 @@ export default async function WorkspaceCarePage({ db }: PageProps) {
               <tbody>
                 {families.map((fam) => {
                   const memberCount = parseStringListJson(fam.memberParticipantUidsJson).length;
+                  const recordUpdatedAt = fam.recordUpdatedAt;
                   const hasRecord =
-                    typeof fam.recordEncrypted === "string" && fam.recordEncrypted.trim() !== "";
+                    typeof recordUpdatedAt === "string" && recordUpdatedAt.trim() !== "";
                   let recordStatus = "None";
                   if (hasRecord) {
                     recordStatus = encryptionReady

@@ -119,9 +119,22 @@ a:hover {
   padding: 0;
   margin: -1px;
   overflow: hidden;
+  clip: rect(0, 0, 0, 0);
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+#main-content {
+  scroll-margin-top: calc(4.5rem + env(safe-area-inset-top));
+}
+
+#main-content:focus:not(:focus-visible) {
+  outline: none;
+}
+
+#main-content:focus-visible {
+  outline-offset: -3px;
 }
 
 .site-shell {
@@ -282,7 +295,8 @@ main {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
   line-height: 1.2;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -302,6 +316,12 @@ h2 {
 
 h3 {
   font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 0;
+}
+
+h4 {
+  font-size: 0.98rem;
   font-weight: 700;
   margin-top: 0;
 }
@@ -461,6 +481,10 @@ p {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-soft-ink);
+}
+
+.card-highlight > h2:first-child {
+  margin-top: 0;
 }
 
 .card-header {
@@ -901,9 +925,64 @@ pre code {
 }
 
 pre:focus-visible,
-.mono-box:focus-visible {
+.mono-box:focus-visible,
+.table-wrap:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.table-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  margin: 0.75rem 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+th,
+td {
+  padding: 0.65rem 0.85rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+thead th {
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+tbody th[scope="row"] {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+tbody tr:last-child th,
+tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .site-footer {

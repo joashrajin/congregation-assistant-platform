@@ -1,3 +1,4 @@
+import { DataTable } from "../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { eventTypeLabel } from "../../../lib/mobile-special-events";
@@ -215,50 +216,41 @@ export default async function WorkspaceNoticesPage({ db }: PageProps) {
         {events.length === 0 ? (
           <p className="eyebrow-note">No special events scheduled.</p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Dates</th>
-                  <th>Type</th>
-                  <th>Label</th>
-                  <th>Cancellations</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((ev) => (
-                  <tr key={ev.eventUid}>
-                    <td>
-                      {ev.startDate}
-                      {ev.endDate !== ev.startDate ? ` – ${ev.endDate}` : ""}
-                    </td>
-                    <td>{eventTypeLabel(ev.eventType)}</td>
-                    <td>{ev.label}</td>
-                    <td>
-                      {ev.eventType === "circuit-visit"
-                        ? "None"
-                        : ev.cancelsMidweek && ev.cancelsWeekend
-                          ? "Midweek & weekend"
-                          : ev.cancelsMidweek
-                            ? "Midweek"
-                            : ev.cancelsWeekend
-                              ? "Weekend"
-                              : "None"}
-                    </td>
-                    <td>
-                      <form action={deleteWorkspaceSpecialEvent}>
-                        <input type="hidden" name="eventUid" value={ev.eventUid} />
-                        <button type="submit" className="btn btn-secondary">
-                          Delete
-                        </button>
-                      </form>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            id="special-events"
+            caption="Scheduled special events"
+            captionHidden
+            columns={[
+              { key: "dates", header: "Dates", isRowHeader: true },
+              { key: "type", header: "Type" },
+              { key: "label", header: "Label" },
+              { key: "cancellations", header: "Cancellations" },
+              { key: "action", header: "Action" },
+            ]}
+            rows={events.map((ev) => ({
+              key: ev.eventUid,
+              cells: [
+                `${ev.startDate}${ev.endDate !== ev.startDate ? ` – ${ev.endDate}` : ""}`,
+                eventTypeLabel(ev.eventType),
+                ev.label,
+                ev.eventType === "circuit-visit"
+                  ? "None"
+                  : ev.cancelsMidweek && ev.cancelsWeekend
+                    ? "Midweek & weekend"
+                    : ev.cancelsMidweek
+                      ? "Midweek"
+                      : ev.cancelsWeekend
+                        ? "Weekend"
+                        : "None",
+                <form action={deleteWorkspaceSpecialEvent}>
+                  <input type="hidden" name="eventUid" value={ev.eventUid} />
+                  <button type="submit" className="btn btn-secondary">
+                    Delete
+                  </button>
+                </form>,
+              ],
+            }))}
+          />
         )}
       </section>
     </>
