@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db, RouteRequest, RouteResponse } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
 import { readValidConfiguredKeys } from "./crypto";
+import { purgePushSubscriptions } from "./web-push-fanout";
 import {
   addDaysIso,
   buildHallCongregations,
@@ -854,4 +855,308 @@ export function buildPairingCreateResponse(params: {
     }
   }
   return out;
+}
+
+const CONNECT_LINK_FORBIDDEN_MESSAGE =
+  "Only the Coordinator or Secretary can manage connect links.";
+
+export async function requireConnectLinkAdminDevice(
+  request: RouteRequest,
+  db: Db,
+  method: string,
+  routePath: string,
+  requiredScopes: readonly string[],
+): Promise<AdminDeviceAuthResult> {
+  const auth = await requireAdminDevice(
+    request,
+    db,
+    method,
+    routePath,
+    requiredScopes,
+    CONNECT_LINK_FORBIDDEN_MESSAGE,
+  );
+  if (!auth.ok || !auth.device) {
+    return {
+      ok: false,
+      device: null,
+      response: auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized"),
+    };
+  }
+  const device = auth.device;
+  if (!isExactConnectLinkRole(device.participantRoleKind)) {
+    return {
+      ok: false,
+      device: null,
+      response: mobileError(403, "forbidden", CONNECT_LINK_FORBIDDEN_MESSAGE),
+    };
+  }
+  return { ok: true, device, response: null };
+}
+
+export async function handleGetConnectLinksRoute(
+  request: RouteRequest,
+  db: Db,
+  options: {
+    routePath: string;
+    requiredScopes: readonly string[];
+  },
+): Promise<RouteResponse> {
+  const auth = await requireConnectLinkAdminDevice(
+    request,
+    db,
+    "GET",
+    options.routePath,
+    options.requiredScopes,
+  );
+  if (!auth.ok || !auth.device) {
+    return auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  }
+  const payload = await buildConnectLinksPayload(db, auth.device);
+  return mobileJson(200, payload);
+}
+
+export async function handleCreateConnectLinkRoute(
+  request: RouteRequest,
+  db: Db,
+  options: {
+    routePath: string;
+    requiredScopes: readonly string[];
+    allowWebClient: boolean;
+    auditSource: "wp_admin" | "app";
+  },
+): Promise<RouteResponse> {
+  const auth = await requireConnectLinkAdminDevice(
+    request,
+    db,
+    "POST",
+    options.routePath,
+    options.requiredScopes,
+  );
+  if (!auth.ok || !auth.device) {
+    return auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  }
+  return handleCreateConnectLinkRequest({
+    request,
+    db,
+    caller: auth.device,
+    allowWebClient: options.allowWebClient,
+    auditSource: options.auditSource,
+  });
+}
+
+export async function handleRevokeConnectLinkRoute(
+  request: RouteRequest,
+  db: Db,
+  options: {
+    method: "POST" | "DELETE";
+    routePath: string;
+    grantUid: string;
+    requiredScopes: readonly string[];
+    auditSource: "wp_admin" | "app";
+    returnOverview: boolean;
+  },
+): Promise<RouteResponse> {
+  const auth = await requireConnectLinkAdminDevice(
+    request,
+    db,
+    options.method,
+    options.routePath,
+    options.requiredScopes,
+  );
+  if (!auth.ok || !auth.device) {
+    return auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  }
+  const caller = auth.device;
+
+  if (!isValidRouteId(options.grantUid)) {
+    return mobileError(400, "invalid_request", "Connect link ID is required.");
+  }
+
+  const errResponse = await revokeGrantByUid({
+    db,
+    caller,
+    grantUid: options.grantUid,
+    auditAction: "mobile.connect_link.revoke",
+    usedErrorCode: "connect_link_used",
+    usedErrorMessage:
+      "This connect link was already used. To remove that phone, disconnect it under Connected devices.",
+    notFoundMessage: "Connect link not found.",
+    auditSource: options.auditSource,
+  });
+  if (errResponse) {
+    return errResponse;
+  }
+
+  if (options.returnOverview) {
+    const payload = await buildConnectLinksPayload(db, caller);
+    return mobileJson(200, payload);
+  }
+  return mobileJson(200, { success: true });
+}
+
+export function formatLegacyDeviceRecord(
+  row: MobileDeviceRowLike,
+  participantsById: Record<string, ParticipantRowLike>,
+  callerDeviceUid: string,
+  nowMs: number,
+): Record<string, unknown> {
+  const participant = participantsById[String(row.participantId)] ?? null;
+  const participantName = participant ? participant.displayName : null;
+  const isAdmin = row.mode === "admin";
+
+  return {
+    id: row.deviceUid,
+    mode: isAdmin ? "admin" : "participant",
+    platform: row.platform === "web" ? "web" : "android",
+    deviceName: row.deviceName,
+    participantName,
+    ownerName: isAdmin ? participantName : null,
+    pairedByName: null,
+    lastSeenAt: formatNullableDateTime(row.lastSeenAt),
+    connectionStatus: computeConnectionStatus(
+      row.revokedAt,
+      row.refreshExpiresAt,
+      row.lastSeenAt,
+      nowMs,
+    ),
+    thisDevice: row.deviceUid === callerDeviceUid,
+  };
+}
+
+export async function handleListDevicesRoute(
+  request: RouteRequest,
+  db: Db,
+  options: {
+    routePath: string;
+    enforceManageScope: boolean;
+    responseFormat: "legacy" | "admin";
+  },
+): Promise<RouteResponse> {
+  const auth = await requireAdminDevice(
+    request,
+    db,
+    "GET",
+    options.routePath,
+    ["schedule:read", "session:self"],
+    "Only administrator devices can view connected devices.",
+  );
+  if (!auth.ok || !auth.device) {
+    return auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  }
+  const caller = auth.device;
+
+  const [deviceRows, participantRows] = await Promise.all([
+    db.system.mobile_devices.list({ orderBy: { createdAt: "desc" }, limit: 500 }),
+    db.system.participants.list({ limit: 500 }),
+  ]);
+
+  const participantsById = indexParticipantsMap(participantRows);
+  const nowMs = Date.now();
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < deviceRows.length; i += 1) {
+    const row = deviceRows[i];
+    if (!row) continue;
+    if (options.enforceManageScope && !canManageDeviceRow(row, caller)) {
+      continue;
+    }
+    if (options.responseFormat === "legacy") {
+      out.push(formatLegacyDeviceRecord(row, participantsById, caller.deviceUid, nowMs));
+    } else {
+      out.push(formatAdminDeviceRecord(row, participantsById, nowMs));
+    }
+  }
+
+  if (options.responseFormat === "legacy") {
+    return mobileJson(200, {
+      contractVersion: 1,
+      devices: out,
+    });
+  }
+  return mobileJson(200, out);
+}
+
+export async function handleRevokeDeviceRoute(
+  request: RouteRequest,
+  db: Db,
+  options: {
+    method: "POST" | "DELETE";
+    routePath: string;
+    targetDeviceUid: string;
+    validateRouteId: boolean;
+    enforceManageScope: boolean;
+    cleanupPushSubscriptions: boolean;
+    forbiddenMessage: string;
+    notFoundMessage: string;
+    auditAction: string;
+    auditSummary: string;
+    includeAuditCreatedAt: boolean;
+  },
+): Promise<RouteResponse> {
+  const auth = await requireAdminDevice(
+    request,
+    db,
+    options.method,
+    options.routePath,
+    ["schedule:read", "session:self"],
+    options.forbiddenMessage,
+  );
+  if (!auth.ok || !auth.device) {
+    return auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
+  }
+  const caller = auth.device;
+
+  const isInvalidId = options.validateRouteId
+    ? !isValidRouteId(options.targetDeviceUid)
+    : options.targetDeviceUid === "";
+  if (isInvalidId) {
+    return mobileError(400, "invalid_request", "Device ID is required.");
+  }
+
+  if (options.targetDeviceUid === caller.deviceUid) {
+    return mobileError(409, "current_device", "Use Sign out on this device to disconnect it.");
+  }
+
+  const rows = await db.system.mobile_devices.list({
+    where: { deviceUid: options.targetDeviceUid },
+    limit: 1,
+  });
+  const target = rows[0];
+  if (!target) {
+    return mobileError(404, "not_found", options.notFoundMessage);
+  }
+  if (options.enforceManageScope && !canManageDeviceRow(target, caller)) {
+    return mobileError(403, "forbidden", "You are not allowed to revoke this device.");
+  }
+
+  if (!target.revokedAt) {
+    const nowDate = new Date(Date.now());
+    const nowIso = nowDate.toISOString();
+    await db.system.mobile_devices.update(target.id, {
+      revokedAt: nowIso,
+    });
+    if (options.includeAuditCreatedAt) {
+      await db.system.audit_events.create({
+        action: options.auditAction,
+        targetType: "mobile_device",
+        targetId: target.id,
+        outcome: "ok",
+        summary: options.auditSummary,
+        createdAt: nowIso,
+      });
+    } else {
+      await db.system.audit_events.create({
+        action: options.auditAction,
+        targetType: "mobile_device",
+        targetId: target.id,
+        outcome: "ok",
+        summary: options.auditSummary,
+      });
+    }
+  }
+
+  if (options.cleanupPushSubscriptions) {
+    await purgePushSubscriptions(db, { deviceUid: target.deviceUid });
+  }
+
+  return mobileJson(200, { success: true });
 }
