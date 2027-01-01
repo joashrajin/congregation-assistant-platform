@@ -51,6 +51,10 @@ const STATUS_LOOKUP_LIMIT = 2500;
 const BATCH_SIZE = 4;
 const PARTICIPANT_QUERY_CHUNK_SIZE = 250;
 
+function deviceKey(deviceUid: string): string {
+  return `d:${deviceUid}`;
+}
+
 function participantKey(participantId: number): string {
   return `p:${participantId}`;
 }
@@ -498,7 +502,7 @@ export async function fanOutWebPushSystem(
     return result;
   }
 
-  const activeDeviceUids = new Set<string>();
+  const activeDeviceUids: Record<string, true> = {};
   for (let i = 0; i < deviceRows.length; i += 1) {
     const d = deviceRows[i];
     if (!d) continue;
@@ -507,18 +511,18 @@ export async function fanOutWebPushSystem(
     const rawUid = d.deviceUid;
     if (revokedAt === "" && typeof rawUid === "string") {
       if (rawUid.trim() !== "") {
-        activeDeviceUids.add(rawUid);
+        activeDeviceUids[deviceKey(rawUid)] = true;
       }
     }
   }
 
-  const activeParticipantIds = new Set<number>();
+  const activeParticipantIds: Record<string, true> = {};
   for (let i = 0; i < participantRows.length; i += 1) {
     const p = participantRows[i];
     if (!p) continue;
     const pid = p.id;
     if (p.active === true && typeof pid === "number") {
-      activeParticipantIds.add(pid);
+      activeParticipantIds[participantKey(pid)] = true;
     }
   }
 
@@ -527,11 +531,11 @@ export async function fanOutWebPushSystem(
   for (let i = 0; i < candidates.length; i += 1) {
     const row = candidates[i];
     if (!row) continue;
-    if (!activeDeviceUids.has(row.deviceUid)) {
+    if (!Object.hasOwn(activeDeviceUids, deviceKey(row.deviceUid))) {
       staleDeviceSubIds.push(row.id);
       continue;
     }
-    if (!activeParticipantIds.has(row.participantId)) continue;
+    if (!Object.hasOwn(activeParticipantIds, participantKey(row.participantId))) continue;
     targets.push(row);
   }
 

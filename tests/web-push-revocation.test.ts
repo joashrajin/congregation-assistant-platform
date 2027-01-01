@@ -19,6 +19,7 @@ vi.mock("../sp/lib/web-push-sender", async (importOriginal) => {
 import { POST as postRevokeDevice } from "../sp/app/clm-mobile/v1/devices/[id]/revoke/route";
 import { POST as postDisconnect } from "../sp/app/clm-mobile/v1/disconnect/route";
 import { POST as postMessages } from "../sp/app/clm-mobile/v1/messages/route";
+import { webPushFanoutJob, type WebPushFanoutJobInput } from "../sp/web-push-fanout";
 import { revokeMobileDevice, toggleParticipantActive } from "../sp/workspace-actions";
 
 type Row = Record<string, unknown> & { id: number };
@@ -136,6 +137,7 @@ describe("Web Push revocation and participant deactivation end-to-end", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     if (prevData === undefined) delete process.env.CLM_DATA_KEY;
     else process.env.CLM_DATA_KEY = prevData;
     if (prevToken === undefined) delete process.env.CLM_TOKEN_KEY;
@@ -342,6 +344,12 @@ describe("Web Push revocation and participant deactivation end-to-end", () => {
       makeSubRow(305, 106, "dev_inactive_participant", 6, "stale-inactive-participant"),
     );
 
+    const enqueuedJobs: WebPushFanoutJobInput[] = [];
+    vi.spyOn(webPushFanoutJob, "enqueue").mockImplementation(async (input) => {
+      enqueuedJobs.push(input);
+      return { id: "job-revocation-e2e" } as never;
+    });
+
     const msgRes = await postMessages(
       signRequest({
         method: "POST",
@@ -358,6 +366,14 @@ describe("Web Push revocation and participant deactivation end-to-end", () => {
       { db } as never,
     );
     expect(msgRes.status).toBe(201);
+    expect(enqueuedJobs).toHaveLength(1);
+
+    const runWebPushJob = (
+      webPushFanoutJob as unknown as {
+        handler: (ctx: { db: unknown }, input: WebPushFanoutJobInput) => Promise<void>;
+      }
+    ).handler;
+    await runWebPushJob({ db: db.system }, enqueuedJobs[0]!);
 
     const deliveredEndpoints = mockSend.mock.calls.map((c) => c[0].endpoint);
     expect(deliveredEndpoints).toEqual(["https://push.example.com/send/active-control"]);
