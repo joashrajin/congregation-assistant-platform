@@ -936,7 +936,12 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
 
       const origNonceList = mock.db.system.mobile_request_nonces.list;
       mock.db.system.mobile_request_nonces.list = async (opts?: ListOpts) => {
-        nonceListCalls += 1;
+        // Ignore probabilistic lazy expired-nonce pruning inside authenticateMobileRequest
+        const isExpiredNoncePrune =
+          opts?.where?.expiresAt !== undefined && opts?.where?.deviceUid === undefined;
+        if (!isExpiredNoncePrune) {
+          nonceListCalls += 1;
+        }
         const deviceUidWhere = opts?.where?.deviceUid as Record<string, unknown> | undefined;
         if (deviceUidWhere && Array.isArray(deviceUidWhere.in) && opts?.columns?.id === true) {
           nonceCleanupUsedInAndColumns = true;
