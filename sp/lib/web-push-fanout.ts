@@ -51,18 +51,6 @@ const STATUS_LOOKUP_LIMIT = 2500;
 const BATCH_SIZE = 4;
 const PARTICIPANT_QUERY_CHUNK_SIZE = 250;
 
-function deviceKey(deviceUid: string): string {
-  return `d:${deviceUid}`;
-}
-
-function participantKey(participantId: number): string {
-  return `p:${participantId}`;
-}
-
-function subscriptionKey(subId: number): string {
-  return `s:${subId}`;
-}
-
 /**
  * Best-effort helper to purge `push_subscriptions` rows for a revoked/disconnected
  * device (`deviceUid`) or a deactivated participant (`participantId`).
@@ -123,34 +111,6 @@ export async function purgePushSubscriptions(
   return purged;
 }
 
-function isCategoryEnabled(row: PushSubscriptionTargetRow, category: WebPushCategory): boolean {
-  if (category === "messages") return row.notifyMessages === true;
-  if (category === "assignments") return row.notifyAssignments === true;
-  if (category === "inbox") return row.notifyInbox === true;
-  return row.notifyReports === true;
-}
-
-function isParticipantAllowed(
-  participantId: number,
-  allowedLookup: Record<string, true> | null,
-): boolean {
-  if (!allowedLookup) return true;
-  return Object.hasOwn(allowedLookup, participantKey(participantId));
-}
-
-const PUSH_SUBSCRIPTION_COLUMNS = {
-  id: true,
-  deviceUid: true,
-  participantId: true,
-  endpoint: true,
-  p256dh: true,
-  authSecret: true,
-  notifyMessages: true,
-  notifyAssignments: true,
-  notifyInbox: true,
-  notifyReports: true,
-} as const;
-
 async function queryPushSubscriptionsPage(
   db: SystemDb,
   category: WebPushCategory,
@@ -179,7 +139,18 @@ async function queryPushSubscriptionsPage(
   return db.push_subscriptions.list({
     where,
     limit,
-    columns: PUSH_SUBSCRIPTION_COLUMNS,
+    columns: {
+      id: true,
+      deviceUid: true,
+      participantId: true,
+      endpoint: true,
+      p256dh: true,
+      authSecret: true,
+      notifyMessages: true,
+      notifyAssignments: true,
+      notifyInbox: true,
+      notifyReports: true,
+    },
   });
 }
 
@@ -216,7 +187,7 @@ async function purgeOne(
   db: SystemDb,
   subId: number,
   result: WebPushFanoutResult,
-  countFailure = true,
+  countFailure: boolean,
 ): Promise<void> {
   try {
     await db.push_subscriptions.purge(subId);
@@ -225,6 +196,26 @@ async function purgeOne(
     if (countFailure) {
       result.failed += 1;
     }
+  }
+}
+
+async function purgeBatches(
+  db: SystemDb,
+  ids: number[],
+  result: WebPushFanoutResult,
+  countFailure: boolean,
+): Promise<void> {
+  for (let offset = 0; offset < ids.length; offset += BATCH_SIZE) {
+    const id0 = ids[offset];
+    const id1 = ids[offset + 1];
+    const id2 = ids[offset + 2];
+    const id3 = ids[offset + 3];
+    const pendingPurges: Promise<void>[] = [];
+    if (id0 !== undefined) pendingPurges.push(purgeOne(db, id0, result, countFailure));
+    if (id1 !== undefined) pendingPurges.push(purgeOne(db, id1, result, countFailure));
+    if (id2 !== undefined) pendingPurges.push(purgeOne(db, id2, result, countFailure));
+    if (id3 !== undefined) pendingPurges.push(purgeOne(db, id3, result, countFailure));
+    await Promise.all(pendingPurges);
   }
 }
 
@@ -241,10 +232,18 @@ function collectTargetRows(
     if (targets.length >= limit) break;
     const row = rows[i];
     if (!row) continue;
-    const subKey = subscriptionKey(row.id);
+    const subKey = `s:${row.id}`;
     if (Object.hasOwn(seenSubIds, subKey)) continue;
-    if (!isCategoryEnabled(row, category)) continue;
-    if (!isParticipantAllowed(row.participantId, allowedLookup)) continue;
+    const enabled =
+      category === "messages"
+        ? row.notifyMessages === true
+        : category === "assignments"
+          ? row.notifyAssignments === true
+          : category === "inbox"
+            ? row.notifyInbox === true
+            : row.notifyReports === true;
+    if (!enabled) continue;
+    if (allowedLookup && !Object.hasOwn(allowedLookup, `p:${row.participantId}`)) continue;
     if (excludeUid && row.deviceUid === excludeUid) continue;
     seenSubIds[subKey] = true;
     targets.push(row);
@@ -298,7 +297,7 @@ export async function fanOutWebPushSystem(
     for (let i = 0; i < inputParticipantIds.length; i += 1) {
       const pid = inputParticipantIds[i];
       if (typeof pid !== "number") continue;
-      const key = participantKey(pid);
+      const key = `p:${pid}`;
       if (!Object.hasOwn(lookup, key)) {
         lookup[key] = true;
         deduped.push(pid);
@@ -412,7 +411,7 @@ export async function fanOutWebPushSystem(
     const rawUid = d.deviceUid;
     if (revokedAt === "" && typeof rawUid === "string") {
       if (rawUid.trim() !== "") {
-        activeDeviceUids[deviceKey(rawUid)] = true;
+        activeDeviceUids[`d:${rawUid}`] = true;
       }
     }
   }
@@ -423,7 +422,7 @@ export async function fanOutWebPushSystem(
     if (!p) continue;
     const pid = p.id;
     if (p.active === true && typeof pid === "number") {
-      activeParticipantIds[participantKey(pid)] = true;
+      activeParticipantIds[`p:${pid}`] = true;
     }
   }
 
@@ -432,11 +431,11 @@ export async function fanOutWebPushSystem(
   for (let i = 0; i < candidates.length; i += 1) {
     const row = candidates[i];
     if (!row) continue;
-    if (!Object.hasOwn(activeDeviceUids, deviceKey(row.deviceUid))) {
+    if (!Object.hasOwn(activeDeviceUids, `d:${row.deviceUid}`)) {
       staleDeviceSubIds.push(row.id);
       continue;
     }
-    if (!Object.hasOwn(activeParticipantIds, participantKey(row.participantId))) continue;
+    if (!Object.hasOwn(activeParticipantIds, `p:${row.participantId}`)) continue;
     targets.push(row);
   }
 
@@ -455,31 +454,8 @@ export async function fanOutWebPushSystem(
     await Promise.all(pending);
   }
 
-  for (let offset = 0; offset < staleDeviceSubIds.length; offset += BATCH_SIZE) {
-    const id0 = staleDeviceSubIds[offset];
-    const id1 = staleDeviceSubIds[offset + 1];
-    const id2 = staleDeviceSubIds[offset + 2];
-    const id3 = staleDeviceSubIds[offset + 3];
-    const pendingPurges: Promise<void>[] = [];
-    if (id0 !== undefined) pendingPurges.push(purgeOne(db, id0, result, false));
-    if (id1 !== undefined) pendingPurges.push(purgeOne(db, id1, result, false));
-    if (id2 !== undefined) pendingPurges.push(purgeOne(db, id2, result, false));
-    if (id3 !== undefined) pendingPurges.push(purgeOne(db, id3, result, false));
-    await Promise.all(pendingPurges);
-  }
-
-  for (let offset = 0; offset < staleIds.length; offset += BATCH_SIZE) {
-    const id0 = staleIds[offset];
-    const id1 = staleIds[offset + 1];
-    const id2 = staleIds[offset + 2];
-    const id3 = staleIds[offset + 3];
-    const pendingPurges: Promise<void>[] = [];
-    if (id0 !== undefined) pendingPurges.push(purgeOne(db, id0, result, true));
-    if (id1 !== undefined) pendingPurges.push(purgeOne(db, id1, result, true));
-    if (id2 !== undefined) pendingPurges.push(purgeOne(db, id2, result, true));
-    if (id3 !== undefined) pendingPurges.push(purgeOne(db, id3, result, true));
-    await Promise.all(pendingPurges);
-  }
+  await purgeBatches(db, staleDeviceSubIds, result, false);
+  await purgeBatches(db, staleIds, result, true);
 
   return result;
 }
