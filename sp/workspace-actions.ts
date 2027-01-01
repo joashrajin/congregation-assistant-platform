@@ -53,6 +53,7 @@ import {
 import { renderQrDataUri } from "./lib/qr-svg";
 import { OutboundHttpError, safeOutboundFetch } from "./lib/outbound-http";
 import { normalizeAndValidateTimezone } from "./lib/validation";
+import { purgePushSubscriptions } from "./lib/web-push-fanout";
 
 export interface SaveWorkspaceSettingsInput {
   congregationName: string;
@@ -268,6 +269,9 @@ export const toggleParticipantActive = mutation(
 
     const nextActive = input.active === "true" || input.active === "1";
     await db.system.participants.update(row.id, { active: nextActive });
+    if (!nextActive) {
+      await purgePushSubscriptions(db, { participantId: row.id });
+    }
 
     await db.system.audit_events.create({
       action: "participant.status_changed",
@@ -719,6 +723,7 @@ export const revokeMobileDevice = mutation(
         createdAt: new Date().toISOString(),
       });
     }
+    await purgePushSubscriptions(db, { deviceUid: device.deviceUid });
     return { ok: true, deviceId: device.id };
   },
 );

@@ -8,6 +8,7 @@ import {
   mobileJson,
   requireMobileAuth,
 } from "../../../../../../lib/mobile-http";
+import { purgePushSubscriptions } from "../../../../../../lib/web-push-fanout";
 
 export const access = "anyone";
 
@@ -84,6 +85,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       // Best-effort cleanup of push subscription for revoked device.
     }
   }
+
+  await purgePushSubscriptions(db, { deviceUid: target.deviceUid });
 
   return mobileJson(200, { success: true });
 }
