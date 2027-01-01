@@ -1,14 +1,18 @@
+import type { Db, RouteResponse } from "spacepress/server";
 import {
   safeJsonParseArray,
   safeJsonParseNumberArray,
   safeJsonParseStringArray,
   sanitizeChecklistState,
+  slugifyPeerId,
   type BridgeAssignmentStatus,
 } from "./hall-bridge";
 import {
+  buildHallCongregations,
   findCongregationByPeerId,
   type HallCongregationIndex,
 } from "./mobile-hall-duties";
+import { mobileError } from "./mobile-http";
 
 export interface MaintenanceCategoryItem {
   key: string;
@@ -375,4 +379,84 @@ export function computeDueCards(
   }
 
   return out;
+}
+
+export interface MaintenanceAssignmentRecord extends MaintenanceAssignmentRowLike {
+  id: number;
+  hallUid: string;
+}
+
+export interface LoadedOpenMaintenanceAssignment {
+  row: MaintenanceAssignmentRecord;
+  cardRow: MaintenanceCardRowLike | null;
+  ownPeerId: string;
+  ownCongName: string;
+  congIndex: HallCongregationIndex;
+}
+
+export interface LoadOpenMaintenanceAssignmentOutcome {
+  loaded: LoadedOpenMaintenanceAssignment | null;
+  error: RouteResponse | null;
+}
+
+export async function loadOpenMaintenanceAssignment(
+  db: Db,
+  assignmentId: string,
+  closedStatusMessage: string,
+): Promise<LoadOpenMaintenanceAssignmentOutcome> {
+  const [assignmentRows, settingsRows, peerRows] = await Promise.all([
+    db.system.hall_bridge_assignments.list({
+      where: { bridgeAssignmentId: assignmentId },
+      limit: 1,
+    }),
+    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    db.system.hall_bridge_peers.list({ limit: 20 }),
+  ]);
+
+  const row = assignmentRows[0];
+  if (!row) {
+    return {
+      loaded: null,
+      error: mobileError(404, "not_found", "Maintenance assignment not found."),
+    };
+  }
+
+  const settings = settingsRows[0];
+  const ownCongName = settings ? settings.congregationName : "Our congregation";
+  const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
+  const congIndex = buildHallCongregations(peerRows, ownPeerId);
+
+  if (row.holderPeerId !== ownPeerId) {
+    return {
+      loaded: null,
+      error: mobileError(
+        403,
+        "forbidden",
+        "This assignment is currently held by another congregation.",
+      ),
+    };
+  }
+  if (row.status !== "assigned" && row.status !== "in_progress") {
+    return {
+      loaded: null,
+      error: mobileError(409, "invalid_status", closedStatusMessage),
+    };
+  }
+
+  const cardRows = await db.system.hall_bridge_cards.list({
+    where: { hallUid: row.hallUid, bridgeCardId: row.bridgeCardId },
+    limit: 1,
+  });
+  const cardRow = cardRows[0] ?? null;
+
+  return {
+    loaded: {
+      row,
+      cardRow,
+      ownPeerId,
+      ownCongName,
+      congIndex,
+    },
+    error: null,
+  };
 }

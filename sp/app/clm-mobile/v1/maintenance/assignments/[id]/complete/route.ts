@@ -1,8 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { hallBridgePushJob } from "../../../../../../../hall-bridge-push";
-import { isValidBridgeDate, isValidBridgeId, slugifyPeerId } from "../../../../../../../lib/hall-bridge";
-import { buildHallCongregations } from "../../../../../../../lib/mobile-hall-duties";
-import { formatMaintenanceAssignment } from "../../../../../../../lib/mobile-maintenance";
+import { isValidBridgeDate, isValidBridgeId } from "../../../../../../../lib/hall-bridge";
+import {
+  formatMaintenanceAssignment,
+  loadOpenMaintenanceAssignment,
+} from "../../../../../../../lib/mobile-maintenance";
 import {
   mobileError,
   mobileJson,
@@ -69,37 +71,16 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const repairNotes =
     typeof body.repairNotes === "string" ? body.repairNotes.slice(0, 4000) : "";
 
-  const [assignmentRows, settingsRows, peerRows] = await Promise.all([
-    db.system.hall_bridge_assignments.list({
-      where: { bridgeAssignmentId: assignmentId },
-      limit: 1,
-    }),
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    db.system.hall_bridge_peers.list({ limit: 20 }),
-  ]);
-
-  const row = assignmentRows[0];
-  if (!row) {
-    return mobileError(404, "not_found", "Maintenance assignment not found.");
+  const loadedResult = await loadOpenMaintenanceAssignment(
+    db,
+    assignmentId,
+    "Only open assignments can be completed.",
+  );
+  const loaded = loadedResult.loaded;
+  if (!loaded) {
+    return loadedResult.error ?? mobileError(404, "not_found", "Maintenance assignment not found.");
   }
-
-  const settings = settingsRows[0];
-  const ownCongName = settings ? settings.congregationName : "Our congregation";
-  const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
-  const congIndex = buildHallCongregations(peerRows, ownPeerId);
-
-  if (row.holderPeerId !== ownPeerId) {
-    return mobileError(403, "forbidden", "This assignment is currently held by another congregation.");
-  }
-  if (row.status !== "assigned" && row.status !== "in_progress") {
-    return mobileError(409, "invalid_status", "Only open assignments can be completed.");
-  }
-
-  const cardRows = await db.system.hall_bridge_cards.list({
-    where: { hallUid: row.hallUid, bridgeCardId: row.bridgeCardId },
-    limit: 1,
-  });
-  const cardRow = cardRows[0] ?? null;
+  const row = loaded.row;
 
   const nowIso = new Date().toISOString();
   const nextVersion = row.rowVersion + 1;
@@ -125,11 +106,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   return mobileJson(
     200,
-    formatMaintenanceAssignment(updatedRow, cardRow, {
-      ownPeerId,
-      ownCongName,
+    formatMaintenanceAssignment(updatedRow, loaded.cardRow, {
+      ownPeerId: loaded.ownPeerId,
+      ownCongName: loaded.ownCongName,
       isManager: true,
-      congIndex,
+      congIndex: loaded.congIndex,
     }),
   );
 }
