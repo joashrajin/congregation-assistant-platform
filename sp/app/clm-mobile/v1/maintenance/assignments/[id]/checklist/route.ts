@@ -1,4 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import { hallBridgePushJob } from "../../../../../../../hall-bridge-push";
 import {
   isValidBridgeId,
   isValidChecklistStatus,
@@ -6,11 +7,12 @@ import {
   sanitizeChecklistState,
 } from "../../../../../../../lib/hall-bridge";
 import {
-  commitMaintenanceAssignmentUpdate,
+  formatMaintenanceAssignment,
   loadOpenMaintenanceAssignment,
 } from "../../../../../../../lib/mobile-maintenance";
 import {
   mobileError,
+  mobileJson,
   parseJsonObject,
   requireMobileAuth,
 } from "../../../../../../../lib/mobile-http";
@@ -48,10 +50,10 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     assignmentId,
     "Checklist items can only be updated on open assignments.",
   );
-  if (!loadedResult.ok) {
-    return loadedResult.response!;
+  const loaded = loadedResult.loaded;
+  if (!loaded) {
+    return loadedResult.error ?? mobileError(404, "not_found", "Maintenance assignment not found.");
   }
-  const loaded = loadedResult.data!;
   const row = loaded.row;
 
   let existingRaw: unknown = {};
@@ -71,13 +73,31 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   );
   const nextStatus: "assigned" | "in_progress" =
     row.status === "assigned" ? "in_progress" : "in_progress";
+  const nextVersion = row.rowVersion + 1;
 
-  return commitMaintenanceAssignmentUpdate(db, loaded, {
-    patch: {
-      status: nextStatus,
-      checklistStateJson: JSON.stringify(merged.state),
-    },
+  const updatedRow = await db.system.hall_bridge_assignments.update(row.id, {
+    status: nextStatus,
+    checklistStateJson: JSON.stringify(merged.state),
+    rowVersion: nextVersion,
     updatedAtIso: nowIso,
-    isManager: device.mode === "admin",
   });
+
+  try {
+    await hallBridgePushJob.enqueue(
+      { hallUid: row.hallUid, bridgeAssignmentId: row.bridgeAssignmentId },
+      { key: `asg:${row.bridgeAssignmentId}` },
+    );
+  } catch {
+    // Periodic sync cron remains the fallback if enqueue fails.
+  }
+
+  return mobileJson(
+    200,
+    formatMaintenanceAssignment(updatedRow, loaded.cardRow, {
+      ownPeerId: loaded.ownPeerId,
+      ownCongName: loaded.ownCongName,
+      isManager: device.mode === "admin",
+      congIndex: loaded.congIndex,
+    }),
+  );
 }
