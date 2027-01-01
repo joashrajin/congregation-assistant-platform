@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { transformWithOxc } from "vite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { MockHttpError, mutationMeta } = vi.hoisted(() => {
@@ -380,5 +383,285 @@ describe("workspace ministry mutations", () => {
     expect(mock.tables.group_visits).toHaveLength(1);
     await run(deleteWorkspaceGroupVisit)(ctx, { visitUid: String(visit.visitUid) });
     expect(mock.tables.group_visits).toHaveLength(0);
+  });
+});
+
+interface VNode {
+  type: string | symbol | ((props: Record<string, unknown>) => unknown);
+  props: Record<string, unknown>;
+}
+
+const FRAGMENT = Symbol("Fragment");
+const VOID_TAGS = new Set(["input", "br", "hr", "img", "meta", "link"]);
+
+function h(
+  type: VNode["type"],
+  props: Record<string, unknown> | null,
+  ...children: unknown[]
+): VNode {
+  return {
+    type,
+    props: {
+      ...(props ?? {}),
+      children: children.length === 1 ? children[0] : children,
+    },
+  };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderToHtml(node: unknown): string {
+  if (node === null || node === undefined || typeof node === "boolean") {
+    return "";
+  }
+  if (typeof node === "string" || typeof node === "number") {
+    return escapeHtml(String(node));
+  }
+  if (Array.isArray(node)) {
+    return node.map((child) => renderToHtml(child)).join("");
+  }
+  const vnode = node as VNode;
+  if (vnode.type === FRAGMENT) {
+    return renderToHtml(vnode.props.children);
+  }
+  if (typeof vnode.type === "function") {
+    return renderToHtml(vnode.type(vnode.props));
+  }
+  const tag = String(vnode.type);
+  let attrs = "";
+  for (const [rawKey, rawVal] of Object.entries(vnode.props)) {
+    if (
+      rawKey === "children" ||
+      rawKey === "key" ||
+      rawVal === undefined ||
+      rawVal === null ||
+      rawVal === false
+    ) {
+      continue;
+    }
+    const key =
+      rawKey === "className"
+        ? "class"
+        : rawKey === "htmlFor"
+          ? "for"
+          : rawKey === "defaultValue"
+            ? "value"
+            : rawKey === "defaultChecked"
+              ? "checked"
+              : rawKey;
+    if (key === "style") continue;
+    if (rawVal === true) {
+      attrs += ` ${key}`;
+    } else {
+      attrs += ` ${key}="${escapeHtml(String(rawVal))}"`;
+    }
+  }
+  if (VOID_TAGS.has(tag)) {
+    return `<${tag}${attrs}>`;
+  }
+  return `<${tag}${attrs}>${renderToHtml(vnode.props.children)}</${tag}>`;
+}
+
+interface FormStateEntry {
+  pending: boolean;
+  error: { code: string; message: string; fields: Record<string, string> } | null;
+  result: unknown;
+  values: Record<string, string>;
+}
+
+const territoryFormStates = new Map<unknown, FormStateEntry>();
+
+async function loadTerritoriesPageFn(): Promise<
+  (props: { db: { system: Record<string, unknown> } }) => Promise<unknown>
+> {
+  const fullPath = resolve(process.cwd(), "sp/app/workspace/territories/page.tsx");
+  const source = readFileSync(fullPath, "utf8");
+  const transformed = await transformWithOxc(source, fullPath, {
+    jsx: { runtime: "classic", pragma: "__h", pragmaFrag: "__Fragment" },
+  });
+  const body = transformed.code
+    .replace(/import\s+[\s\S]*?from\s+["'][^"']+["'];?/g, "")
+    .replace(/export\s+const\s+\w+\s*=\s*[\s\S]*?;/g, "")
+    .replace("export default async function ", "async function ");
+
+  const fnNameMatch = /async function (\w+)/.exec(body);
+  const fnName = fnNameMatch?.[1] ?? "WorkspaceTerritoriesPage";
+
+  const factory = new Function(
+    "__h",
+    "__Fragment",
+    "useFormState",
+    "WorkspaceSubnav",
+    "decideWorkspaceTerritoryRequest",
+    "issueWorkspaceTerritory",
+    "returnWorkspaceTerritory",
+    `${body}\nreturn ${fnName};`,
+  );
+
+  return factory(
+    h,
+    FRAGMENT,
+    (action: unknown) =>
+      territoryFormStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
+    (props: Record<string, unknown>) =>
+      h(
+        "nav",
+        { className: "subnav-pills", "data-active": props.active },
+        h("a", { href: "/workspace" }, "People & settings"),
+      ),
+    decideWorkspaceTerritoryRequest,
+    issueWorkspaceTerritory,
+    returnWorkspaceTerritory,
+  ) as (props: { db: { system: Record<string, unknown> } }) => Promise<unknown>;
+}
+
+describe("workspace territories SSR", () => {
+  beforeEach(() => {
+    territoryFormStates.clear();
+  });
+
+  it("bounds <option> count to O(T + P) at query limits with one shared issue form", async () => {
+    const mock = createMockDb();
+    mock.tables.territories = Array.from({ length: 120 }, (_, i) => ({
+      id: i + 1,
+      territoryUid: `terr_${String(i + 1).padStart(3, "0")}`,
+      code: `T-${String(i + 1).padStart(3, "0")}`,
+      label: `Block ${String(i + 1)}`,
+      category: "residential",
+      assigneeParticipantId: null,
+      assigneeName: null,
+      checkedOutDate: null,
+      dueDate: null,
+      lastWorkedDate: null,
+    }));
+    mock.tables.participants = Array.from({ length: 200 }, (_, i) => ({
+      id: i + 1,
+      participantUid: `part_${String(i + 1).padStart(3, "0")}`,
+      displayName: `Publisher ${String(i + 1)}`,
+      active: true,
+    }));
+    mock.tables.territory_requests = [];
+
+    const TerritoriesPage = await loadTerritoriesPageFn();
+    const html = renderToHtml(await TerritoriesPage({ db: mock.db }));
+
+    const optionMatches = html.match(/<option\b/g) ?? [];
+    expect(optionMatches.length).toBeLessThanOrEqual(322);
+    expect(optionMatches.length).toBe(322);
+
+    const territorySelects = html.match(/<select\b[^>]*name="territoryUid"/g) ?? [];
+    const participantSelects = html.match(/<select\b[^>]*name="participantUid"/g) ?? [];
+    expect(territorySelects).toHaveLength(1);
+    expect(participantSelects).toHaveLength(1);
+
+    expect(html).toContain("<h2>Issue territory</h2>");
+    expect(html).toContain('name="dueDate"');
+    expect(html).toContain("T-001 — Block 1");
+    expect(html).toContain("Publisher 200");
+    expect(html).toContain('<span class="status-pill status-ok">Available</span>');
+  });
+
+  it("renders empty-state note when all territories are issued and preserves return forms", async () => {
+    const mock = createMockDb();
+    mock.tables.territories = [
+      {
+        id: 1,
+        territoryUid: "terr_issued_1",
+        code: "T-01",
+        label: "North Square",
+        category: "residential",
+        assigneeParticipantId: 1,
+        assigneeName: "Alice Example",
+        checkedOutDate: "2027-01-10",
+        dueDate: "2027-05-10",
+        lastWorkedDate: null,
+      },
+    ];
+    mock.tables.territory_requests = [];
+
+    const TerritoriesPage = await loadTerritoriesPageFn();
+    const html = renderToHtml(await TerritoriesPage({ db: mock.db }));
+
+    expect(html).toContain("<h2>Issue territory</h2>");
+    expect(html).toContain('<p class="eyebrow-note">No available territory cards to issue.</p>');
+    expect(html).not.toContain('name="territoryUid" required');
+    expect(html).not.toContain('name="participantUid"');
+    expect(html).toContain('<span class="status-pill">Issued</span>');
+    expect(html).toContain('name="workedDate"');
+    expect(html).toContain("Return");
+  });
+
+  it("renders empty-state note when no active participants exist", async () => {
+    const mock = createMockDb();
+    mock.tables.participants = [
+      {
+        id: 2,
+        participantUid: "part_inactive_002",
+        displayName: "Bob Inactive",
+        active: false,
+      },
+    ];
+    mock.tables.territory_requests = [];
+
+    const TerritoriesPage = await loadTerritoriesPageFn();
+    const html = renderToHtml(await TerritoriesPage({ db: mock.db }));
+
+    expect(html).toContain(
+      '<p class="eyebrow-note">No active publishers available to assign a territory.</p>',
+    );
+    expect(html).not.toContain('name="participantUid"');
+  });
+
+  it("lists only available territories in the shared select and surfaces issue errors in the alert banner", async () => {
+    const mock = createMockDb();
+    mock.tables.territories = [
+      {
+        id: 1,
+        territoryUid: "terr_avail_1",
+        code: "T-01",
+        label: "Available Block",
+        category: "residential",
+        assigneeParticipantId: null,
+        assigneeName: null,
+        checkedOutDate: null,
+        dueDate: null,
+        lastWorkedDate: null,
+      },
+      {
+        id: 2,
+        territoryUid: "terr_issued_2",
+        code: "T-02",
+        label: "Issued Block",
+        category: "business",
+        assigneeParticipantId: 1,
+        assigneeName: "Alice Example",
+        checkedOutDate: "2027-01-12",
+        dueDate: null,
+        lastWorkedDate: null,
+      },
+    ];
+    mock.tables.territory_requests = [];
+    territoryFormStates.set(issueWorkspaceTerritory, {
+      pending: false,
+      error: { code: "invalid_input", message: "Choose a territory and a publisher.", fields: {} },
+      result: null,
+      values: {},
+    });
+
+    const TerritoriesPage = await loadTerritoriesPageFn();
+    const html = renderToHtml(await TerritoriesPage({ db: mock.db }));
+
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Choose a territory and a publisher.");
+    expect(html).toContain('<option value="terr_avail_1">T-01 — Available Block</option>');
+    expect(html).not.toContain('<option value="terr_issued_2">');
+    expect(html).toContain('<input type="hidden" name="territoryUid" value="terr_issued_2">');
+    expect(html).toContain('name="workedDate"');
   });
 });
