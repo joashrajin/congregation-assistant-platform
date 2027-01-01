@@ -290,7 +290,7 @@ describe("webPushFanoutJob and mobile write route offloading", () => {
     };
   }
 
-  it("POST /clm-mobile/v1/messages enqueues webPushFanoutJob once, queries participants only once for non-all audience, and does not send inline", async () => {
+  it("POST /clm-mobile/v1/messages enqueues webPushFanoutJob once, skips participants for non-group audience, and does not send inline", async () => {
     const { db, admin } = seedAuthDevices();
     const enqueueSpy = vi.spyOn(webPushFanoutJob, "enqueue").mockResolvedValue({ id: "job-1" } as never);
 
@@ -322,8 +322,8 @@ describe("webPushFanoutJob and mobile write route offloading", () => {
     expect(jobInput.payload.type).toBe("messages");
     expect(mockSend).not.toHaveBeenCalled();
     expect(db.listCounts.push_subscriptions ?? 0).toBe(0);
-    // participants.list is called ONLY once (for groups), NOT twice
-    expect(db.listCounts.participants).toBe(1);
+    // participants.list is skipped completely for non-group audiences
+    expect(db.listCounts.participants ?? 0).toBe(0);
   });
 
   it("POST /clm-mobile/v1/assignment-notices enqueues webPushFanoutJob once without scanning participants/admin devices or sending inline", async () => {

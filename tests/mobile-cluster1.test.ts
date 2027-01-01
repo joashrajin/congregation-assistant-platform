@@ -117,6 +117,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         if ("isNull" in ops && ops.isNull === true) {
           return row[k] === null || row[k] === undefined;
         }
+        if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(row[k])) return false;
         if ("gte" in ops && !(String(row[k] ?? "") >= String(ops.gte ?? ""))) return false;
         if ("lte" in ops && !(String(row[k] ?? "") <= String(ops.lte ?? ""))) return false;
         return true;
@@ -1412,5 +1413,174 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(
       db.tables.public_witnessing_bookings.filter((b) => b.shiftUid === "shift-legacy"),
     ).toHaveLength(0);
+  });
+
+  it("queries notice_proposals with indexed status and author filters and excludes withdrawn rows", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    const tokenKeyBuf = Buffer.from(process.env.CLM_TOKEN_KEY!, "hex");
+    const elderKeys = makeKeypair();
+    const elderToken = randomBytes(24).toString("base64url");
+    db.tables.participants.push({
+      id: 3,
+      participantUid: "part-elder",
+      displayName: "Jordan Elder",
+      roleKind: "elder",
+      active: true,
+      privacyNoticeRevisionAck: 0,
+    });
+    db.tables.mobile_devices.push({
+      id: 12,
+      deviceUid: "dev-elder",
+      participantId: 3,
+      mode: "participant",
+      platform: "android",
+      scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+      publicKeySpkiB64: elderKeys.spkiB64,
+      accessTokenHash: hashMobileSecret("mobile.access", elderToken, tokenKeyBuf),
+      accessExpiresAt: "2099-01-01T00:00:00.000Z",
+      refreshExpiresAt: "2099-01-01T00:00:00.000Z",
+      revokedAt: null,
+    });
+    const elder = { deviceId: "dev-elder", token: elderToken, privateKey: elderKeys.privateKey };
+
+    // Seed 205 withdrawn proposals to ensure they never hide waiting or answered rows
+    for (let i = 0; i < 205; i += 1) {
+      db.tables.notice_proposals.push({
+        id: 2000 + i,
+        proposalUid: `prop-withdrawn-${i}`,
+        authorParticipantId: i % 2 === 0 ? 3 : 1,
+        authorName: i % 2 === 0 ? "Jordan Elder" : "Alex Coordinator",
+        title: `Withdrawn ${i}`,
+        body: "Old withdrawn body",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "withdrawn",
+        createdAt: `2026-06-01T00:00:${String(i % 60).padStart(2, "0")}.000Z`,
+        updatedAt: `2026-06-02T00:00:${String(i % 60).padStart(2, "0")}.000Z`,
+      });
+    }
+    db.tables.notice_proposals.push(
+      {
+        id: 1901,
+        proposalUid: "prop-waiting-elder",
+        authorParticipantId: 3,
+        authorName: "Jordan Elder",
+        title: "Elder Waiting",
+        body: "Waiting body 1",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "waiting",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        id: 1902,
+        proposalUid: "prop-waiting-coord",
+        authorParticipantId: 1,
+        authorName: "Alex Coordinator",
+        title: "Coord Waiting",
+        body: "Waiting body 2",
+        category: "schedules",
+        audienceType: "all",
+        isStanding: false,
+        status: "waiting",
+        createdAt: "2026-01-03T00:00:00.000Z",
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      },
+      {
+        id: 1903,
+        proposalUid: "prop-approved-elder",
+        authorParticipantId: 3,
+        authorName: "Jordan Elder",
+        title: "Elder Approved",
+        body: "Approved body",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "approved",
+        decidedByName: "Alex Coordinator",
+        decidedAt: "2026-01-04T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-04T00:00:00.000Z",
+      },
+      {
+        id: 1904,
+        proposalUid: "prop-declined-coord",
+        authorParticipantId: 1,
+        authorName: "Alex Coordinator",
+        title: "Coord Declined",
+        body: "Declined body",
+        decisionNote: "Already announced",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "declined",
+        decidedByName: "Alex Coordinator",
+        decidedAt: "2026-01-05T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      },
+    );
+
+    const ctx = { db } as never;
+
+    // 1. Coordinator (canApprove) runs two indexed queries without author filter
+    db.listCalls.length = 0;
+    const coordRes = await getProposals(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/messages/proposals", ...coord }) as never,
+      ctx,
+    );
+    expect(coordRes.status).toBe(200);
+    const coordBody = parseBody(coordRes);
+    expect(coordBody.waiting.map((w: { id: string }) => w.id)).toEqual([
+      "prop-waiting-coord",
+      "prop-waiting-elder",
+    ]);
+    expect(coordBody.answered.map((a: { id: string }) => a.id)).toEqual([
+      "prop-declined-coord",
+      "prop-approved-elder",
+    ]);
+    expect(coordBody.answered[0].decisionNote).toBe("Already announced");
+    expect(coordBody.answered[0].body).toBe("Declined body");
+    expect("body" in coordBody.answered[1]).toBe(false);
+
+    const coordQueries = db.listCalls.filter((c) => c.table === "notice_proposals");
+    expect(coordQueries).toHaveLength(2);
+    expect(coordQueries[0]?.opts).toEqual({
+      where: { status: "waiting" },
+      orderBy: { createdAt: "desc" },
+      limit: 50,
+    });
+    expect(coordQueries[1]?.opts).toEqual({
+      where: { status: { in: ["approved", "declined"] } },
+      orderBy: { updatedAt: "desc" },
+      limit: 20,
+    });
+
+    // 2. Non-approver elder scopes both indexed queries to authorParticipantId
+    db.listCalls.length = 0;
+    const elderRes = await getProposals(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/messages/proposals", ...elder }) as never,
+      ctx,
+    );
+    expect(elderRes.status).toBe(200);
+    const elderBody = parseBody(elderRes);
+    expect(elderBody.waiting.map((w: { id: string }) => w.id)).toEqual(["prop-waiting-elder"]);
+    expect(elderBody.answered.map((a: { id: string }) => a.id)).toEqual(["prop-approved-elder"]);
+
+    const elderQueries = db.listCalls.filter((c) => c.table === "notice_proposals");
+    expect(elderQueries).toHaveLength(2);
+    expect(elderQueries[0]?.opts).toEqual({
+      where: { status: "waiting", authorParticipantId: 3 },
+      orderBy: { createdAt: "desc" },
+      limit: 50,
+    });
+    expect(elderQueries[1]?.opts).toEqual({
+      where: { status: { in: ["approved", "declined"] }, authorParticipantId: 3 },
+      orderBy: { updatedAt: "desc" },
+      limit: 20,
+    });
   });
 });

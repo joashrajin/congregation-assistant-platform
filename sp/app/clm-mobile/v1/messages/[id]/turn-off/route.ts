@@ -39,6 +39,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   });
 
   const allNotices = await db.system.notices.list({
+    where: { turnedOffAt: { isNull: true } },
     orderBy: { createdAt: "desc" },
     limit: 150,
     columns: { noticeUid: true, revision: true, turnedOffAt: true },
