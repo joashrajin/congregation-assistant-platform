@@ -1,4 +1,5 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
+import { WorkspaceSubnav } from "../../../../components/WorkspaceSubnav";
 import {
   MAX_IMPORT_PARTS_PER_WEEK,
   MAX_IMPORT_WEEKS,
@@ -52,21 +53,20 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
 
   return (
     <>
-      <div className="print-toolbar no-print">
-        <Link className="pill-link" href="/workspace/schedule">
-          ← Schedule
-        </Link>
-        <Link className="pill-link" href="/workspace/prints/schedule">
-          Printable schedule
-        </Link>
-      </div>
-
       <h1>Bulk schedule import</h1>
       <p className="lead">
         Paste a structured JSON schedule to run a dry-run preview before importing. Re-importing the
         same meeting dates updates headings and part titles idempotently while keeping existing
         participant assignments intact.
       </p>
+
+      <WorkspaceSubnav active="schedule-import" />
+
+      <div className="print-toolbar no-print">
+        <Link className="pill-link" href="/workspace/prints/schedule">
+          Printable schedule
+        </Link>
+      </div>
 
       <div className="notice">
         <p>

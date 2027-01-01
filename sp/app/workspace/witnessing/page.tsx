@@ -1,4 +1,5 @@
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
   cancelWitnessingBooking,
   createWitnessingShift,
@@ -44,14 +45,13 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
 
   return (
     <>
-      <p className="eyebrow-note">
-        <Link href="/workspace">← Workspace</Link>
-      </p>
       <h1>Public Witnessing</h1>
       <p className="lead">
         Add upcoming cart or public witnessing shifts, review bookings, and cancel slots when plans
         change.
       </p>
+
+      <WorkspaceSubnav active="witnessing" />
 
       {errorMessage !== "" && (
         <div className="notice notice-error" role="alert">

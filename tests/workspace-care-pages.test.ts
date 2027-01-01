@@ -242,6 +242,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     "__Fragment",
     "Link",
     "useFormState",
+    "WorkspaceSubnav",
     "createWitnessingShift",
     "deleteWitnessingShift",
     "cancelWitnessingBooking",
@@ -266,6 +267,12 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     (props: Record<string, unknown>) => h("a", { href: props.href }, props.children),
     (action: unknown) =>
       formStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
+    (props: Record<string, unknown>) =>
+      h(
+        "nav",
+        { className: "subnav-pills", "data-active": props.active },
+        h("a", { href: "/workspace" }, "People & settings"),
+      ),
     careActions.createWitnessingShift,
     careActions.deleteWitnessingShift,
     careActions.cancelWitnessingBooking,

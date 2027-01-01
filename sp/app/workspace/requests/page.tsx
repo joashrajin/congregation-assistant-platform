@@ -1,4 +1,5 @@
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
+import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
   decideNoticeProposal,
   markAssignmentNoticeHandled,
@@ -35,14 +36,13 @@ export default async function WorkspaceRequestsPage({ db }: PageProps) {
 
   return (
     <>
-      <p className="eyebrow-note">
-        <Link href="/workspace">← Workspace</Link>
-      </p>
       <h1>Requests &amp; Proposals</h1>
       <p className="lead">
         Approve or decline notice proposals, clear open assignment notices, and manage upcoming
         away dates submitted by publishers.
       </p>
+
+      <WorkspaceSubnav active="requests" />
 
       {errorMessage !== "" && (
         <div className="notice notice-error" role="alert">
