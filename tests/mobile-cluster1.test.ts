@@ -911,6 +911,120 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(elderQueriedTables).not.toContain("emergency_deletion_requests");
   });
 
+  it("runs all 7 admin overview queries in a single concurrent wave", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    db.tables.assignment_notices.push({ id: 1, status: "open" });
+    db.tables.notice_proposals.push({ id: 2, status: "waiting" });
+    db.tables.auxiliary_pioneer_applications.push({ id: 3, status: "open" });
+    db.tables.territory_requests.push({ id: 4, status: "open" });
+    db.tables.emergency_deletion_requests.push({ id: 5, status: "open" });
+    db.tables.notices.push({ id: 6, turnedOffAt: null });
+    db.tables.special_events.push({
+      id: 7,
+      eventUid: "ev-wave",
+      eventType: "assembly",
+      label: "Wave Test",
+      startDate: "2099-05-01",
+      endDate: "2099-05-02",
+    });
+
+    const overviewTables = new Set([
+      "assignment_notices",
+      "notice_proposals",
+      "auxiliary_pioneer_applications",
+      "territory_requests",
+      "emergency_deletion_requests",
+      "special_events",
+      "notices",
+    ]);
+
+    let releaseFirstWave!: () => void;
+    const firstWaveGate = new Promise<void>((resolve) => {
+      releaseFirstWave = resolve;
+    });
+    let markFirstWaveStarted!: () => void;
+    const firstWaveStarted = new Promise<void>((resolve) => {
+      markFirstWaveStarted = resolve;
+    });
+
+    const startedBeforeRelease: string[] = [];
+    let released = false;
+    let inFlight = 0;
+    let waves = 0;
+
+    const wrappedDb = {
+      ...db,
+      system: new Proxy(db.system, {
+        get(target, prop: string) {
+          const table = target[prop];
+          if (!overviewTables.has(prop)) return table;
+          return {
+            ...table,
+            count: async (opts?: { where?: Record<string, unknown> }) => {
+              if (inFlight === 0) waves += 1;
+              inFlight += 1;
+              if (!released) startedBeforeRelease.push(prop);
+              try {
+                if (prop === "assignment_notices") {
+                  markFirstWaveStarted();
+                  await firstWaveGate;
+                }
+                return await table.count(opts);
+              } finally {
+                inFlight -= 1;
+              }
+            },
+            list: async (opts?: {
+              where?: Record<string, unknown>;
+              orderBy?: Record<string, "asc" | "desc">;
+              limit?: number;
+              columns?: Record<string, boolean>;
+            }) => {
+              if (inFlight === 0) waves += 1;
+              inFlight += 1;
+              if (!released) startedBeforeRelease.push(prop);
+              try {
+                return await table.list(opts);
+              } finally {
+                inFlight -= 1;
+              }
+            },
+          };
+        },
+      }),
+    };
+
+    const resPromise = getAdminOverview(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/overview/admin", ...coord }) as never,
+      { db: wrappedDb } as never,
+    );
+
+    try {
+      await firstWaveStarted;
+      await Promise.resolve();
+      expect(startedBeforeRelease).toContain("emergency_deletion_requests");
+      expect(startedBeforeRelease).toContain("special_events");
+      expect(startedBeforeRelease).toContain("notices");
+      expect(startedBeforeRelease.length).toBe(7);
+    } finally {
+      released = true;
+      releaseFirstWave();
+    }
+
+    const res = await resPromise;
+    expect(res.status).toBe(200);
+    expect(waves).toBe(1);
+    expect(parseBody(res).counts).toEqual({
+      publisherRequests: 1,
+      noticeProposals: 1,
+      auxiliaryPioneerApplications: 1,
+      territoryRequests: 1,
+      emergencyDeletionRequests: 1,
+      activeNotices: 1,
+      upcomingEvents: 1,
+    });
+  });
+
   it("projects only status on shepherding-calls overview and preserves tally fallback", async () => {
     const { db, coord, pub } = setupEnvAndDevices();
     db.tables.shepherding_calls.push(
