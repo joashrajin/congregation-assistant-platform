@@ -403,7 +403,7 @@ export async function loadOpenMaintenanceAssignment(
   db: Db,
   assignmentId: string,
   closedStatusMessage: string,
-  workspaceSettings: MobileWorkspaceSettings | null,
+  workspaceSettings: MobileWorkspaceSettings | null | undefined,
 ): Promise<LoadOpenMaintenanceAssignmentOutcome> {
   const [assignmentRows, peerRows] = await Promise.all([
     db.system.hall_bridge_assignments.list({
