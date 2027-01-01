@@ -345,6 +345,44 @@ export function serializeExtendedModulesFromRows(
   };
 }
 
+/**
+ * Fetches and exports the 8 non-encrypted extended modules in 4-item Promise.all batches.
+ * Encrypted tables (`shepherding_calls`, `emergency_families`), `push_subscriptions`,
+ * revoked devices, raw tokens, and nonces are never queried or returned.
+ */
+export async function exportMigrationExtendedModules(
+  db: SystemDb,
+  participantUidById: Record<string, string>,
+): Promise<MigrationExtendedModules> {
+  const [reportRows, attendanceRows, noticeRows, eventRows] = await Promise.all([
+    db.service_reports.list({ limit: 5000 }),
+    db.attendance_records.list({ limit: 2000 }),
+    db.notices.list({ limit: 500 }),
+    db.special_events.list({ limit: 500 }),
+  ]);
+
+  const [talkRows, territoryRows, fsmRows, visitRows] = await Promise.all([
+    db.public_talks.list({ limit: 500 }),
+    db.territories.list({ limit: 500 }),
+    db.field_service_arrangements.list({ limit: 200 }),
+    db.group_visits.list({ limit: 200 }),
+  ]);
+
+  return serializeExtendedModulesFromRows(
+    {
+      reportRows: reportRows as ReadonlyArray<Record<string, unknown>>,
+      attendanceRows: attendanceRows as ReadonlyArray<Record<string, unknown>>,
+      noticeRows: noticeRows as ReadonlyArray<Record<string, unknown>>,
+      eventRows: eventRows as ReadonlyArray<Record<string, unknown>>,
+      talkRows: talkRows as ReadonlyArray<Record<string, unknown>>,
+      territoryRows: territoryRows as ReadonlyArray<Record<string, unknown>>,
+      fsmRows: fsmRows as ReadonlyArray<Record<string, unknown>>,
+      visitRows: visitRows as ReadonlyArray<Record<string, unknown>>,
+    },
+    participantUidById,
+  );
+}
+
 export function hasAnyExtendedRows(ext: MigrationExtendedModules): boolean {
   return (
     ext.fieldServiceReports.length > 0 ||

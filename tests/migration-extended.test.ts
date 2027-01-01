@@ -10,7 +10,10 @@ import {
   type MigrationExtendedModules,
 } from "../sp/lib/migration-bundle";
 import { buildMigrationBundleFromDb } from "../sp/lib/migration-export";
-import { applyMigrationExtendedModules } from "../sp/lib/migration-extended";
+import {
+  applyMigrationExtendedModules,
+  exportMigrationExtendedModules,
+} from "../sp/lib/migration-extended";
 
 type Row = Record<string, unknown> & { id: number };
 
@@ -25,12 +28,14 @@ function makeInMemoryDb(seed: Record<string, Row[]> = {}) {
     }
     nextId[table] = max + 1;
   }
+  const queriedTables: string[] = [];
 
   const db = new Proxy(
     {},
     {
       get: (_t, table: string) => ({
         list: async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
+          queriedTables.push(table);
           const rows = (store[table] ?? []).filter((r) => {
             if (!opts?.where) return true;
             return Object.entries(opts.where).every(([k, v]) => {
@@ -64,7 +69,7 @@ function makeInMemoryDb(seed: Record<string, Row[]> = {}) {
     },
   ) as unknown as SystemDb;
 
-  return { db, store };
+  return { db, store, queriedTables };
 }
 
 function makeBaseBundle(): MigrationBundleV1 {
@@ -348,6 +353,16 @@ describe("clm-migration-v1 extended modules", () => {
     expect(secondApply.groupVisits).toEqual({ created: 0, updated: 1, skipped: 0 });
     expect(dest.store.service_reports).toHaveLength(1);
     expect(dest.store.public_talks).toHaveLength(1);
+  });
+
+  it("never queries encrypted or push tables in exportMigrationExtendedModules", async () => {
+    const { db, queriedTables } = makeInMemoryDb();
+    await exportMigrationExtendedModules(db, {});
+    expect(queriedTables).not.toContain("shepherding_calls");
+    expect(queriedTables).not.toContain("emergency_families");
+    expect(queriedTables).not.toContain("push_subscriptions");
+    expect(queriedTables).not.toContain("mobile_devices");
+    expect(queriedTables).not.toContain("mobile_request_nonces");
   });
 
   it("rejects duplicate keys, unknown participantUids, and arrays exceeding max caps", () => {
