@@ -138,154 +138,48 @@ function isParticipantAllowed(
   return Object.hasOwn(allowedLookup, participantKey(participantId));
 }
 
+const PUSH_SUBSCRIPTION_COLUMNS = {
+  id: true,
+  deviceUid: true,
+  participantId: true,
+  endpoint: true,
+  p256dh: true,
+  authSecret: true,
+  notifyMessages: true,
+  notifyAssignments: true,
+  notifyInbox: true,
+  notifyReports: true,
+} as const;
+
 async function queryPushSubscriptionsPage(
   db: SystemDb,
   category: WebPushCategory,
   participantChunk: number[] | null,
   limit: number,
 ): Promise<PushSubscriptionTargetRow[]> {
-  if (participantChunk !== null) {
-    if (category === "messages") {
-      return db.push_subscriptions.list({
-        where: { notifyMessages: true, participantId: { in: participantChunk } },
-        limit,
-        columns: {
-          id: true,
-          deviceUid: true,
-          participantId: true,
-          endpoint: true,
-          p256dh: true,
-          authSecret: true,
-          notifyMessages: true,
-          notifyAssignments: true,
-          notifyInbox: true,
-          notifyReports: true,
-        },
-      });
-    }
-    if (category === "assignments") {
-      return db.push_subscriptions.list({
-        where: { notifyAssignments: true, participantId: { in: participantChunk } },
-        limit,
-        columns: {
-          id: true,
-          deviceUid: true,
-          participantId: true,
-          endpoint: true,
-          p256dh: true,
-          authSecret: true,
-          notifyMessages: true,
-          notifyAssignments: true,
-          notifyInbox: true,
-          notifyReports: true,
-        },
-      });
-    }
-    if (category === "inbox") {
-      return db.push_subscriptions.list({
-        where: { notifyInbox: true, participantId: { in: participantChunk } },
-        limit,
-        columns: {
-          id: true,
-          deviceUid: true,
-          participantId: true,
-          endpoint: true,
-          p256dh: true,
-          authSecret: true,
-          notifyMessages: true,
-          notifyAssignments: true,
-          notifyInbox: true,
-          notifyReports: true,
-        },
-      });
-    }
-    return db.push_subscriptions.list({
-      where: { notifyReports: true, participantId: { in: participantChunk } },
-      limit,
-      columns: {
-        id: true,
-        deviceUid: true,
-        participantId: true,
-        endpoint: true,
-        p256dh: true,
-        authSecret: true,
-        notifyMessages: true,
-        notifyAssignments: true,
-        notifyInbox: true,
-        notifyReports: true,
-      },
-    });
-  }
-
+  const where: {
+    notifyMessages?: boolean;
+    notifyAssignments?: boolean;
+    notifyInbox?: boolean;
+    notifyReports?: boolean;
+    participantId?: { in: number[] };
+  } = {};
   if (category === "messages") {
-    return db.push_subscriptions.list({
-      where: { notifyMessages: true },
-      limit,
-      columns: {
-        id: true,
-        deviceUid: true,
-        participantId: true,
-        endpoint: true,
-        p256dh: true,
-        authSecret: true,
-        notifyMessages: true,
-        notifyAssignments: true,
-        notifyInbox: true,
-        notifyReports: true,
-      },
-    });
+    where.notifyMessages = true;
+  } else if (category === "assignments") {
+    where.notifyAssignments = true;
+  } else if (category === "inbox") {
+    where.notifyInbox = true;
+  } else {
+    where.notifyReports = true;
   }
-  if (category === "assignments") {
-    return db.push_subscriptions.list({
-      where: { notifyAssignments: true },
-      limit,
-      columns: {
-        id: true,
-        deviceUid: true,
-        participantId: true,
-        endpoint: true,
-        p256dh: true,
-        authSecret: true,
-        notifyMessages: true,
-        notifyAssignments: true,
-        notifyInbox: true,
-        notifyReports: true,
-      },
-    });
-  }
-  if (category === "inbox") {
-    return db.push_subscriptions.list({
-      where: { notifyInbox: true },
-      limit,
-      columns: {
-        id: true,
-        deviceUid: true,
-        participantId: true,
-        endpoint: true,
-        p256dh: true,
-        authSecret: true,
-        notifyMessages: true,
-        notifyAssignments: true,
-        notifyInbox: true,
-        notifyReports: true,
-      },
-    });
+  if (participantChunk !== null) {
+    where.participantId = { in: participantChunk };
   }
   return db.push_subscriptions.list({
-    where: { notifyReports: true },
+    where,
     limit,
-    columns: {
-      id: true,
-      deviceUid: true,
-      participantId: true,
-      endpoint: true,
-      p256dh: true,
-      authSecret: true,
-      notifyMessages: true,
-      notifyAssignments: true,
-      notifyInbox: true,
-      notifyReports: true,
-    },
+    columns: PUSH_SUBSCRIPTION_COLUMNS,
   });
 }
 
