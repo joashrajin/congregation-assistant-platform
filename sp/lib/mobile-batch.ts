@@ -1,28 +1,38 @@
 export const DEFAULT_MOBILE_BATCH_SIZE = 25;
 
-/**
- * Executes async work over `items` in sequential chunks of at most `batchSize`
- * concurrent operations via `Promise.all`.
- */
-export async function runInBoundedBatches<T>(
-  items: readonly T[],
-  worker: (item: T) => Promise<unknown>,
-  batchSize: number = DEFAULT_MOBILE_BATCH_SIZE,
-): Promise<void> {
-  const effectiveSize =
-    Number.isInteger(batchSize) && batchSize > 0 ? batchSize : DEFAULT_MOBILE_BATCH_SIZE;
+export interface MobileBatchRange {
+  start: number;
+  end: number;
+}
 
-  for (let start = 0; start < items.length; start += effectiveSize) {
-    const end = Math.min(start + effectiveSize, items.length);
-    const chunk: Promise<unknown>[] = [];
-    for (let i = start; i < end; i += 1) {
-      const item = items[i];
-      if (item !== undefined) {
-        chunk.push(worker(item));
-      }
-    }
-    if (chunk.length > 0) {
-      await Promise.all(chunk);
-    }
+/**
+ * Normalizes a requested batch size to a positive integer, defaulting to
+ * `DEFAULT_MOBILE_BATCH_SIZE` (25).
+ */
+export function normalizeMobileBatchSize(batchSize?: number): number {
+  if (typeof batchSize === "number" && Number.isInteger(batchSize) && batchSize > 0) {
+    return batchSize;
   }
+  return DEFAULT_MOBILE_BATCH_SIZE;
+}
+
+/**
+ * Splits `totalCount` items into sequential `[start, end)` ranges of at most
+ * `batchSize` (default 25) so callers can run direct typed `Promise.all`
+ * write waves without generic higher-order DB callbacks.
+ */
+export function buildMobileBatchRanges(
+  totalCount: number,
+  batchSize?: number,
+): MobileBatchRange[] {
+  const effectiveSize = normalizeMobileBatchSize(batchSize);
+  const ranges: MobileBatchRange[] = [];
+  if (totalCount <= 0) {
+    return ranges;
+  }
+  for (let start = 0; start < totalCount; start += effectiveSize) {
+    const end = Math.min(start + effectiveSize, totalCount);
+    ranges.push({ start, end });
+  }
+  return ranges;
 }

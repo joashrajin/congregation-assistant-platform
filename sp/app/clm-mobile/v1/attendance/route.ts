@@ -6,7 +6,7 @@ import {
   type AttendanceMeetingKind,
   type AttendanceRecordLike,
 } from "../../../../lib/mobile-attendance";
-import { runInBoundedBatches } from "../../../../lib/mobile-batch";
+import { buildMobileBatchRanges } from "../../../../lib/mobile-batch";
 import { addDaysIso, mondayOfDate } from "../../../../lib/mobile-hall-duties";
 import {
   mobileError,
@@ -414,33 +414,49 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const nowIso = new Date().toISOString();
-  await runInBoundedBatches(coalescedWrites, (w) => {
-    if (w.existingId !== null) {
-      return db.system.attendance_records.update(w.existingId, {
-        meetingDate: w.meetingDate,
-        attendance: w.attendance,
-        inPersonAttendance: w.inPersonAttendance,
-        onlineAttendance: w.onlineAttendance,
-        skipped: w.skipped,
-        skipReason: w.skipReason,
-        circuitVisit: w.circuitVisit,
-        updatedAt: nowIso,
-      });
+  const ranges = buildMobileBatchRanges(coalescedWrites.length);
+  for (let r = 0; r < ranges.length; r += 1) {
+    const range = ranges[r];
+    if (!range) continue;
+    const batch: Promise<unknown>[] = [];
+    for (let i = range.start; i < range.end; i += 1) {
+      const w = coalescedWrites[i];
+      if (!w) continue;
+      if (w.existingId !== null) {
+        batch.push(
+          db.system.attendance_records.update(w.existingId, {
+            meetingDate: w.meetingDate,
+            attendance: w.attendance,
+            inPersonAttendance: w.inPersonAttendance,
+            onlineAttendance: w.onlineAttendance,
+            skipped: w.skipped,
+            skipReason: w.skipReason,
+            circuitVisit: w.circuitVisit,
+            updatedAt: nowIso,
+          }),
+        );
+      } else {
+        batch.push(
+          db.system.attendance_records.create({
+            recordKey: w.recordKey,
+            weekStart: w.weekStart,
+            kind: w.kind,
+            meetingDate: w.meetingDate,
+            attendance: w.attendance,
+            inPersonAttendance: w.inPersonAttendance,
+            onlineAttendance: w.onlineAttendance,
+            skipped: w.skipped,
+            skipReason: w.skipReason,
+            circuitVisit: w.circuitVisit,
+            updatedAt: nowIso,
+          }),
+        );
+      }
     }
-    return db.system.attendance_records.create({
-      recordKey: w.recordKey,
-      weekStart: w.weekStart,
-      kind: w.kind,
-      meetingDate: w.meetingDate,
-      attendance: w.attendance,
-      inPersonAttendance: w.inPersonAttendance,
-      onlineAttendance: w.onlineAttendance,
-      skipped: w.skipped,
-      skipReason: w.skipReason,
-      circuitVisit: w.circuitVisit,
-      updatedAt: nowIso,
-    });
-  });
+    if (batch.length > 0) {
+      await Promise.all(batch);
+    }
+  }
 
   const writtenByKey: Record<string, AttendanceRecordLike> = {};
   for (let i = 0; i < coalescedWrites.length; i += 1) {

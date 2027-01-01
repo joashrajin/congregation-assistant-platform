@@ -14,7 +14,7 @@ import {
   tenthsToHours,
   type ServiceReportRowLike,
 } from "../../../../lib/mobile-field-service";
-import { runInBoundedBatches } from "../../../../lib/mobile-batch";
+import { buildMobileBatchRanges } from "../../../../lib/mobile-batch";
 import {
   mobileError,
   mobileJson,
@@ -476,43 +476,58 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const nowIso = new Date().toISOString();
-  await runInBoundedBatches(writeOps, (op) => {
-    if (op.kind === "clear" && op.existingId !== null) {
-      return db.system.service_reports.purge(op.existingId);
+  const ranges = buildMobileBatchRanges(writeOps.length);
+  for (let r = 0; r < ranges.length; r += 1) {
+    const range = ranges[r];
+    if (!range) continue;
+    const batch: Promise<unknown>[] = [];
+    for (let i = range.start; i < range.end; i += 1) {
+      const op = writeOps[i];
+      if (!op) continue;
+      if (op.kind === "clear" && op.existingId !== null) {
+        batch.push(db.system.service_reports.purge(op.existingId));
+      } else if (op.kind === "update" && op.existingId !== null) {
+        batch.push(
+          db.system.service_reports.update(op.existingId, {
+            sharedInMinistry: op.sharedInMinistry,
+            bibleStudies: op.bibleStudies,
+            auxiliaryPioneer: op.auxiliaryPioneer,
+            hoursTenths: op.hoursTenths,
+            creditHoursTenths: op.creditHoursTenths,
+            remarks: op.remarks,
+            submittedBy: op.submittedBy,
+            submittedByParticipantId: device.participantRowId,
+            locked: isAdmin,
+            updatedAt: nowIso,
+          }),
+        );
+      } else {
+        batch.push(
+          db.system.service_reports.create({
+            reportKey: op.reportKey,
+            participantId: op.participantId,
+            participantUid: op.participantUid,
+            month,
+            year,
+            sharedInMinistry: op.sharedInMinistry,
+            bibleStudies: op.bibleStudies,
+            auxiliaryPioneer: op.auxiliaryPioneer,
+            hoursTenths: op.hoursTenths,
+            creditHoursTenths: op.creditHoursTenths,
+            remarks: op.remarks,
+            submittedBy: op.submittedBy,
+            submittedByParticipantId: device.participantRowId,
+            locked: isAdmin,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          }),
+        );
+      }
     }
-    if (op.kind === "update" && op.existingId !== null) {
-      return db.system.service_reports.update(op.existingId, {
-        sharedInMinistry: op.sharedInMinistry,
-        bibleStudies: op.bibleStudies,
-        auxiliaryPioneer: op.auxiliaryPioneer,
-        hoursTenths: op.hoursTenths,
-        creditHoursTenths: op.creditHoursTenths,
-        remarks: op.remarks,
-        submittedBy: op.submittedBy,
-        submittedByParticipantId: device.participantRowId,
-        locked: isAdmin,
-        updatedAt: nowIso,
-      });
+    if (batch.length > 0) {
+      await Promise.all(batch);
     }
-    return db.system.service_reports.create({
-      reportKey: op.reportKey,
-      participantId: op.participantId,
-      participantUid: op.participantUid,
-      month,
-      year,
-      sharedInMinistry: op.sharedInMinistry,
-      bibleStudies: op.bibleStudies,
-      auxiliaryPioneer: op.auxiliaryPioneer,
-      hoursTenths: op.hoursTenths,
-      creditHoursTenths: op.creditHoursTenths,
-      remarks: op.remarks,
-      submittedBy: op.submittedBy,
-      submittedByParticipantId: device.participantRowId,
-      locked: isAdmin,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-  });
+  }
 
   return mobileJson(200, { saved: savedCount, month, year });
 }

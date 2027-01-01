@@ -16,7 +16,11 @@ vi.mock("node:crypto", async (importOriginal) => {
 
 import { hallBridgePushJob } from "../sp/hall-bridge-push";
 import { buildCanonicalRequest, hashMobileSecret } from "../sp/lib/mobile-auth";
-import { DEFAULT_MOBILE_BATCH_SIZE, runInBoundedBatches } from "../sp/lib/mobile-batch";
+import {
+  buildMobileBatchRanges,
+  DEFAULT_MOBILE_BATCH_SIZE,
+  normalizeMobileBatchSize,
+} from "../sp/lib/mobile-batch";
 import {
   GET as getFieldService,
   PUT as putFieldService,
@@ -402,62 +406,33 @@ function createMobileAuthSeed(params: {
   };
 }
 
-describe("runInBoundedBatches shared helper", () => {
-  it("uses default batch size of 25 and executes chunks sequentially in order", async () => {
+describe("buildMobileBatchRanges shared helper", () => {
+  it("uses default batch size of 25 and splits counts into sequential [start, end) ranges", () => {
     expect(DEFAULT_MOBILE_BATCH_SIZE).toBe(25);
-    const items = Array.from({ length: 60 }, (_, idx) => idx);
-    let inFlight = 0;
-    let maxInFlight = 0;
-    const waveSizes: number[] = [];
-    const seenOrder: number[] = [];
-
-    let currentWaveCount = 0;
-    let waveScheduled = false;
-
-    await runInBoundedBatches(items, async (item) => {
-      inFlight += 1;
-      if (inFlight > maxInFlight) maxInFlight = inFlight;
-      currentWaveCount += 1;
-      if (!waveScheduled) {
-        waveScheduled = true;
-        await new Promise<void>((resolve) =>
-          setImmediate(() => {
-            waveSizes.push(currentWaveCount);
-            currentWaveCount = 0;
-            waveScheduled = false;
-            resolve();
-          }),
-        );
-      } else {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      seenOrder.push(item);
-      inFlight -= 1;
-    });
-
-    expect(maxInFlight).toBe(25);
-    expect(waveSizes).toEqual([25, 25, 10]);
-    expect(seenOrder).toHaveLength(60);
-    // Chunk 0 (0..24) finishes before chunk 1 (25..49) finishes before chunk 2 (50..59)
-    expect(seenOrder.slice(0, 25).every((v) => v < 25)).toBe(true);
-    expect(seenOrder.slice(25, 50).every((v) => v >= 25 && v < 50)).toBe(true);
-    expect(seenOrder.slice(50, 60).every((v) => v >= 50)).toBe(true);
+    expect(buildMobileBatchRanges(60)).toEqual([
+      { start: 0, end: 25 },
+      { start: 25, end: 50 },
+      { start: 50, end: 60 },
+    ]);
+    expect(buildMobileBatchRanges(200)).toHaveLength(8);
+    expect(buildMobileBatchRanges(120)).toHaveLength(5);
+    expect(buildMobileBatchRanges(9)).toEqual([{ start: 0, end: 9 }]);
+    expect(buildMobileBatchRanges(10, 4)).toEqual([
+      { start: 0, end: 4 },
+      { start: 4, end: 8 },
+      { start: 8, end: 10 },
+    ]);
   });
 
-  it("handles empty inputs and falls back to default batch size for invalid batch sizes", async () => {
-    const emptyWorker = vi.fn(async () => {});
-    await runInBoundedBatches([], emptyWorker);
-    expect(emptyWorker).not.toHaveBeenCalled();
-
-    const seen: number[] = [];
-    await runInBoundedBatches(
-      [1, 2, 3],
-      async (n) => {
-        seen.push(n);
-      },
-      0,
-    );
-    expect(seen).toEqual([1, 2, 3]);
+  it("handles empty/non-positive counts and falls back to default batch size for invalid batch sizes", () => {
+    expect(buildMobileBatchRanges(0)).toEqual([]);
+    expect(buildMobileBatchRanges(-5)).toEqual([]);
+    expect(normalizeMobileBatchSize(undefined)).toBe(25);
+    expect(normalizeMobileBatchSize(0)).toBe(25);
+    expect(normalizeMobileBatchSize(-10)).toBe(25);
+    expect(normalizeMobileBatchSize(1.5)).toBe(25);
+    expect(normalizeMobileBatchSize(10)).toBe(10);
+    expect(buildMobileBatchRanges(3, 0)).toEqual([{ start: 0, end: 3 }]);
   });
 });
 

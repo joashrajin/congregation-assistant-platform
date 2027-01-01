@@ -19,7 +19,7 @@ import {
   type HallDutyGroup,
   type HallDutyRowLike,
 } from "../../../../../lib/mobile-hall-duties";
-import { runInBoundedBatches } from "../../../../../lib/mobile-batch";
+import { buildMobileBatchRanges } from "../../../../../lib/mobile-batch";
 import {
   mobileError,
   mobileJson,
@@ -256,18 +256,31 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     }
   }
 
-  await runInBoundedBatches(plannedCreates, (item) =>
-    db.system.hall_bridge_duties.create({
-      dutyKey: item.dutyKey,
-      hallUid: item.hallUid,
-      weekStart: item.weekStart,
-      duty: item.duty,
-      holderPeerId: item.holderPeerId,
-      localGroupLabel: item.localGroupLabel,
-      rowVersion: item.rowVersion,
-      updatedAtIso: item.updatedAtIso,
-    }),
-  );
+  const ranges = buildMobileBatchRanges(plannedCreates.length);
+  for (let r = 0; r < ranges.length; r += 1) {
+    const range = ranges[r];
+    if (!range) continue;
+    const batch: Promise<unknown>[] = [];
+    for (let i = range.start; i < range.end; i += 1) {
+      const item = plannedCreates[i];
+      if (!item) continue;
+      batch.push(
+        db.system.hall_bridge_duties.create({
+          dutyKey: item.dutyKey,
+          hallUid: item.hallUid,
+          weekStart: item.weekStart,
+          duty: item.duty,
+          holderPeerId: item.holderPeerId,
+          localGroupLabel: item.localGroupLabel,
+          rowVersion: item.rowVersion,
+          updatedAtIso: item.updatedAtIso,
+        }),
+      );
+    }
+    if (batch.length > 0) {
+      await Promise.all(batch);
+    }
+  }
 
   const filled = plannedCreates.length;
 

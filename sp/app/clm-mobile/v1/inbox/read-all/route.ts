@@ -1,5 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { runInBoundedBatches } from "../../../../../lib/mobile-batch";
+import { buildMobileBatchRanges } from "../../../../../lib/mobile-batch";
 import {
   type InboxNotificationRow,
   formatInboxFeedPayload,
@@ -45,9 +45,20 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     }
   }
 
-  await runInBoundedBatches(toMarkRead, (row) =>
-    db.system.mobile_notifications.update(row.id, { readAt: nowIso }),
-  );
+  const ranges = buildMobileBatchRanges(toMarkRead.length);
+  for (let r = 0; r < ranges.length; r += 1) {
+    const range = ranges[r];
+    if (!range) continue;
+    const batch: Promise<unknown>[] = [];
+    for (let i = range.start; i < range.end; i += 1) {
+      const row = toMarkRead[i];
+      if (!row) continue;
+      batch.push(db.system.mobile_notifications.update(row.id, { readAt: nowIso }));
+    }
+    if (batch.length > 0) {
+      await Promise.all(batch);
+    }
+  }
 
   const feedRows: InboxNotificationRow[] = [];
   for (let i = 0; i < latestRows.length; i += 1) {
