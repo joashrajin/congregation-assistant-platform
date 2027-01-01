@@ -257,6 +257,32 @@ describe("safeOutboundFetch DNS and redirect protections", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("fails closed with dns_failed without calling fetch when no DNS resolver is registered", async () => {
+    setOutboundDnsResolver(null);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    await expect(
+      safeOutboundFetch("https://loopback-canary.example.test/push-endpoint"),
+    ).rejects.toMatchObject({
+      name: "OutboundHttpError",
+      code: "dns_failed",
+      message: "Outbound host could not be resolved.",
+    });
+
+    // Explicit per-call resolveHost override still works and still blocks private IPs.
+    await expect(
+      safeOutboundFetch("https://loopback-canary.example.test/push-endpoint", {
+        resolveHost: async () => ["127.0.0.1"],
+      }),
+    ).rejects.toMatchObject({
+      name: "OutboundHttpError",
+      code: "blocked_host",
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("rejects HTTP 3xx redirects without following them", async () => {
     const fetchSpy = vi.fn(async (_url: string, init?: RequestInit) => {
       expect(init?.redirect).toBe("manual");
