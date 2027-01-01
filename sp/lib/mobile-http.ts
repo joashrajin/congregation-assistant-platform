@@ -21,6 +21,7 @@ import {
 export const MOBILE_LAST_SEEN_THROTTLE_MS = 5 * 60 * 1000;
 export const MOBILE_NONCE_PRUNE_BATCH_SIZE = 20;
 export const MOBILE_NONCE_PRUNE_THRESHOLD = 10;
+const MOBILE_NONCE_PRUNE_CONCURRENCY = 5;
 
 export interface QueryLike {
   entries(): [string, string][];
@@ -366,16 +367,25 @@ export async function pruneExpiredMobileNonces(db: Db, nowIso: string): Promise<
   const expired = await db.system.mobile_request_nonces.list({
     where: { expiresAt: { lt: nowIso } },
     limit: MOBILE_NONCE_PRUNE_BATCH_SIZE,
+    columns: { id: true },
   });
+  if (expired.length === 0) {
+    return 0;
+  }
   let purged = 0;
-  for (let i = 0; i < expired.length; i += 1) {
-    const row = expired[i];
-    if (!row) continue;
-    try {
-      await db.system.mobile_request_nonces.purge(row.id);
-      purged += 1;
-    } catch {
-      // Ignore individual purge failures (e.g. concurrent cleanup of the same row).
+  for (let offset = 0; offset < expired.length; offset += MOBILE_NONCE_PRUNE_CONCURRENCY) {
+    const batch = expired.slice(offset, offset + MOBILE_NONCE_PRUNE_CONCURRENCY);
+    const results = await Promise.allSettled(
+      batch.map(async (row) => {
+        await db.system.mobile_request_nonces.purge(row.id);
+      }),
+    );
+    for (let i = 0; i < results.length; i += 1) {
+      const result = results[i];
+      if (!result) continue;
+      if (result.status === "fulfilled") {
+        purged += 1;
+      }
     }
   }
   return purged;
