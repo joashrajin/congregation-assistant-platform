@@ -829,6 +829,108 @@ describe("notices, special events, and attendance mobile routes", () => {
     expect(jsonBody(coordMemSave).canWritePartakers).toBe(true);
   });
 
+  it("updates existing attendance records and returns matching GET and PUT shapes with memorial hint", async () => {
+    const { db, elderKeys, elderToken } = setupActors();
+    const ctx = { db } as never;
+
+    db.tables.memorial_attendance.push({
+      id: 1,
+      year: 2025,
+      eventDate: "2025-04-12",
+      inPersonAttendance: 110,
+      onlineAttendance: 12,
+      attendance: 122,
+      partakers: 0,
+      createdAt: "2025-04-12T20:00:00Z",
+      updatedAt: "2025-04-12T20:00:00Z",
+    });
+
+    // Initial create via PUT
+    const createRes = await putAttendance(
+      signRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/attendance",
+        deviceId: "dev_elder",
+        token: elderToken,
+        privateKey: elderKeys.privateKey,
+        body: JSON.stringify({
+          month: 4,
+          year: 2025,
+          meetings: [
+            {
+              kind: "midweek",
+              weekStart: "2025-04-07",
+              inPersonAttendance: 60,
+              onlineAttendance: 10,
+              skipped: false,
+              skipReason: null,
+            },
+          ],
+        }),
+      }) as never,
+      ctx,
+    );
+    expect(createRes.status).toBe(200);
+
+    // Update existing record via PUT with matching expected values
+    const updateRes = await putAttendance(
+      signRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/attendance",
+        deviceId: "dev_elder",
+        token: elderToken,
+        privateKey: elderKeys.privateKey,
+        body: JSON.stringify({
+          month: 4,
+          year: 2025,
+          meetings: [
+            {
+              kind: "midweek",
+              weekStart: "2025-04-07",
+              inPersonAttendance: 65,
+              onlineAttendance: 12,
+              skipped: false,
+              skipReason: null,
+              expected: {
+                attendance: 70,
+                inPersonAttendance: 60,
+                onlineAttendance: 10,
+                skipped: false,
+                skipReason: null,
+              },
+            },
+          ],
+        }),
+      }) as never,
+      ctx,
+    );
+    expect(updateRes.status).toBe(200);
+    const putData = jsonBody(updateRes);
+    expect(putData.memorial).toEqual({ year: 2025, date: "2025-04-12" });
+    const putSlot = (putData.meetings as Record<string, unknown>[]).find(
+      (s) => s.weekStart === "2025-04-07" && s.kind === "midweek",
+    );
+    expect(putSlot?.attendance).toBe(77);
+    expect(putSlot?.inPersonAttendance).toBe(65);
+    expect(putSlot?.onlineAttendance).toBe(12);
+
+    // Subsequent GET returns the exact same shape and values as PUT
+    const getRes = await getAttendance(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/attendance",
+        deviceId: "dev_elder",
+        token: elderToken,
+        privateKey: elderKeys.privateKey,
+        query: { month: "4", year: "2025" },
+      }) as never,
+      ctx,
+    );
+    expect(getRes.status).toBe(200);
+    const getData = jsonBody(getRes);
+    expect(getData).toEqual(putData);
+  });
+
   it("validates pure helpers for notices, special events, and attendance", () => {
     expect(currentServiceYearFor("2026-09-01")).toBe(2027);
     expect(currentServiceYearFor("2026-08-31")).toBe(2026);

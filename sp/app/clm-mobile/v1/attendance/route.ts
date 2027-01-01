@@ -3,7 +3,10 @@ import {
   buildAttendanceRecordKey,
   canAccessAttendance,
   computeMeetingSlotsForMonth,
+  type AttendanceEventLike,
   type AttendanceMeetingKind,
+  type AttendanceRecordLike,
+  type MeetingSlot,
 } from "../../../../lib/mobile-attendance";
 import { addDaysIso, mondayOfDate } from "../../../../lib/mobile-hall-duties";
 import {
@@ -132,6 +135,66 @@ function findMemorialHint(
   return { year, date: evDate };
 }
 
+function computeMonthWindow(
+  month: number,
+  year: number,
+): { monthPrefix: string; rangeStart: string; rangeEnd: string } {
+  const monthPrefix = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
+  const rangeStart = addDaysIso(`${monthPrefix}-01`, -7);
+  const rangeEnd = addDaysIso(`${monthPrefix}-28`, 10);
+  return { monthPrefix, rangeStart, rangeEnd };
+}
+
+function resolveMonthSlots(params: {
+  month: number;
+  year: number;
+  settings: { midweekMeetingDay: string; weekendMeetingDay: string } | undefined;
+  events: AttendanceEventLike[];
+  records: AttendanceRecordLike[];
+}): { midweekDay: string; weekendDay: string; meetings: MeetingSlot[] } {
+  const midweekDay = params.settings ? params.settings.midweekMeetingDay : "thursday";
+  const weekendDay = params.settings ? params.settings.weekendMeetingDay : "sunday";
+  const meetings = computeMeetingSlotsForMonth({
+    month: params.month,
+    year: params.year,
+    midweekDay,
+    weekendDay,
+    events: params.events,
+    records: params.records,
+  });
+  return { midweekDay, weekendDay, meetings };
+}
+
+function buildAttendanceResponse(params: {
+  month: number;
+  year: number;
+  today: string;
+  events: { eventType: string; startDate: string }[];
+  meetings: MeetingSlot[];
+  memorialDate: string | null;
+}): RouteResponse {
+  const memorialHint = findMemorialHint(
+    params.year,
+    params.month,
+    params.today,
+    params.events,
+    params.memorialDate,
+  );
+
+  const body: Record<string, unknown> = {
+    month: params.month,
+    year: params.year,
+    meetings: params.meetings,
+    graphs: true,
+    split: true,
+  };
+  if (memorialHint) {
+    body.memorial = memorialHint;
+  }
+
+  return mobileJson(200, body);
+}
+
 export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
   const auth = await requireMobileAuth(request, db, {
     method: "GET",
@@ -152,9 +215,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "Provide valid month (1-12) and year.");
   }
 
-  const monthPrefix = `${String(parsed.year).padStart(4, "0")}-${String(parsed.month).padStart(2, "0")}`;
-  const rangeStart = addDaysIso(`${monthPrefix}-01`, -7);
-  const rangeEnd = addDaysIso(`${monthPrefix}-28`, 10);
+  const { rangeStart, rangeEnd } = computeMonthWindow(parsed.month, parsed.year);
 
   const [settingsRows, events, records, memorialRows] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
@@ -169,40 +230,23 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.memorial_attendance.list({ where: { year: parsed.year }, limit: 1 }),
   ]);
 
-  const settings = settingsRows[0];
-  const midweekDay = settings ? settings.midweekMeetingDay : "thursday";
-  const weekendDay = settings ? settings.weekendMeetingDay : "sunday";
-
-  const meetings = computeMeetingSlotsForMonth({
+  const { meetings } = resolveMonthSlots({
     month: parsed.month,
     year: parsed.year,
-    midweekDay,
-    weekendDay,
+    settings: settingsRows[0],
     events,
     records,
   });
 
   const memorialRec = memorialRows[0];
-  const memorialHint = findMemorialHint(
-    parsed.year,
-    parsed.month,
-    today,
-    events,
-    memorialRec ? memorialRec.eventDate : null,
-  );
-
-  const body: Record<string, unknown> = {
+  return buildAttendanceResponse({
     month: parsed.month,
     year: parsed.year,
+    today,
+    events,
     meetings,
-    graphs: true,
-    split: true,
-  };
-  if (memorialHint) {
-    body.memorial = memorialHint;
-  }
-
-  return mobileJson(200, body);
+    memorialDate: memorialRec ? memorialRec.eventDate : null,
+  });
 }
 
 export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
@@ -238,9 +282,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const meetingsList: unknown[] = rawMeetings as unknown[];
 
-  const monthPrefix = `${String(parsed.year).padStart(4, "0")}-${String(parsed.month).padStart(2, "0")}`;
-  const rangeStart = addDaysIso(`${monthPrefix}-01`, -7);
-  const rangeEnd = addDaysIso(`${monthPrefix}-28`, 10);
+  const { monthPrefix, rangeStart, rangeEnd } = computeMonthWindow(parsed.month, parsed.year);
 
   const [settingsRows, events, existingRecords] = await Promise.all([
     db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
@@ -254,15 +296,10 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }),
   ]);
 
-  const settings = settingsRows[0];
-  const midweekDay = settings ? settings.midweekMeetingDay : "thursday";
-  const weekendDay = settings ? settings.weekendMeetingDay : "sunday";
-
-  const slots = computeMeetingSlotsForMonth({
+  const { midweekDay, weekendDay, meetings: slots } = resolveMonthSlots({
     month: parsed.month,
     year: parsed.year,
-    midweekDay,
-    weekendDay,
+    settings: settingsRows[0],
     events,
     records: existingRecords,
   });
@@ -442,24 +479,12 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   });
 
   const memorialRec = memorialRows[0];
-  const memorialHint = findMemorialHint(
-    parsed.year,
-    parsed.month,
-    today,
-    events,
-    memorialRec ? memorialRec.eventDate : null,
-  );
-
-  const response: Record<string, unknown> = {
+  return buildAttendanceResponse({
     month: parsed.month,
     year: parsed.year,
+    today,
+    events,
     meetings: freshMeetings,
-    graphs: true,
-    split: true,
-  };
-  if (memorialHint) {
-    response.memorial = memorialHint;
-  }
-
-  return mobileJson(200, response);
+    memorialDate: memorialRec ? memorialRec.eventDate : null,
+  });
 }

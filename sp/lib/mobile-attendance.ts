@@ -67,14 +67,7 @@ export function serviceYearMonths(serviceYear: number): { month: number; year: n
   return out;
 }
 
-export function computeMeetingSlotsForMonth(params: {
-  month: number;
-  year: number;
-  midweekDay: string;
-  weekendDay: string;
-  events: AttendanceEventLike[];
-  records: AttendanceRecordLike[];
-}): {
+export interface MeetingSlot {
   kind: AttendanceMeetingKind;
   weekStart: string;
   date: string;
@@ -88,7 +81,16 @@ export function computeMeetingSlotsForMonth(params: {
   automaticReason: string | null;
   circuitVisit: boolean;
   onlineExpected: boolean;
-}[] {
+}
+
+export function computeMeetingSlotsForMonth(params: {
+  month: number;
+  year: number;
+  midweekDay: string;
+  weekendDay: string;
+  events: AttendanceEventLike[];
+  records: AttendanceRecordLike[];
+}): MeetingSlot[] {
   const monthPrefix = `${String(params.year).padStart(4, "0")}-${String(params.month).padStart(2, "0")}`;
   const firstOfMonth = `${monthPrefix}-01`;
   const lastDayDate = new Date(Date.UTC(params.year, params.month, 0));
@@ -107,21 +109,7 @@ export function computeMeetingSlotsForMonth(params: {
   const startMon = mondayOfDate(firstOfMonth);
   const endMon = mondayOfDate(lastDayStr);
 
-  const slots: {
-    kind: AttendanceMeetingKind;
-    weekStart: string;
-    date: string;
-    attendance: number | null;
-    inPersonAttendance: number | null;
-    onlineAttendance: number | null;
-    skipped: boolean;
-    manualSkip: boolean;
-    skipReason: string | null;
-    automaticSkip: boolean;
-    automaticReason: string | null;
-    circuitVisit: boolean;
-    onlineExpected: boolean;
-  }[] = [];
+  const slots: MeetingSlot[] = [];
 
   let cursor = startMon;
   for (let guard = 0; guard < 8 && cursor <= endMon; guard += 1) {
@@ -236,16 +224,18 @@ export function buildServiceYearAttendance(
       const rec = records[r];
       if (!rec || rec.skipped || !rec.meetingDate.startsWith(prefix)) continue;
       if (rec.kind === "midweek") {
-        if (rec.attendance !== null) {
-          mwTotals.push(rec.attendance);
-          mwAll.push(rec.attendance);
+        const att = rec.attendance;
+        if (att !== null) {
+          mwTotals.push(att);
+          mwAll.push(att);
         }
         if (rec.inPersonAttendance !== null) mwInPerson.push(rec.inPersonAttendance);
         if (rec.onlineAttendance !== null) mwOnline.push(rec.onlineAttendance);
       } else {
-        if (rec.attendance !== null) {
-          weTotals.push(rec.attendance);
-          weAll.push(rec.attendance);
+        const att = rec.attendance;
+        if (att !== null) {
+          weTotals.push(att);
+          weAll.push(att);
         }
         if (rec.inPersonAttendance !== null) weInPerson.push(rec.inPersonAttendance);
         if (rec.onlineAttendance !== null) weOnline.push(rec.onlineAttendance);
