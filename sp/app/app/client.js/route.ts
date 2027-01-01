@@ -18,6 +18,7 @@ const CLIENT_JS = `"use strict";
   var currentMe = null;
   var renderSeq = 0;
   var activeAbortController = null;
+  var nextDomId = 0;
 
   function b64url(bytes) {
     var bin = "";
@@ -69,8 +70,61 @@ const CLIENT_JS = `"use strict";
   }
 
   function showErr(el, msg) {
+    el.setAttribute("role", "alert");
+    el.setAttribute("aria-live", "assertive");
+    el.setAttribute("aria-atomic", "true");
+    el.classList.toggle("hidden", false);
     el.textContent = msg || "";
-    el.classList.toggle("hidden", !msg);
+  }
+
+  function initLiveRegion(el, isAlert) {
+    el.setAttribute("role", isAlert ? "alert" : "status");
+    el.setAttribute("aria-live", isAlert ? "assertive" : "polite");
+    el.setAttribute("aria-atomic", "true");
+    return el;
+  }
+
+  function ensureId(el, prefix) {
+    if (!el.id) {
+      nextDomId += 1;
+      el.id = prefix + "-" + nextDomId;
+    }
+    return el.id;
+  }
+
+  function setFieldError(inputEl, errorEl) {
+    if (!inputEl || !errorEl) return;
+    var errId = ensureId(errorEl, "err");
+    inputEl.setAttribute("aria-invalid", "true");
+    inputEl.setAttribute("aria-describedby", errId);
+  }
+
+  function clearFieldError(inputEl) {
+    if (!inputEl) return;
+    inputEl.removeAttribute("aria-invalid");
+    inputEl.removeAttribute("aria-describedby");
+  }
+
+  function focusElement(el, makeFocusable) {
+    if (!el) return;
+    if (makeFocusable) {
+      el.setAttribute("tabindex", "-1");
+    }
+    if (typeof el.focus === "function") {
+      el.focus();
+    }
+  }
+
+  function findFirstHeading(container, tagName) {
+    if (!container) return null;
+    if (typeof container.querySelector === "function") {
+      return container.querySelector(tagName);
+    }
+    if (typeof container.querySelectorAll === "function") {
+      var list = container.querySelectorAll(tagName);
+      return list && list.length > 0 ? list[0] : null;
+    }
+    return null;
   }
 
   function clearChildren(node) {
@@ -81,6 +135,7 @@ const CLIENT_JS = `"use strict";
     var h = document.createElement("h2");
     h.textContent = text;
     contentEl.appendChild(h);
+    return h;
   }
 
   function addSubheading(text) {
@@ -302,31 +357,38 @@ const CLIENT_JS = `"use strict";
   }
 
   function setStatusMsg(el, msg, isErr) {
-    el.textContent = msg || "";
+    el.setAttribute("role", isErr ? "alert" : "status");
+    el.setAttribute("aria-live", isErr ? "assertive" : "polite");
+    el.setAttribute("aria-atomic", "true");
     el.className = isErr ? "err" : "ok";
-    el.classList.toggle("hidden", !msg);
+    el.textContent = msg || "";
   }
 
   function appendPushSection(container) {
     var wrap = document.createElement("div");
     wrap.className = "inline-form";
     wrap.appendChild(makeTextEl("h3", "Push Notifications"));
-    var msgEl = makeTextEl("p", "Checking notification settings...", "muted");
+    var msgEl = initLiveRegion(makeTextEl("p", "Checking notification settings...", "muted"), false);
     msgEl.style.margin = "0 0 8px";
     wrap.appendChild(msgEl);
     var actions = document.createElement("div");
     actions.className = "row";
     wrap.appendChild(actions);
-    var feedback = makeTextEl("p", "", "hidden");
+    var feedback = initLiveRegion(makeTextEl("p", "", "ok"), false);
     wrap.appendChild(feedback);
     container.appendChild(wrap);
 
-    function renderPushState(info) {
+    function renderPushState(info, restoreFocus) {
+      var activeEl = document.activeElement;
+      var shouldRestoreFocus = Boolean(
+        restoreFocus || (activeEl && typeof actions.contains === "function" && actions.contains(activeEl))
+      );
       clearChildren(actions);
       var available = Boolean(info && info.vapidPublicKey);
       var subscribed = Boolean(info && info.subscribed);
       if (!available) {
         msgEl.textContent = "Push notifications are not enabled on this server yet.";
+        if (shouldRestoreFocus) focusElement(msgEl, true);
         return;
       }
       msgEl.textContent = subscribed
@@ -374,7 +436,7 @@ const CLIENT_JS = `"use strict";
               })
             );
             setStatusMsg(feedback, "Push notifications enabled.", false);
-            renderPushState(saved);
+            renderPushState(saved, true);
           } catch (err) {
             if (err && err.status === 401) {
               handleUnauthorized(err);
@@ -385,6 +447,7 @@ const CLIENT_JS = `"use strict";
           }
         });
         actions.appendChild(enableBtn);
+        if (shouldRestoreFocus) focusElement(enableBtn, false);
       } else {
         var testBtn = makeButton("Send test push", "secondary");
         testBtn.addEventListener("click", async function () {
@@ -424,7 +487,7 @@ const CLIENT_JS = `"use strict";
             renderPushState({
               vapidPublicKey: info.vapidPublicKey,
               subscribed: false,
-            });
+            }, true);
           } catch (err) {
             if (err && err.status === 401) {
               handleUnauthorized(err);
@@ -435,11 +498,14 @@ const CLIENT_JS = `"use strict";
           }
         });
         actions.appendChild(disableBtn);
+        if (shouldRestoreFocus) focusElement(testBtn, false);
       }
     }
 
     signedFetch("GET", "/clm-mobile/v1/web-push/subscription")
-      .then(renderPushState)
+      .then(function (info) {
+        renderPushState(info, false);
+      })
       .catch(function (err) {
         if (err && err.status === 401) {
           handleUnauthorized(err);
@@ -450,7 +516,7 @@ const CLIENT_JS = `"use strict";
       });
   }
 
-  function appendAdminNoticeForm(container) {
+  function appendAdminNoticeForm(container, noticeOpts) {
     var form = document.createElement("div");
     form.className = "inline-form";
     form.appendChild(makeTextEl("h3", "Post a Notice"));
@@ -470,16 +536,24 @@ const CLIENT_JS = `"use strict";
     form.appendChild(bodyLabel);
 
     var submitBtn = makeButton("Post notice");
-    var feedback = makeTextEl("p", "", "hidden");
+    var feedback = initLiveRegion(makeTextEl("p", "", "ok"), false);
+    ensureId(feedback, "notice-feedback");
     form.appendChild(submitBtn);
     form.appendChild(feedback);
 
+    bodyInput.addEventListener("input", function () {
+      clearFieldError(bodyInput);
+    });
+
     submitBtn.addEventListener("click", async function () {
+      clearFieldError(bodyInput);
       setStatusMsg(feedback, "", false);
       var titleVal = titleInput.value.trim();
       var bodyVal = bodyInput.value.trim();
       if (!bodyVal) {
         setStatusMsg(feedback, "Enter a notice message.", true);
+        setFieldError(bodyInput, feedback);
+        focusElement(bodyInput, false);
         return;
       }
       submitBtn.disabled = true;
@@ -494,7 +568,7 @@ const CLIENT_JS = `"use strict";
         );
         titleInput.value = "";
         bodyInput.value = "";
-        await renderTab("notices");
+        await renderTab("notices", { noticePosted: true });
       } catch (err) {
         if (err && err.status === 401) {
           handleUnauthorized(err);
@@ -506,6 +580,10 @@ const CLIENT_JS = `"use strict";
     });
 
     container.appendChild(form);
+    if (noticeOpts && noticeOpts.noticePosted) {
+      setStatusMsg(feedback, "Notice posted.", false);
+      focusElement(titleInput, false);
+    }
   }
 
   function appendReportItem(container, row) {
@@ -516,11 +594,19 @@ const CLIENT_JS = `"use strict";
       ? (locked ? "Submitted (locked)" : "Submitted")
       : (row.due ? "Due now" : "Open");
 
-    var wrap = document.createElement("div");
-    wrap.className = "item";
-    var titleEl = makeTextEl("div", mLabel);
-    titleEl.style.fontWeight = "600";
-    wrap.appendChild(titleEl);
+    var wrap;
+    if (locked) {
+      wrap = document.createElement("div");
+      wrap.className = "item";
+      var titleEl = makeTextEl("h3", mLabel);
+      titleEl.style.margin = "0";
+      wrap.appendChild(titleEl);
+    } else {
+      wrap = document.createElement("fieldset");
+      wrap.className = "item report-fieldset";
+      var legendEl = makeTextEl("legend", mLabel);
+      wrap.appendChild(legendEl);
+    }
     var metaEl = makeTextEl("div", mStatus, "muted");
     metaEl.style.margin = "2px 0 0";
     wrap.appendChild(metaEl);
@@ -573,7 +659,9 @@ const CLIENT_JS = `"use strict";
       form.appendChild(hoursLabel);
 
       var saveBtn = makeButton("Save report");
-      var feedback = makeTextEl("p", "", "hidden");
+      saveBtn.setAttribute("aria-label", "Save report for " + mLabel);
+      var feedback = initLiveRegion(makeTextEl("p", "", "ok"), false);
+      ensureId(feedback, "report-feedback");
       form.appendChild(saveBtn);
       form.appendChild(feedback);
 
@@ -584,19 +672,30 @@ const CLIENT_JS = `"use strict";
         if (!shared) {
           auxInput.checked = false;
           studiesInput.value = "";
+          clearFieldError(studiesInput);
+          clearFieldError(hoursInput);
         }
         var aux = shared && auxInput.checked;
         hoursInput.disabled = !aux;
         if (!aux) {
           hoursInput.value = "";
+          clearFieldError(hoursInput);
         }
       }
 
       sharedInput.addEventListener("change", syncFieldState);
       auxInput.addEventListener("change", syncFieldState);
+      studiesInput.addEventListener("input", function () {
+        clearFieldError(studiesInput);
+      });
+      hoursInput.addEventListener("input", function () {
+        clearFieldError(hoursInput);
+      });
       syncFieldState();
 
       saveBtn.addEventListener("click", async function () {
+        clearFieldError(studiesInput);
+        clearFieldError(hoursInput);
         setStatusMsg(feedback, "", false);
         var shared = sharedInput.checked;
         var aux = shared && auxInput.checked;
@@ -604,12 +703,16 @@ const CLIENT_JS = `"use strict";
         var studiesVal = studiesStr === "" ? 0 : Number(studiesStr);
         if (!Number.isInteger(studiesVal) || studiesVal < 0) {
           setStatusMsg(feedback, "Bible studies must be a whole number.", true);
+          setFieldError(studiesInput, feedback);
+          focusElement(studiesInput, false);
           return;
         }
         var hoursStr = aux ? hoursInput.value.trim() : "";
         var hoursVal = hoursStr === "" ? null : Number(hoursStr);
         if (hoursVal !== null && (isNaN(hoursVal) || hoursVal < 0 || hoursVal > 744)) {
           setStatusMsg(feedback, "Hours must be between 0 and 744.", true);
+          setFieldError(hoursInput, feedback);
+          focusElement(hoursInput, false);
           return;
         }
         saveBtn.disabled = true;
@@ -645,7 +748,7 @@ const CLIENT_JS = `"use strict";
     container.appendChild(wrap);
   }
 
-  async function renderTab(tab) {
+  async function renderTab(tab, opts) {
     renderSeq += 1;
     var seq = renderSeq;
     if (activeAbortController) {
@@ -669,7 +772,10 @@ const CLIENT_JS = `"use strict";
     }
     showErr(appError, "");
     clearChildren(contentEl);
-    addHeading("Loading...");
+    var loadingHeading = addHeading("Loading...");
+    if (opts && opts.focusHeading) {
+      focusElement(loadingHeading, true);
+    }
     try {
       if (tab === "home") {
         var me = await signedFetch("GET", "/clm-mobile/v1/me", undefined, signal);
@@ -818,7 +924,7 @@ const CLIENT_JS = `"use strict";
         clearChildren(contentEl);
         addHeading("Notice Board");
         if (currentMe && currentMe.isAdministrator === true) {
-          appendAdminNoticeForm(contentEl);
+          appendAdminNoticeForm(contentEl, opts);
         }
         var notices = msgs.messages || [];
         if (notices.length === 0) addItem("No active notices", "");
@@ -926,6 +1032,9 @@ const CLIENT_JS = `"use strict";
           }
         }
       }
+      if (opts && opts.focusHeading) {
+        focusElement(findFirstHeading(contentEl, "h2"), true);
+      }
       if (seq === renderSeq) activeAbortController = null;
     } catch (err) {
       if (seq !== renderSeq || (err && err.name === "AbortError")) return;
@@ -935,27 +1044,44 @@ const CLIENT_JS = `"use strict";
         return;
       }
       clearChildren(contentEl);
-      addHeading("Could not load");
+      var errHeading = addHeading("Could not load");
+      if (opts && opts.focusHeading) {
+        focusElement(errHeading, true);
+      }
       showErr(appError, friendlyErrorMessage(err));
     }
   }
 
-  function updateView() {
+  function updateView(moveFocus) {
     var paired = Boolean(loadDevice());
     pairView.classList.toggle("hidden", paired);
     appView.classList.toggle("hidden", !paired);
     tabBar.classList.toggle("hidden", !paired);
-    if (paired) renderTab(currentTab);
+    if (paired) {
+      renderTab(currentTab, moveFocus ? { focusHeading: true } : null);
+    } else if (moveFocus) {
+      focusElement(findFirstHeading(pairView, "h2"), true);
+    }
+  }
+
+  var pairCodeInput = document.getElementById("pair-code");
+  if (pairCodeInput) {
+    pairCodeInput.addEventListener("input", function () {
+      clearFieldError(pairCodeInput);
+    });
   }
 
   document.getElementById("pair-btn").addEventListener("click", async function () {
+    clearFieldError(pairCodeInput);
     showErr(pairError, "");
-    var code = document.getElementById("pair-code").value.trim();
+    var code = pairCodeInput ? pairCodeInput.value.trim() : "";
     var modeEl = document.getElementById("pair-mode");
     var mode = modeEl && modeEl.value === "admin" ? "admin" : "participant";
     var deviceName = document.getElementById("device-name").value.trim() || "Web Companion";
     if (!code) {
       showErr(pairError, "Enter a pairing code first.");
+      setFieldError(pairCodeInput, pairError);
+      focusElement(pairCodeInput, false);
       return;
     }
     try {
@@ -990,7 +1116,7 @@ const CLIENT_JS = `"use strict";
       currentTab = "home";
       currentScheduleView = "mine";
       currentLookupView = "talks";
-      updateView();
+      updateView(true);
     } catch (err) {
       showErr(pairError, err && err.message ? err.message : "Pairing failed.");
     }
@@ -1014,7 +1140,7 @@ const CLIENT_JS = `"use strict";
     resetLocalSession("Disconnected.");
     clearChildren(contentEl);
     showErr(appError, "");
-    updateView();
+    updateView(true);
   });
 
   tabBar.addEventListener("click", function (ev) {
@@ -1026,7 +1152,7 @@ const CLIENT_JS = `"use strict";
     navigator.serviceWorker.register("/app/sw.js", { scope: "/app" }).catch(function () {});
   }
 
-  updateView();
+  updateView(false);
 })();
 `;
 
