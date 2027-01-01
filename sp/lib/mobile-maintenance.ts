@@ -1,14 +1,19 @@
+import type { Db, RouteResponse } from "spacepress/server";
+import { hallBridgePushJob } from "../hall-bridge-push";
 import {
   safeJsonParseArray,
   safeJsonParseNumberArray,
   safeJsonParseStringArray,
   sanitizeChecklistState,
+  slugifyPeerId,
   type BridgeAssignmentStatus,
 } from "./hall-bridge";
 import {
+  buildHallCongregations,
   findCongregationByPeerId,
   type HallCongregationIndex,
 } from "./mobile-hall-duties";
+import { mobileError, mobileJson } from "./mobile-http";
 
 export interface MaintenanceCategoryItem {
   key: string;
@@ -375,4 +380,160 @@ export function computeDueCards(
   }
 
   return out;
+}
+
+export interface MaintenanceAssignmentRecord extends MaintenanceAssignmentRowLike {
+  id: number;
+  hallUid: string;
+}
+
+export interface LoadedOpenMaintenanceAssignment {
+  row: MaintenanceAssignmentRecord;
+  cardRow: MaintenanceCardRowLike | null;
+  ownPeerId: string;
+  ownCongName: string;
+  congIndex: HallCongregationIndex;
+}
+
+export type LoadOpenMaintenanceAssignmentResult =
+  | { ok: true; data: LoadedOpenMaintenanceAssignment }
+  | { ok: false; response: RouteResponse };
+
+export interface MaintenanceAssignmentUpdatePatch {
+  status: BridgeAssignmentStatus;
+  checklistStateJson?: string;
+  completedDate?: string | null;
+  durationMinutes?: number | null;
+  volunteerCount?: number | null;
+  repairNotes?: string;
+  completedAtIso?: string | null;
+}
+
+export async function loadOpenMaintenanceAssignment(
+  db: Db,
+  assignmentId: string,
+  closedStatusMessage: string,
+): Promise<LoadOpenMaintenanceAssignmentResult> {
+  const [assignmentRows, settingsRows, peerRows] = await Promise.all([
+    db.system.hall_bridge_assignments.list({
+      where: { bridgeAssignmentId: assignmentId },
+      limit: 1,
+    }),
+    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    db.system.hall_bridge_peers.list({ limit: 20 }),
+  ]);
+
+  const row = assignmentRows[0];
+  if (!row) {
+    return {
+      ok: false,
+      response: mobileError(404, "not_found", "Maintenance assignment not found."),
+    };
+  }
+
+  const settings = settingsRows[0];
+  const ownCongName = settings ? settings.congregationName : "Our congregation";
+  const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
+  const congIndex = buildHallCongregations(peerRows, ownPeerId);
+
+  if (row.holderPeerId !== ownPeerId) {
+    return {
+      ok: false,
+      response: mobileError(
+        403,
+        "forbidden",
+        "This assignment is currently held by another congregation.",
+      ),
+    };
+  }
+  if (row.status !== "assigned" && row.status !== "in_progress") {
+    return {
+      ok: false,
+      response: mobileError(409, "invalid_status", closedStatusMessage),
+    };
+  }
+
+  const cardRows = await db.system.hall_bridge_cards.list({
+    where: { hallUid: row.hallUid, bridgeCardId: row.bridgeCardId },
+    limit: 1,
+  });
+  const cardRow = cardRows[0] ?? null;
+
+  return {
+    ok: true,
+    data: {
+      row,
+      cardRow,
+      ownPeerId,
+      ownCongName,
+      congIndex,
+    },
+  };
+}
+
+export async function commitMaintenanceAssignmentUpdate(
+  db: Db,
+  loaded: LoadedOpenMaintenanceAssignment,
+  opts: {
+    patch: MaintenanceAssignmentUpdatePatch;
+    updatedAtIso: string;
+    isManager: boolean;
+  },
+): Promise<RouteResponse> {
+  const row = loaded.row;
+  const nextVersion = row.rowVersion + 1;
+  const updateData: {
+    status: BridgeAssignmentStatus;
+    checklistStateJson?: string;
+    completedDate?: string | null;
+    durationMinutes?: number | null;
+    volunteerCount?: number | null;
+    repairNotes?: string;
+    completedAtIso?: string | null;
+    rowVersion: number;
+    updatedAtIso: string;
+  } = {
+    status: opts.patch.status,
+    rowVersion: nextVersion,
+    updatedAtIso: opts.updatedAtIso,
+  };
+  if (opts.patch.checklistStateJson !== undefined) {
+    updateData.checklistStateJson = opts.patch.checklistStateJson;
+  }
+  if (opts.patch.completedDate !== undefined) {
+    updateData.completedDate = opts.patch.completedDate;
+  }
+  if (opts.patch.durationMinutes !== undefined) {
+    updateData.durationMinutes = opts.patch.durationMinutes;
+  }
+  if (opts.patch.volunteerCount !== undefined) {
+    updateData.volunteerCount = opts.patch.volunteerCount;
+  }
+  if (opts.patch.repairNotes !== undefined) {
+    updateData.repairNotes = opts.patch.repairNotes;
+  }
+  if (opts.patch.completedAtIso !== undefined) {
+    updateData.completedAtIso = opts.patch.completedAtIso;
+  }
+
+  const updatedRow = await db.system.hall_bridge_assignments.update(row.id, updateData);
+
+  try {
+    await hallBridgePushJob.enqueue(
+      { hallUid: row.hallUid, bridgeAssignmentId: row.bridgeAssignmentId },
+      { key: `asg:${row.bridgeAssignmentId}` },
+    );
+  } catch {
+    // Periodic sync cron remains the fallback if enqueue fails.
+  }
+
+  return mobileJson(
+    200,
+    formatMaintenanceAssignment(updatedRow, loaded.cardRow, {
+      ownPeerId: loaded.ownPeerId,
+      ownCongName: loaded.ownCongName,
+      isManager: opts.isManager,
+      congIndex: loaded.congIndex,
+    }),
+  );
 }

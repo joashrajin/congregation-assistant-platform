@@ -1102,6 +1102,232 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(afterComplete.repairNotes).toBe("Replaced two tubes.");
   });
 
+  it("enforces 404, 403 holder, 409 open-status, nullable cardRow, and non-fatal enqueue fallback parity on checklist and complete routes", async () => {
+    const baseAsg = {
+      id: 71,
+      bridgeAssignmentId: "asg-parity-1",
+      hallUid: "hall_riverside",
+      bridgeCardId: "card-missing",
+      code: "TIC-EL-5",
+      scheduledMonth: "2026-12",
+      dueDate: "2026-12-28",
+      holderPeerId: "lakeside-south",
+      previousHolderPeerId: null,
+      status: "assigned" as const,
+      checklistStateJson: "{}",
+      completedDate: null,
+      durationMinutes: null,
+      volunteerCount: null,
+      repairNotes: "",
+      completedAtIso: null,
+      recordedAtIso: null,
+      rowVersion: 1,
+      updatedAtIso: "2026-12-01T09:05:00.000Z",
+    };
+
+    const otherHolderAsg = {
+      ...baseAsg,
+      id: 72,
+      bridgeAssignmentId: "asg-other-holder",
+      holderPeerId: "riverside",
+    };
+
+    const closedAsg = {
+      ...baseAsg,
+      id: 73,
+      bridgeAssignmentId: "asg-closed",
+      status: "completed" as const,
+      completedDate: "2026-12-10",
+    };
+
+    const mock = seedBase({
+      hall_bridge_cards: [],
+      hall_bridge_assignments: [baseAsg, otherHolderAsg, closedAsg],
+    });
+
+    // Non-admin complete rejects with 403 BEFORE body parsing (even on invalid JSON)
+    const nonAdminBadBody = await postComplete(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-parity-1/complete",
+        params: { id: "asg-parity-1" },
+        body: "{not-json",
+        deviceUid: "dev_pub_01",
+        accessToken: pubToken,
+        privateKey: pubKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(nonAdminBadBody.status).toBe(403);
+    expect(jsonBody(nonAdminBadBody)).toMatchObject({
+      code: "clm_forbidden",
+      message: "Only a maintenance manager can complete assignments.",
+    });
+
+    // 404 on both routes
+    const check404 = await postChecklist(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-unknown/checklist",
+        params: { id: "asg-unknown" },
+        body: JSON.stringify({ itemId: "s1-i1", status: "done" }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(check404.status).toBe(404);
+    expect(jsonBody(check404)).toMatchObject({
+      code: "clm_not_found",
+      message: "Maintenance assignment not found.",
+    });
+
+    const complete404 = await postComplete(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-unknown/complete",
+        params: { id: "asg-unknown" },
+        body: JSON.stringify({ completedDate: "2026-12-15" }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(complete404.status).toBe(404);
+    expect(jsonBody(complete404)).toMatchObject({
+      code: "clm_not_found",
+      message: "Maintenance assignment not found.",
+    });
+
+    // 403 holderPeerId mismatch on both routes
+    const check403 = await postChecklist(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-other-holder/checklist",
+        params: { id: "asg-other-holder" },
+        body: JSON.stringify({ itemId: "s1-i1", status: "done" }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(check403.status).toBe(403);
+    expect(jsonBody(check403)).toMatchObject({
+      code: "clm_forbidden",
+      message: "This assignment is currently held by another congregation.",
+    });
+
+    const complete403 = await postComplete(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-other-holder/complete",
+        params: { id: "asg-other-holder" },
+        body: JSON.stringify({ completedDate: "2026-12-15" }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(complete403.status).toBe(403);
+    expect(jsonBody(complete403)).toMatchObject({
+      code: "clm_forbidden",
+      message: "This assignment is currently held by another congregation.",
+    });
+
+    // 409 open-status guard with route-specific messages
+    const check409 = await postChecklist(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-closed/checklist",
+        params: { id: "asg-closed" },
+        body: JSON.stringify({ itemId: "s1-i1", status: "done" }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(check409.status).toBe(409);
+    expect(jsonBody(check409)).toMatchObject({
+      code: "clm_invalid_status",
+      message: "Checklist items can only be updated on open assignments.",
+    });
+
+    const complete409 = await postComplete(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-closed/complete",
+        params: { id: "asg-closed" },
+        body: JSON.stringify({ completedDate: "2026-12-15" }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(complete409.status).toBe(409);
+    expect(jsonBody(complete409)).toMatchObject({
+      code: "clm_invalid_status",
+      message: "Only open assignments can be completed.",
+    });
+
+    // Enqueue failure fallback (non-fatal) + nullable cardRow on both routes
+    const enqueueSpy = vi
+      .spyOn(hallBridgePushJob, "enqueue")
+      .mockRejectedValue(new Error("queue unavailable"));
+
+    const checkOk = await postChecklist(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-parity-1/checklist",
+        params: { id: "asg-parity-1" },
+        body: JSON.stringify({ itemId: "s1-i1", status: "done" }),
+        deviceUid: "dev_pub_01",
+        accessToken: pubToken,
+        privateKey: pubKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(checkOk.status).toBe(200);
+    const checkBody = jsonBody(checkOk);
+    expect(checkBody.status).toBe("in_progress");
+    expect(checkBody.rowVersion).toBe(2);
+    expect(checkBody.cardCode).toBe("TIC-EL-5");
+    expect(checkBody.canComplete).toBe(false);
+    expect(enqueueSpy).toHaveBeenLastCalledWith(
+      { hallUid: "hall_riverside", bridgeAssignmentId: "asg-parity-1" },
+      { key: "asg:asg-parity-1" },
+    );
+
+    const completeOk = await postComplete(
+      makeSignedRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/maintenance/assignments/asg-parity-1/complete",
+        params: { id: "asg-parity-1" },
+        body: JSON.stringify({ completedDate: "2026-12-16", repairNotes: "Done without card row" }),
+        deviceUid: "dev_admin_01",
+        accessToken: adminToken,
+        privateKey: adminKey.privateKey,
+      }),
+      { db: mock.db } as never,
+    );
+    expect(completeOk.status).toBe(200);
+    const completeBody = jsonBody(completeOk);
+    expect(completeBody.status).toBe("completed");
+    expect(completeBody.rowVersion).toBe(3);
+    expect(completeBody.cardCode).toBe("TIC-EL-5");
+    expect(completeBody.repairNotes).toBe("Done without card row");
+    expect(enqueueSpy).toHaveBeenCalledTimes(2);
+    expect(enqueueSpy).toHaveBeenLastCalledWith(
+      { hallUid: "hall_riverside", bridgeAssignmentId: "asg-parity-1" },
+      { key: "asg:asg-parity-1" },
+    );
+  });
+
   it("scopes non-manager assignment queries via composite index, skips cancelled rows before formatting, and parses each card JSON at most once", async () => {
     const currentMonth = new Date().toISOString().slice(0, 7);
     const currentMonthNum = Number(currentMonth.slice(5, 7));
