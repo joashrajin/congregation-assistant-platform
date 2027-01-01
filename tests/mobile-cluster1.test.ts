@@ -117,6 +117,9 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         if ("isNull" in ops && ops.isNull === true) {
           return row[k] === null || row[k] === undefined;
         }
+        if ("in" in ops && Array.isArray(ops.in)) {
+          return ops.in.includes(row[k]);
+        }
         if ("gte" in ops && !(String(row[k] ?? "") >= String(ops.gte ?? ""))) return false;
         if ("lte" in ops && !(String(row[k] ?? "") <= String(ops.lte ?? ""))) return false;
         return true;
@@ -1412,5 +1415,119 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(
       db.tables.public_witnessing_bookings.filter((b) => b.shiftUid === "shift-legacy"),
     ).toHaveLength(0);
+  });
+
+  it("scopes GET /clm-mobile/v1/public-witnessing bookings to active shifts past 2,000 historical rows and skips booking query when empty", async () => {
+    const { db, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // 1. No active shifts -> skips public_witnessing_bookings.list completely
+    db.tables.public_witnessing_shifts.push({
+      id: 1,
+      shiftUid: "shift-inactive-only",
+      shiftDate: "2026-01-10",
+      startTime: "09:00",
+      endTime: "11:00",
+      locationLabel: "Old Spot",
+      capacity: 2,
+      bookedJson: "[]",
+      active: false,
+    });
+    const emptyRes = await getWitnessing(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-witnessing", ...pub }) as never,
+      ctx,
+    );
+    expect(emptyRes.status).toBe(200);
+    expect(parseBody(emptyRes)).toEqual({ contractVersion: 1, shifts: [] });
+    expect(
+      db.listCalls.filter((c) => c.table === "public_witnessing_bookings"),
+    ).toHaveLength(0);
+
+    // 2. Seed >2,000 historical bookings on inactive shifts before active shift bookings
+    let bookingId = 10000;
+    for (let s = 0; s < 210; s += 1) {
+      const oldUid = `shift-hist-${s}`;
+      db.tables.public_witnessing_shifts.push({
+        id: 2000 + s,
+        shiftUid: oldUid,
+        shiftDate: "2026-02-01",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: `Historical ${s}`,
+        capacity: 10,
+        bookedJson: "[]",
+        active: false,
+      });
+      for (let slot = 0; slot < 10; slot += 1) {
+        db.tables.public_witnessing_bookings.push({
+          id: bookingId++,
+          shiftUid: oldUid,
+          slotIndex: slot,
+          participantUid: `part-hist-${slot}`,
+          bookedAt: "2026-02-01T08:00:00.000Z",
+        });
+      }
+    }
+
+    db.tables.public_witnessing_shifts.push({
+      id: 9001,
+      shiftUid: "shift-active-after-2000",
+      shiftDate: "2027-03-01",
+      startTime: "10:00",
+      endTime: "12:00",
+      locationLabel: "Harbour Gate",
+      capacity: 2,
+      bookedJson: "[]",
+      active: true,
+    });
+    db.tables.public_witnessing_bookings.push(
+      {
+        id: bookingId++,
+        shiftUid: "shift-active-after-2000",
+        slotIndex: 0,
+        participantUid: "part-pub",
+        bookedAt: "2027-02-20T10:00:00.000Z",
+      },
+      {
+        id: bookingId++,
+        shiftUid: "shift-active-after-2000",
+        slotIndex: 1,
+        participantUid: "part-coord",
+        bookedAt: "2027-02-20T10:05:00.000Z",
+      },
+    );
+
+    const activeRes = await getWitnessing(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-witnessing", ...pub }) as never,
+      ctx,
+    );
+    expect(activeRes.status).toBe(200);
+    expect(parseBody(activeRes)).toEqual({
+      contractVersion: 1,
+      shifts: [
+        {
+          id: "shift-active-after-2000",
+          date: "2027-03-01",
+          startTime: "10:00",
+          endTime: "12:00",
+          locationLabel: "Harbour Gate",
+          capacity: 2,
+          bookedCount: 2,
+          youBooked: true,
+          full: true,
+        },
+      ],
+    });
+
+    const bookingCalls = db.listCalls.filter((c) => c.table === "public_witnessing_bookings");
+    expect(bookingCalls).toHaveLength(1);
+    expect(bookingCalls[0]!.opts?.where).toEqual({
+      shiftUid: { in: ["shift-active-after-2000"] },
+    });
+    expect(bookingCalls[0]!.opts?.columns).toEqual({
+      shiftUid: true,
+      participantUid: true,
+    });
+    expect(bookingCalls[0]!.returnedCount).toBe(2);
   });
 });
