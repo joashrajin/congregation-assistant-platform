@@ -154,7 +154,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const optionalResult = parseSpecialEventOptionalFields(payload);
-  if (!optionalResult.ok) {
+  const optionalFields = optionalResult.fields;
+  if (!optionalResult.ok || !optionalFields) {
     return mobileError(400, "invalid_request", "One or more special event fields are invalid.");
   }
 
@@ -164,7 +165,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   if (!conflict.ok) {
     const code =
       typeof conflict.code === "string" ? conflict.code : "circuit_visit_week_conflict";
-    return mobileError(409, code, conflict.message);
+    const message =
+      typeof conflict.message === "string"
+        ? conflict.message
+        : "Another circuit visit is already scheduled for those dates.";
+    return mobileError(409, code, message);
   }
 
   const nowIso = new Date().toISOString();
@@ -174,7 +179,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     label,
     startDate,
     endDate,
-    optionalFields: optionalResult.fields,
+    optionalFields,
     cancelsMidweek,
     cancelsWeekend,
     updatedAt: nowIso,

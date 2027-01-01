@@ -78,7 +78,10 @@ export function readOptionalSong(
   if (raw === null) {
     return { ok: true, value: null };
   }
-  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > CLOSING_SONG_MAX) {
+  if (typeof raw !== "number") {
+    return { ok: false, value: fallback };
+  }
+  if (!Number.isInteger(raw) || raw < 1 || raw > CLOSING_SONG_MAX) {
     return { ok: false, value: fallback };
   }
   return { ok: true, value: raw };
