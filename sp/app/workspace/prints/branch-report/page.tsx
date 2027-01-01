@@ -37,14 +37,16 @@ export default async function PrintBranchReportPage({
   const periodKey = buildPeriodKey(year, month);
   const periodLabel = `${monthName(month)} ${String(year)}`;
 
-  const [settingsRows, reports, submissionRows, attendanceRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    db.system.service_reports.list({ where: { year, month }, limit: 500 }),
-    db.system.branch_report_submissions.list({ where: { periodKey }, limit: 1 }),
-    db.system.attendance_records.list({ orderBy: { meetingDate: "desc" }, limit: 120 }),
+  const [branchReportBatch, memorialRows] = await Promise.all([
+    Promise.all([
+      db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+      db.system.service_reports.list({ where: { year, month }, limit: 500 }),
+      db.system.branch_report_submissions.list({ where: { periodKey }, limit: 1 }),
+      db.system.attendance_records.list({ orderBy: { meetingDate: "desc" }, limit: 120 }),
+    ]),
+    db.system.memorial_attendance.list({ where: { year }, limit: 1 }),
   ]);
-
-  const memorialRows = await db.system.memorial_attendance.list({ where: { year }, limit: 1 });
+  const [settingsRows, reports, submissionRows, attendanceRows] = branchReportBatch;
 
   const settings = settingsRows[0];
   const congregationName = settings ? settings.congregationName : "Congregation";
