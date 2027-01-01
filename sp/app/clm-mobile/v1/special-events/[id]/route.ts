@@ -7,59 +7,18 @@ import {
   requireMobileAuth,
 } from "../../../../../lib/mobile-http";
 import {
+  LABEL_MAX_CHARS,
+  buildSpecialEventWritePayload,
+  canManageSpecialEvents,
+  checkCircuitVisitConflict,
   formatFullSpecialEvent,
   isValidSpecialEventType,
+  normalizeSpecialEventCancellations,
+  parseSpecialEventOptionalFields,
   parseSpecialEventType,
 } from "../../../../../lib/mobile-special-events";
 
 export const access = "anyone";
-
-const LABEL_MAX_CHARS = 190;
-const NOTES_MAX_CHARS = 2000;
-const CO_NAME_MAX_CHARS = 190;
-const TALK_TITLE_MAX_CHARS = 500;
-const CLOSING_SONG_MAX = 999;
-
-function readOptionalText(
-  payload: Record<string, unknown>,
-  key: string,
-  maxChars: number,
-  fallback: string | null,
-): { ok: boolean; value: string | null } {
-  if (!Object.hasOwn(payload, key)) {
-    return { ok: true, value: fallback };
-  }
-  const raw = payload[key];
-  if (raw === null) {
-    return { ok: true, value: null };
-  }
-  if (typeof raw !== "string") {
-    return { ok: false, value: fallback };
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length > maxChars) {
-    return { ok: false, value: fallback };
-  }
-  return { ok: true, value: trimmed === "" ? null : trimmed };
-}
-
-function readOptionalSong(
-  payload: Record<string, unknown>,
-  key: string,
-  fallback: number | null,
-): { ok: boolean; value: number | null } {
-  if (!Object.hasOwn(payload, key)) {
-    return { ok: true, value: fallback };
-  }
-  const raw = payload[key];
-  if (raw === null) {
-    return { ok: true, value: null };
-  }
-  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > CLOSING_SONG_MAX) {
-    return { ok: false, value: fallback };
-  }
-  return { ok: true, value: raw };
-}
 
 export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
   const eventUid = (request.params.id ?? "").trim();
@@ -76,7 +35,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return auth.response!;
   }
   const device = auth.device!;
-  if (device.mode !== "admin" || device.participantRoleKind !== "coordinator") {
+  if (!canManageSpecialEvents(device.mode, device.participantRoleKind)) {
     return mobileError(
       403,
       "special_events_forbidden",
@@ -120,111 +79,45 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  const notesOpt = readOptionalText(payload, "notes", NOTES_MAX_CHARS, existing.notes);
-  const coNameOpt = readOptionalText(
-    payload,
-    "circuitOverseerName",
-    CO_NAME_MAX_CHARS,
-    existing.circuitOverseerName,
-  );
-  const serviceTalkOpt = readOptionalText(
-    payload,
-    "serviceTalkTitle",
-    TALK_TITLE_MAX_CHARS,
-    existing.serviceTalkTitle,
-  );
-  const closingSongOpt = readOptionalSong(payload, "closingSongNumber", existing.closingSongNumber);
-  const publicTalkOpt = readOptionalText(
-    payload,
-    "publicTalkTitle",
-    TALK_TITLE_MAX_CHARS,
-    existing.publicTalkTitle,
-  );
-  const concludingTalkOpt = readOptionalText(
-    payload,
-    "concludingTalkTitle",
-    TALK_TITLE_MAX_CHARS,
-    existing.concludingTalkTitle,
-  );
-  const weekendSongOpt = readOptionalSong(
-    payload,
-    "weekendClosingSongNumber",
-    existing.weekendClosingSongNumber,
-  );
-
-  if (
-    !notesOpt.ok ||
-    !coNameOpt.ok ||
-    !serviceTalkOpt.ok ||
-    !closingSongOpt.ok ||
-    !publicTalkOpt.ok ||
-    !concludingTalkOpt.ok ||
-    !weekendSongOpt.ok
-  ) {
+  const optionalResult = parseSpecialEventOptionalFields(payload, existing);
+  const optionalFields = optionalResult.fields;
+  if (!optionalResult.ok || !optionalFields) {
     return mobileError(400, "invalid_request", "One or more special event fields are invalid.");
   }
 
-  const nextCancelsMidweek =
-    nextType === "circuit-visit"
-      ? false
-      : typeof payload.cancelsMidweek === "boolean"
-        ? payload.cancelsMidweek
-        : existing.cancelsMidweek;
-  const nextCancelsWeekend =
-    nextType === "circuit-visit"
-      ? false
-      : typeof payload.cancelsWeekend === "boolean"
-        ? payload.cancelsWeekend
-        : existing.cancelsWeekend;
+  const { cancelsMidweek: nextCancelsMidweek, cancelsWeekend: nextCancelsWeekend } =
+    normalizeSpecialEventCancellations(nextType, payload, existing);
 
-  if (nextType === "circuit-visit") {
-    const startMs = new Date(`${nextStart}T00:00:00Z`).getTime();
-    const endMs = new Date(`${nextEnd}T00:00:00Z`).getTime();
-    if (Math.round((endMs - startMs) / (24 * 60 * 60 * 1000)) > 6) {
-      return mobileError(
-        409,
-        "circuit_visit_week_span",
-        "A circuit visit must fall within a single meeting week.",
-      );
-    }
-    const overlapping = await db.system.special_events.list({
-      where: {
-        eventType: "circuit-visit",
-        startDate: { lte: nextEnd },
-        endDate: { gte: nextStart },
-      },
-      limit: 5,
-    });
-    for (let i = 0; i < overlapping.length; i += 1) {
-      const other = overlapping[i];
-      if (other && other.eventUid !== existing.eventUid) {
-        return mobileError(
-          409,
-          "circuit_visit_week_conflict",
-          "Another circuit visit is already scheduled for those dates.",
-        );
-      }
-    }
+  const conflict = await checkCircuitVisitConflict(
+    db,
+    nextType,
+    nextStart,
+    nextEnd,
+    existing.eventUid,
+  );
+  if (!conflict.ok) {
+    const code = typeof conflict.code === "string" ? conflict.code : "circuit_visit_week_conflict";
+    const message =
+      typeof conflict.message === "string"
+        ? conflict.message
+        : "Another circuit visit is already scheduled for those dates.";
+    return mobileError(409, code, message);
   }
 
-  const isCoVisit = nextType === "circuit-visit";
   const nowIso = new Date().toISOString();
-  const updated = await db.system.special_events.update(existing.id, {
-    eventType: nextType,
-    label: nextLabel,
-    startDate: nextStart,
-    endDate: nextEnd,
-    notes: notesOpt.value,
-    circuitOverseerName: isCoVisit ? coNameOpt.value : null,
-    serviceTalkTitle: isCoVisit ? serviceTalkOpt.value : null,
-    closingSongNumber: isCoVisit ? closingSongOpt.value : null,
-    publicTalkTitle: isCoVisit ? publicTalkOpt.value : null,
-    concludingTalkTitle: isCoVisit ? concludingTalkOpt.value : null,
-    weekendClosingSongNumber: isCoVisit ? weekendSongOpt.value : null,
-    cancelsMidweek: nextCancelsMidweek,
-    cancelsWeekend: nextCancelsWeekend,
-    updatedAt: nowIso,
-  });
+  const updated = await db.system.special_events.update(
+    existing.id,
+    buildSpecialEventWritePayload({
+      eventType: nextType,
+      label: nextLabel,
+      startDate: nextStart,
+      endDate: nextEnd,
+      optionalFields,
+      cancelsMidweek: nextCancelsMidweek,
+      cancelsWeekend: nextCancelsWeekend,
+      updatedAt: nowIso,
+    }),
+  );
 
   return mobileJson(200, formatFullSpecialEvent(updated));
 }
