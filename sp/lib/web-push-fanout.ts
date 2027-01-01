@@ -77,12 +77,12 @@ export async function purgePushSubscriptions(
     const rawDeviceUid = filter.deviceUid;
     const deviceUid = typeof rawDeviceUid === "string" ? rawDeviceUid.trim() : "";
     const rawParticipantId = filter.participantId;
-    const participantId =
-      typeof rawParticipantId === "number" &&
-      Number.isInteger(rawParticipantId) &&
-      rawParticipantId >= 1
-        ? rawParticipantId
-        : 0;
+    let participantId = 0;
+    if (typeof rawParticipantId === "number") {
+      if (Number.isInteger(rawParticipantId) && rawParticipantId >= 1) {
+        participantId = rawParticipantId;
+      }
+    }
 
     if (deviceUid !== "") {
       const subs = await db.system.push_subscriptions.list({
@@ -311,15 +311,22 @@ export async function fanOutWebPushSystem(
     uniqueParticipantIds = deduped;
   }
 
-  const limit =
-    typeof options.maxSubscriptions === "number" && options.maxSubscriptions > 0
-      ? Math.min(options.maxSubscriptions, 1000)
-      : DEFAULT_MAX_SUBSCRIPTIONS;
+  let limit = DEFAULT_MAX_SUBSCRIPTIONS;
+  const rawMaxSubscriptions = options.maxSubscriptions;
+  if (typeof rawMaxSubscriptions === "number") {
+    if (rawMaxSubscriptions > 0) {
+      limit = Math.min(rawMaxSubscriptions, 1000);
+    }
+  }
 
-  const excludeUid =
-    typeof options.excludeDeviceUid === "string" && options.excludeDeviceUid.trim() !== ""
-      ? options.excludeDeviceUid.trim()
-      : null;
+  let excludeUid: string | null = null;
+  const rawExcludeDeviceUid = options.excludeDeviceUid;
+  if (typeof rawExcludeDeviceUid === "string") {
+    const trimmedExclude = rawExcludeDeviceUid.trim();
+    if (trimmedExclude !== "") {
+      excludeUid = trimmedExclude;
+    }
+  }
 
   const candidates: PushSubscriptionTargetRow[] = [];
   const seenSubIds: Record<string, true> = {};
