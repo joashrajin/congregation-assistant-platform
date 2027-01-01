@@ -197,6 +197,7 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                     </div>
                     <button className="button button-full" type="submit">
                       Approve and queue
+                      <span className="sr-only"> {app.congregationName}</span>
                     </button>
                   </form>
 
@@ -209,6 +210,7 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                     </div>
                     <button className="button button-danger button-full" type="submit">
                       Decline
+                      <span className="sr-only"> {app.congregationName}</span>
                     </button>
                   </form>
                 </div>
@@ -241,6 +243,7 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                     <input type="hidden" name="applicationId" value={String(app.id)} />
                     <button className="button button-secondary button-full" type="submit">
                       Resend verification email
+                      <span className="sr-only"> for {app.congregationName}</span>
                     </button>
                   </form>
 
@@ -260,6 +263,7 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                     </div>
                     <button className="button button-danger button-full" type="submit">
                       Decline
+                      <span className="sr-only"> {app.congregationName}</span>
                     </button>
                   </form>
                 </div>
@@ -330,6 +334,7 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                   </div>
                   <button className="button button-secondary button-full" type="submit">
                     Save provisioning details
+                    <span className="sr-only"> for {c.name}</span>
                   </button>
                 </form>
               </article>
