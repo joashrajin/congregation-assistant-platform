@@ -15,7 +15,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (!isElderAuthorized(device.mode, device.participantRoleKind)) {
     return mobileError(403, "forbidden", "Shepherding overview is restricted to elders.");
   }
-  const rows = await db.system.shepherding_calls.list({ limit: 500 });
+  const rows = await db.system.shepherding_calls.list({
+    limit: 500,
+    columns: { status: true },
+  });
   let planned = 0;
   let completed = 0;
   let skipped = 0;
