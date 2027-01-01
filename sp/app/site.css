@@ -21,6 +21,8 @@
   --status-err-ink: #5f0808;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --scroll-offset-top: calc(5rem + env(safe-area-inset-top));
+  --scroll-offset-bottom: calc(7.5rem + env(safe-area-inset-bottom));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -47,6 +49,12 @@
   }
 }
 
+@media (min-width: 768px) {
+  :root {
+    --scroll-offset-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -58,6 +66,8 @@ html {
   background: var(--paper);
   color: var(--ink);
   overscroll-behavior-y: contain;
+  scroll-padding-top: var(--scroll-offset-top);
+  scroll-padding-bottom: var(--scroll-offset-bottom);
 }
 
 body {
