@@ -26,11 +26,16 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
   const statusState = useFormState(setWorkspacePioneerStatus);
   const appState = useFormState(decideWorkspaceAuxiliaryApplication);
 
-  const participants = await db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 });
-  const profiles = await db.system.pioneer_profiles.list({ limit: 200 });
-  const applications = await db.system.auxiliary_pioneer_applications.list({ orderBy: { createdAt: "desc" }, limit: 100 });
-  const hourEntries = await db.system.pioneer_hour_entries.list({ orderBy: { entryDate: "desc" }, limit: 200 });
-  const hourGoals = await db.system.pioneer_hour_goals.list({ orderBy: { period: "desc" }, limit: 200 });
+  const [pioneerBatch, hourGoals] = await Promise.all([
+    Promise.all([
+      db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
+      db.system.pioneer_profiles.list({ limit: 200 }),
+      db.system.auxiliary_pioneer_applications.list({ where: { status: "open" }, orderBy: { createdAt: "desc" }, limit: 100 }),
+      db.system.pioneer_hour_entries.list({ orderBy: { entryDate: "desc" }, limit: 200 }),
+    ]),
+    db.system.pioneer_hour_goals.list({ orderBy: { period: "desc" }, limit: 200 }),
+  ]);
+  const [participants, profiles, openApplications, hourEntries] = pioneerBatch;
 
   const participantsById = indexParticipantsById(participants);
   const minutesByParticipant: Record<string, number> = {};
@@ -51,7 +56,6 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
     }
   }
 
-  const openApplications = applications.filter((a) => a.status === "open");
   const errorMessage = statusState.error?.message ?? appState.error?.message;
 
   return (

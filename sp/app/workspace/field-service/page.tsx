@@ -31,9 +31,11 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
   const createVisitState = useFormState(createWorkspaceGroupVisit);
   const deleteVisitState = useFormState(deleteWorkspaceGroupVisit);
 
-  const arrangements = await db.system.field_service_arrangements.list({ orderBy: { weekday: "asc" }, limit: 80 });
-  const dates = await db.system.field_service_dates.list({ orderBy: { meetingDate: "asc" }, limit: 60 });
-  const visits = await db.system.group_visits.list({ orderBy: { visitDate: "asc" }, limit: 60 });
+  const [arrangements, dates, visits] = await Promise.all([
+    db.system.field_service_arrangements.list({ orderBy: { weekday: "asc" }, limit: 80 }),
+    db.system.field_service_dates.list({ orderBy: { meetingDate: "asc" }, limit: 60 }),
+    db.system.group_visits.list({ orderBy: { visitDate: "asc" }, limit: 60 }),
+  ]);
 
   const errorMessage =
     createArrState.error?.message ??
