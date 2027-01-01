@@ -91,6 +91,7 @@ function makeFakeDb(seed?: {
       mobile_request_nonces: new InMemoryTable(seed?.mobile_request_nonces ?? []),
       hall_bridge_cards: new InMemoryTable(seed?.hall_bridge_cards ?? []),
       audit_events: new InMemoryTable(seed?.audit_events ?? []),
+      migration_previews: new InMemoryTable([]),
       service_reports: new InMemoryTable([]),
       attendance_records: new InMemoryTable([]),
       notices: new InMemoryTable([]),

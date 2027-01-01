@@ -905,3 +905,22 @@ export const hall_rota_links = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 );
+
+// Forward-only short-lived staged migration previews (stores encrypted clm-migration-v1 ciphertext only, never transferKey)
+export const migration_previews = table(
+  {
+    previewUid: f.text().min(8).max(64).unique(),
+    createdByUserId: f.integer(),
+    congregationName: f.text().min(1).max(120),
+    exportedAt: f.text().min(1).max(40),
+    bundleJson: f.text({ multiline: true }),
+    expiresAt: f.timestamp(),
+    consumedAt: f.timestamp().optional(),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["createdByUserId", "createdAt"])
+  .index(["expiresAt"]);
