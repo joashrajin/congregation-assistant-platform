@@ -1,4 +1,4 @@
-import type { Db } from "spacepress/server";
+import type { Db, SystemDb } from "spacepress/server";
 import { readVapidConfig, sendWebPushNotification } from "./web-push-sender";
 
 export type WebPushCategory = "messages" | "assignments" | "inbox" | "reports";
@@ -49,6 +49,15 @@ export interface WebPushFanoutResult {
 const DEFAULT_MAX_SUBSCRIPTIONS = 500;
 const STATUS_LOOKUP_LIMIT = 2500;
 const BATCH_SIZE = 4;
+const PARTICIPANT_QUERY_CHUNK_SIZE = 250;
+
+function participantKey(participantId: number): string {
+  return `p:${participantId}`;
+}
+
+function subscriptionKey(subId: number): string {
+  return `s:${subId}`;
+}
 
 /**
  * Best-effort helper to purge `push_subscriptions` rows for a revoked/disconnected
@@ -119,20 +128,168 @@ function isCategoryEnabled(row: PushSubscriptionTargetRow, category: WebPushCate
 
 function isParticipantAllowed(
   participantId: number,
-  allowlist: number[] | undefined,
+  allowedLookup: Record<string, true> | null,
 ): boolean {
-  if (!allowlist) return true;
-  for (let i = 0; i < allowlist.length; i += 1) {
-    if (allowlist[i] === participantId) return true;
+  if (!allowedLookup) return true;
+  return Object.hasOwn(allowedLookup, participantKey(participantId));
+}
+
+async function queryPushSubscriptionsPage(
+  db: SystemDb,
+  category: WebPushCategory,
+  participantChunk: number[] | null,
+  limit: number,
+): Promise<PushSubscriptionTargetRow[]> {
+  if (participantChunk !== null) {
+    if (category === "messages") {
+      return db.push_subscriptions.list({
+        where: { notifyMessages: true, participantId: { in: participantChunk } },
+        limit,
+        columns: {
+          id: true,
+          deviceUid: true,
+          participantId: true,
+          endpoint: true,
+          p256dh: true,
+          authSecret: true,
+          notifyMessages: true,
+          notifyAssignments: true,
+          notifyInbox: true,
+          notifyReports: true,
+        },
+      });
+    }
+    if (category === "assignments") {
+      return db.push_subscriptions.list({
+        where: { notifyAssignments: true, participantId: { in: participantChunk } },
+        limit,
+        columns: {
+          id: true,
+          deviceUid: true,
+          participantId: true,
+          endpoint: true,
+          p256dh: true,
+          authSecret: true,
+          notifyMessages: true,
+          notifyAssignments: true,
+          notifyInbox: true,
+          notifyReports: true,
+        },
+      });
+    }
+    if (category === "inbox") {
+      return db.push_subscriptions.list({
+        where: { notifyInbox: true, participantId: { in: participantChunk } },
+        limit,
+        columns: {
+          id: true,
+          deviceUid: true,
+          participantId: true,
+          endpoint: true,
+          p256dh: true,
+          authSecret: true,
+          notifyMessages: true,
+          notifyAssignments: true,
+          notifyInbox: true,
+          notifyReports: true,
+        },
+      });
+    }
+    return db.push_subscriptions.list({
+      where: { notifyReports: true, participantId: { in: participantChunk } },
+      limit,
+      columns: {
+        id: true,
+        deviceUid: true,
+        participantId: true,
+        endpoint: true,
+        p256dh: true,
+        authSecret: true,
+        notifyMessages: true,
+        notifyAssignments: true,
+        notifyInbox: true,
+        notifyReports: true,
+      },
+    });
   }
-  return false;
+
+  if (category === "messages") {
+    return db.push_subscriptions.list({
+      where: { notifyMessages: true },
+      limit,
+      columns: {
+        id: true,
+        deviceUid: true,
+        participantId: true,
+        endpoint: true,
+        p256dh: true,
+        authSecret: true,
+        notifyMessages: true,
+        notifyAssignments: true,
+        notifyInbox: true,
+        notifyReports: true,
+      },
+    });
+  }
+  if (category === "assignments") {
+    return db.push_subscriptions.list({
+      where: { notifyAssignments: true },
+      limit,
+      columns: {
+        id: true,
+        deviceUid: true,
+        participantId: true,
+        endpoint: true,
+        p256dh: true,
+        authSecret: true,
+        notifyMessages: true,
+        notifyAssignments: true,
+        notifyInbox: true,
+        notifyReports: true,
+      },
+    });
+  }
+  if (category === "inbox") {
+    return db.push_subscriptions.list({
+      where: { notifyInbox: true },
+      limit,
+      columns: {
+        id: true,
+        deviceUid: true,
+        participantId: true,
+        endpoint: true,
+        p256dh: true,
+        authSecret: true,
+        notifyMessages: true,
+        notifyAssignments: true,
+        notifyInbox: true,
+        notifyReports: true,
+      },
+    });
+  }
+  return db.push_subscriptions.list({
+    where: { notifyReports: true },
+    limit,
+    columns: {
+      id: true,
+      deviceUid: true,
+      participantId: true,
+      endpoint: true,
+      p256dh: true,
+      authSecret: true,
+      notifyMessages: true,
+      notifyAssignments: true,
+      notifyInbox: true,
+      notifyReports: true,
+    },
+  });
 }
 
 async function deliverOne(
-  db: Db,
   sub: PushSubscriptionTargetRow,
   payload: Record<string, unknown>,
   result: WebPushFanoutResult,
+  staleIds: number[],
 ): Promise<void> {
   try {
     const res = await sendWebPushNotification(
@@ -148,12 +305,7 @@ async function deliverOne(
       return;
     }
     if (res.gone) {
-      try {
-        await db.system.push_subscriptions.purge(sub.id);
-        result.purged += 1;
-      } catch {
-        result.failed += 1;
-      }
+      staleIds.push(sub.id);
       return;
     }
     result.failed += 1;
@@ -162,19 +314,59 @@ async function deliverOne(
   }
 }
 
+async function purgeOne(
+  db: SystemDb,
+  subId: number,
+  result: WebPushFanoutResult,
+  countFailure = true,
+): Promise<void> {
+  try {
+    await db.push_subscriptions.purge(subId);
+    result.purged += 1;
+  } catch {
+    if (countFailure) {
+      result.failed += 1;
+    }
+  }
+}
+
+function collectTargetRows(
+  rows: PushSubscriptionTargetRow[],
+  targets: PushSubscriptionTargetRow[],
+  seenSubIds: Record<string, true>,
+  limit: number,
+  category: WebPushCategory,
+  allowedLookup: Record<string, true> | null,
+  excludeUid: string | null,
+): void {
+  for (let i = 0; i < rows.length; i += 1) {
+    if (targets.length >= limit) break;
+    const row = rows[i];
+    if (!row) continue;
+    const subKey = subscriptionKey(row.id);
+    if (Object.hasOwn(seenSubIds, subKey)) continue;
+    if (!isCategoryEnabled(row, category)) continue;
+    if (!isParticipantAllowed(row.participantId, allowedLookup)) continue;
+    if (excludeUid && row.deviceUid === excludeUid) continue;
+    seenSubIds[subKey] = true;
+    targets.push(row);
+  }
+}
+
 /**
- * Best-effort bounded RFC 8291/8292 Web Push fan-out helper.
+ * Best-effort bounded RFC 8291/8292 Web Push fan-out helper operating on `SystemDb`.
  *
  * - Returns immediately with zero DB reads when VAPID is not configured.
+ * - Filters at the database layer by category flag, `columns` projection, and
+ *   chunked `participantId` IN queries (<= 250 IDs per chunk).
  * - Filters out revoked/missing devices and inactive/missing participants (fails closed on lookup error).
- * - Auto-purges stale subscriptions whose owning device is revoked or missing.
- * - Filters by category flag, optional participantIds allowlist, and optional excludeDeviceUid.
- * - Sends in bounded batches of at most 4 concurrent deliveries (<= 5).
- * - Auto-purges subscriptions returning `gone: true` (HTTP 404/410).
+ * - Sends in bounded batches of at most 4 concurrent deliveries (<= 4).
+ * - Auto-purges stale subscriptions for revoked/missing devices and subscriptions
+ *   returning `gone: true` (HTTP 404/410) in bounded batches after delivery waves finish.
  * - Never logs endpoints, keys, or notification payloads, and never throws.
  */
-export async function fanOutWebPush(
-  db: Db,
+export async function fanOutWebPushSystem(
+  db: SystemDb,
   options: WebPushFanoutOptions,
 ): Promise<WebPushFanoutResult> {
   const result: WebPushFanoutResult = {
@@ -196,22 +388,92 @@ export async function fanOutWebPush(
     return result;
   }
 
-  if (options.participantIds && options.participantIds.length === 0) {
-    return result;
+  let allowedLookup: Record<string, true> | null = null;
+  let uniqueParticipantIds: number[] | null = null;
+  const inputParticipantIds = options.participantIds;
+  if (inputParticipantIds !== undefined) {
+    if (inputParticipantIds.length === 0) {
+      return result;
+    }
+    const lookup: Record<string, true> = {};
+    const deduped: number[] = [];
+    for (let i = 0; i < inputParticipantIds.length; i += 1) {
+      const pid = inputParticipantIds[i];
+      if (typeof pid !== "number") continue;
+      const key = participantKey(pid);
+      if (!Object.hasOwn(lookup, key)) {
+        lookup[key] = true;
+        deduped.push(pid);
+      }
+    }
+    if (deduped.length === 0) {
+      return result;
+    }
+    allowedLookup = lookup;
+    uniqueParticipantIds = deduped;
   }
 
-  let rows: PushSubscriptionTargetRow[] = [];
+  const limit =
+    typeof options.maxSubscriptions === "number" && options.maxSubscriptions > 0
+      ? Math.min(options.maxSubscriptions, 1000)
+      : DEFAULT_MAX_SUBSCRIPTIONS;
+
+  const excludeUid =
+    typeof options.excludeDeviceUid === "string" && options.excludeDeviceUid.trim() !== ""
+      ? options.excludeDeviceUid.trim()
+      : null;
+
+  const candidates: PushSubscriptionTargetRow[] = [];
+  const seenSubIds: Record<string, true> = {};
+
   try {
-    const limit =
-      typeof options.maxSubscriptions === "number" && options.maxSubscriptions > 0
-        ? Math.min(options.maxSubscriptions, 1000)
-        : DEFAULT_MAX_SUBSCRIPTIONS;
-    rows = await db.system.push_subscriptions.list({ limit });
+    if (uniqueParticipantIds === null) {
+      const rows = await queryPushSubscriptionsPage(db, options.category, null, limit);
+      collectTargetRows(
+        rows,
+        candidates,
+        seenSubIds,
+        limit,
+        options.category,
+        allowedLookup,
+        excludeUid,
+      );
+    } else {
+      for (
+        let start = 0;
+        start < uniqueParticipantIds.length && candidates.length < limit;
+        start += PARTICIPANT_QUERY_CHUNK_SIZE
+      ) {
+        const remaining = limit - candidates.length;
+        const end =
+          start + PARTICIPANT_QUERY_CHUNK_SIZE < uniqueParticipantIds.length
+            ? start + PARTICIPANT_QUERY_CHUNK_SIZE
+            : uniqueParticipantIds.length;
+        const chunk: number[] = [];
+        for (let j = start; j < end; j += 1) {
+          const pid = uniqueParticipantIds[j];
+          if (pid !== undefined) {
+            chunk.push(pid);
+          }
+        }
+        if (chunk.length === 0) continue;
+        const rows = await queryPushSubscriptionsPage(db, options.category, chunk, remaining);
+        collectTargetRows(
+          rows,
+          candidates,
+          seenSubIds,
+          limit,
+          options.category,
+          allowedLookup,
+          excludeUid,
+        );
+      }
+    }
   } catch {
     return result;
   }
 
-  if (rows.length === 0) {
+  if (candidates.length === 0) {
     return result;
   }
 
@@ -219,11 +481,11 @@ export async function fanOutWebPush(
   let participantRows: ParticipantStatusRow[] = [];
   try {
     const [devices, participants] = await Promise.all([
-      db.system.mobile_devices.list({
+      db.mobile_devices.list({
         limit: STATUS_LOOKUP_LIMIT,
         columns: { deviceUid: true, revokedAt: true },
       }),
-      db.system.participants.list({
+      db.participants.list({
         where: { active: true },
         limit: STATUS_LOOKUP_LIMIT,
         columns: { id: true, active: true },
@@ -260,37 +522,20 @@ export async function fanOutWebPush(
     }
   }
 
-  const excludeUid =
-    typeof options.excludeDeviceUid === "string" && options.excludeDeviceUid.trim() !== ""
-      ? options.excludeDeviceUid.trim()
-      : null;
-
   const staleDeviceSubIds: number[] = [];
   const targets: PushSubscriptionTargetRow[] = [];
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const row = candidates[i];
     if (!row) continue;
     if (!activeDeviceUids.has(row.deviceUid)) {
       staleDeviceSubIds.push(row.id);
       continue;
     }
     if (!activeParticipantIds.has(row.participantId)) continue;
-    if (!isCategoryEnabled(row, options.category)) continue;
-    if (!isParticipantAllowed(row.participantId, options.participantIds)) continue;
-    if (excludeUid && row.deviceUid === excludeUid) continue;
     targets.push(row);
   }
 
-  for (let i = 0; i < staleDeviceSubIds.length; i += 1) {
-    const staleId = staleDeviceSubIds[i];
-    if (typeof staleId !== "number") continue;
-    try {
-      await db.system.push_subscriptions.purge(staleId);
-      result.purged += 1;
-    } catch {
-      // Best-effort cleanup of stale subscriptions for revoked/missing devices.
-    }
-  }
+  const staleIds: number[] = [];
 
   for (let offset = 0; offset < targets.length; offset += BATCH_SIZE) {
     const s0 = targets[offset];
@@ -298,12 +543,49 @@ export async function fanOutWebPush(
     const s2 = targets[offset + 2];
     const s3 = targets[offset + 3];
     const pending: Promise<void>[] = [];
-    if (s0) pending.push(deliverOne(db, s0, options.payload, result));
-    if (s1) pending.push(deliverOne(db, s1, options.payload, result));
-    if (s2) pending.push(deliverOne(db, s2, options.payload, result));
-    if (s3) pending.push(deliverOne(db, s3, options.payload, result));
+    if (s0) pending.push(deliverOne(s0, options.payload, result, staleIds));
+    if (s1) pending.push(deliverOne(s1, options.payload, result, staleIds));
+    if (s2) pending.push(deliverOne(s2, options.payload, result, staleIds));
+    if (s3) pending.push(deliverOne(s3, options.payload, result, staleIds));
     await Promise.all(pending);
   }
 
+  for (let offset = 0; offset < staleDeviceSubIds.length; offset += BATCH_SIZE) {
+    const id0 = staleDeviceSubIds[offset];
+    const id1 = staleDeviceSubIds[offset + 1];
+    const id2 = staleDeviceSubIds[offset + 2];
+    const id3 = staleDeviceSubIds[offset + 3];
+    const pendingPurges: Promise<void>[] = [];
+    if (id0 !== undefined) pendingPurges.push(purgeOne(db, id0, result, false));
+    if (id1 !== undefined) pendingPurges.push(purgeOne(db, id1, result, false));
+    if (id2 !== undefined) pendingPurges.push(purgeOne(db, id2, result, false));
+    if (id3 !== undefined) pendingPurges.push(purgeOne(db, id3, result, false));
+    await Promise.all(pendingPurges);
+  }
+
+  for (let offset = 0; offset < staleIds.length; offset += BATCH_SIZE) {
+    const id0 = staleIds[offset];
+    const id1 = staleIds[offset + 1];
+    const id2 = staleIds[offset + 2];
+    const id3 = staleIds[offset + 3];
+    const pendingPurges: Promise<void>[] = [];
+    if (id0 !== undefined) pendingPurges.push(purgeOne(db, id0, result, true));
+    if (id1 !== undefined) pendingPurges.push(purgeOne(db, id1, result, true));
+    if (id2 !== undefined) pendingPurges.push(purgeOne(db, id2, result, true));
+    if (id3 !== undefined) pendingPurges.push(purgeOne(db, id3, result, true));
+    await Promise.all(pendingPurges);
+  }
+
   return result;
+}
+
+/**
+ * Convenience wrapper accepting a route/mutation `Db` handle and delegating to
+ * `fanOutWebPushSystem(db.system, options)`.
+ */
+export async function fanOutWebPush(
+  db: Db,
+  options: WebPushFanoutOptions,
+): Promise<WebPushFanoutResult> {
+  return fanOutWebPushSystem(db.system, options);
 }
