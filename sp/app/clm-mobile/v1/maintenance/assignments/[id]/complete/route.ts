@@ -1,6 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { hallBridgePushJob } from "../../../../../../../hall-bridge-push";
-import { isValidBridgeDate, isValidBridgeId, slugifyPeerId } from "../../../../../../../lib/hall-bridge";
+import {
+  isValidBridgeDate,
+  isValidBridgeId,
+  slugifyPeerId,
+} from "../../../../../../../lib/hall-bridge";
 import { buildHallCongregations } from "../../../../../../../lib/mobile-hall-duties";
 import { formatMaintenanceAssignment } from "../../../../../../../lib/mobile-maintenance";
 import {
@@ -36,8 +40,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(400, "invalid_request", "Request body must be a JSON object.");
   }
 
-  const completedDate =
-    typeof body.completedDate === "string" ? body.completedDate.trim() : "";
+  const completedDate = typeof body.completedDate === "string" ? body.completedDate.trim() : "";
   if (!isValidBridgeDate(completedDate)) {
     return mobileError(400, "invalid_date", "completedDate must be a YYYY-MM-DD date.");
   }
@@ -49,7 +52,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       !Number.isInteger(body.durationMinutes) ||
       body.durationMinutes < 0
     ) {
-      return mobileError(400, "invalid_request", "durationMinutes must be a non-negative integer or null.");
+      return mobileError(
+        400,
+        "invalid_request",
+        "durationMinutes must be a non-negative integer or null.",
+      );
     }
     durationMinutes = body.durationMinutes;
   }
@@ -61,13 +68,16 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       !Number.isInteger(body.volunteerCount) ||
       body.volunteerCount < 0
     ) {
-      return mobileError(400, "invalid_request", "volunteerCount must be a non-negative integer or null.");
+      return mobileError(
+        400,
+        "invalid_request",
+        "volunteerCount must be a non-negative integer or null.",
+      );
     }
     volunteerCount = body.volunteerCount;
   }
 
-  const repairNotes =
-    typeof body.repairNotes === "string" ? body.repairNotes.slice(0, 4000) : "";
+  const repairNotes = typeof body.repairNotes === "string" ? body.repairNotes.slice(0, 4000) : "";
 
   const [assignmentRows, settingsRows, peerRows] = await Promise.all([
     db.system.hall_bridge_assignments.list({
@@ -89,7 +99,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const congIndex = buildHallCongregations(peerRows, ownPeerId);
 
   if (row.holderPeerId !== ownPeerId) {
-    return mobileError(403, "forbidden", "This assignment is currently held by another congregation.");
+    return mobileError(
+      403,
+      "forbidden",
+      "This assignment is currently held by another congregation.",
+    );
   }
   if (row.status !== "assigned" && row.status !== "in_progress") {
     return mobileError(409, "invalid_status", "Only open assignments can be completed.");

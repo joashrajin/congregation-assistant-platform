@@ -6,14 +6,8 @@ import {
   computeMeetingSlotsForMonth,
   currentServiceYearFor,
 } from "../sp/lib/mobile-attendance";
-import {
-  canSeeNoticeAudience,
-  computeNoticeBoardVersion,
-} from "../sp/lib/mobile-notices";
-import {
-  filterOverviewEvents,
-  filterPublicEventsForRange,
-} from "../sp/lib/mobile-special-events";
+import { canSeeNoticeAudience, computeNoticeBoardVersion } from "../sp/lib/mobile-notices";
+import { filterOverviewEvents, filterPublicEventsForRange } from "../sp/lib/mobile-special-events";
 import { GET as getMessages, POST as postMessages } from "../sp/app/clm-mobile/v1/messages/route";
 import { GET as getMessagesVersion } from "../sp/app/clm-mobile/v1/messages/version/route";
 import { PATCH as patchMessage } from "../sp/app/clm-mobile/v1/messages/[id]/route";
@@ -277,8 +271,14 @@ describe("notices, special events, and attendance mobile routes", () => {
             "attendance:write",
           ]),
           accessTokenHash: hashMobileSecret("mobile.access", coordToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: coordKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: coordKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -292,8 +292,14 @@ describe("notices, special events, and attendance mobile routes", () => {
           platform: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           accessTokenHash: hashMobileSecret("mobile.access", elderToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: elderKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: elderKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -307,8 +313,14 @@ describe("notices, special events, and attendance mobile routes", () => {
           platform: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           accessTokenHash: hashMobileSecret("mobile.access", pubToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: pubKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: pubKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -854,7 +866,9 @@ describe("notices, special events, and attendance mobile routes", () => {
       },
     ];
     expect(filterOverviewEvents(events, "2027-01-01").length).toBe(1);
-    expect("notes" in (filterPublicEventsForRange(events, "2027-01-01", "2027-01-31", 10)[0] ?? {})).toBe(false);
+    expect(
+      "notes" in (filterPublicEventsForRange(events, "2027-01-01", "2027-01-31", 10)[0] ?? {}),
+    ).toBe(false);
 
     const slots = computeMeetingSlotsForMonth({
       month: 11,

@@ -19,10 +19,7 @@ import {
   type BridgeDutyKind,
 } from "./hall-bridge";
 export { slugifyPeerId } from "./hall-bridge";
-import {
-  buildSignedBridgeHeaders,
-  extractBridgePath,
-} from "./hall-bridge-push";
+import { buildSignedBridgeHeaders, extractBridgePath } from "./hall-bridge-push";
 export {
   buildSignedBridgeHeaders,
   extractBridgePath,
@@ -403,12 +400,8 @@ export async function applyBridgeBatchToDb(
     const isHighRisk = item.isHighRisk === true;
     const defaultHolderPeerId =
       typeof item.defaultHolderPeerId === "string" ? item.defaultHolderPeerId.trim() : "";
-    const reminders: unknown[] = Array.isArray(item.reminders)
-      ? (item.reminders as unknown[])
-      : [];
-    const checklist: unknown[] = Array.isArray(item.checklist)
-      ? (item.checklist as unknown[])
-      : [];
+    const reminders: unknown[] = Array.isArray(item.reminders) ? (item.reminders as unknown[]) : [];
+    const checklist: unknown[] = Array.isArray(item.checklist) ? (item.checklist as unknown[]) : [];
     const active = item.active !== false;
     const sortOrder = typeof item.sortOrder === "number" ? Math.floor(item.sortOrder) : 0;
     const rowVersion =
@@ -478,7 +471,8 @@ export async function applyBridgeBatchToDb(
       rawPrevHolder !== "" && isValidPeerId(rawPrevHolder) ? rawPrevHolder : null;
     const statusRaw = typeof item.status === "string" ? item.status.trim() : "";
     const incomingState = sanitizeChecklistState(item.checklistState);
-    const rawCompletedDate = typeof item.completedDate === "string" ? item.completedDate.trim() : "";
+    const rawCompletedDate =
+      typeof item.completedDate === "string" ? item.completedDate.trim() : "";
     const completedDate =
       rawCompletedDate !== "" && isValidBridgeDate(rawCompletedDate) ? rawCompletedDate : null;
     const durationMinutes =
@@ -489,14 +483,13 @@ export async function applyBridgeBatchToDb(
       typeof item.volunteerCount === "number" && item.volunteerCount >= 0
         ? Math.floor(item.volunteerCount)
         : null;
-    const repairNotes =
-      typeof item.repairNotes === "string" ? item.repairNotes.slice(0, 4000) : "";
+    const repairNotes = typeof item.repairNotes === "string" ? item.repairNotes.slice(0, 4000) : "";
     const rawCompletedAt = typeof item.completedAt === "string" ? item.completedAt.trim() : "";
     const completedAt = rawCompletedAt !== "" ? rawCompletedAt : null;
     const rawRecordedAt = typeof item.recordedAt === "string" ? item.recordedAt.trim() : "";
     const recordedAt = rawRecordedAt !== "" ? rawRecordedAt : null;
     const rowVersion =
-      typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : (trackConflicts ? 0 : 1);
+      typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : trackConflicts ? 0 : 1;
     const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
     const updatedAt =
       updatedAtRaw !== "" ? updatedAtRaw : trackConflicts ? "" : new Date().toISOString();
@@ -831,8 +824,7 @@ export async function applyBridgeBatchToDb(
             conflicts: [],
             forbidden: {
               code: "clm_bridge_forbidden",
-              message:
-                "Partner peers may only transition assignments to in_progress or completed.",
+              message: "Partner peers may only transition assignments to in_progress or completed.",
             },
           };
         }
@@ -1290,9 +1282,7 @@ export async function pullChangesFromHost(
   const rawPath = extractBridgePath(baseUrl, subPath);
   const pathAndQuery = buildBridgePathAndQuery(rawPath, queryEntries);
   const targetUrl =
-    since !== ""
-      ? `${baseUrl}/changes?since=${encodeURIComponent(since)}`
-      : `${baseUrl}/snapshot`;
+    since !== "" ? `${baseUrl}/changes?since=${encodeURIComponent(since)}` : `${baseUrl}/snapshot`;
 
   const headers = buildSignedBridgeHeaders({
     secret,

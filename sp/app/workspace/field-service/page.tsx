@@ -31,8 +31,14 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
   const createVisitState = useFormState(createWorkspaceGroupVisit);
   const deleteVisitState = useFormState(deleteWorkspaceGroupVisit);
 
-  const arrangements = await db.system.field_service_arrangements.list({ orderBy: { weekday: "asc" }, limit: 80 });
-  const dates = await db.system.field_service_dates.list({ orderBy: { meetingDate: "asc" }, limit: 60 });
+  const arrangements = await db.system.field_service_arrangements.list({
+    orderBy: { weekday: "asc" },
+    limit: 80,
+  });
+  const dates = await db.system.field_service_dates.list({
+    orderBy: { meetingDate: "asc" },
+    limit: 60,
+  });
   const visits = await db.system.group_visits.list({ orderBy: { visitDate: "asc" }, limit: 60 });
 
   const errorMessage =
@@ -74,7 +80,13 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
           <div className="field-grid">
             <div className="field">
               <label htmlFor="fsaGroup">Group label</label>
-              <input id="fsaGroup" name="groupLabel" type="text" defaultValue="Congregation" maxLength={60} />
+              <input
+                id="fsaGroup"
+                name="groupLabel"
+                type="text"
+                defaultValue="Congregation"
+                maxLength={60}
+              />
             </div>
             <div className="field">
               <label htmlFor="fsaWeekday">Weekday</label>
@@ -114,7 +126,13 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
             </div>
             <div className="field">
               <label htmlFor="fsaZoom">Zoom URL (optional, https://)</label>
-              <input id="fsaZoom" name="zoomUrl" type="url" maxLength={500} placeholder="https://" />
+              <input
+                id="fsaZoom"
+                name="zoomUrl"
+                type="url"
+                maxLength={500}
+                placeholder="https://"
+              />
             </div>
           </div>
           <button type="submit" className="btn">
@@ -131,7 +149,14 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
           <div className="card-stack">
             {arrangements.map((arr) => (
               <div key={arr.arrangementUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
                     <strong>
                       {weekdayLabel(arr.weekday)} {arr.startTime}
@@ -231,11 +256,20 @@ export default async function WorkspaceFieldServicePage({ db }: PageProps) {
           <div className="card-stack">
             {visits.map((visit) => (
               <div key={visit.visitUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
                     <strong>
                       {visit.visitDate}
-                      {visit.endDate && visit.endDate !== visit.visitDate ? ` – ${visit.endDate}` : ""}
+                      {visit.endDate && visit.endDate !== visit.visitDate
+                        ? ` – ${visit.endDate}`
+                        : ""}
                     </strong>{" "}
                     <span className="status-pill status-ok">{visit.groupLabel}</span>{" "}
                     <span className="status-pill">{visit.status}</span>

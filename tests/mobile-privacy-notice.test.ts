@@ -6,7 +6,10 @@ import { GET as getAssignments } from "../sp/app/clm-mobile/v1/assignments/route
 import { POST as postDeviceRevoke } from "../sp/app/clm-mobile/v1/devices/[id]/revoke/route";
 import { GET as getDevices } from "../sp/app/clm-mobile/v1/devices/route";
 import { POST as postDisconnect } from "../sp/app/clm-mobile/v1/disconnect/route";
-import { GET as getHallDuties, PUT as putHallDuties } from "../sp/app/clm-mobile/v1/hall-duties/route";
+import {
+  GET as getHallDuties,
+  PUT as putHallDuties,
+} from "../sp/app/clm-mobile/v1/hall-duties/route";
 import { POST as postInboxRead } from "../sp/app/clm-mobile/v1/inbox/[id]/read/route";
 import { POST as postInboxReadAll } from "../sp/app/clm-mobile/v1/inbox/read-all/route";
 import { GET as getInbox } from "../sp/app/clm-mobile/v1/inbox/route";
@@ -28,10 +31,7 @@ import {
   hashInboxVersionToken,
   hashMobileSecret,
 } from "../sp/lib/mobile-auth";
-import {
-  MOBILE_SECURITY_HEADERS,
-  authenticateMobileRequest,
-} from "../sp/lib/mobile-http";
+import { MOBILE_SECURITY_HEADERS, authenticateMobileRequest } from "../sp/lib/mobile-http";
 
 type Row = Record<string, unknown> & { id: number };
 

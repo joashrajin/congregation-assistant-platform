@@ -50,10 +50,8 @@ function parseMonthYear(
 ): { ok: boolean; month: number; year: number } {
   const defaultYear = Number(todayIso.slice(0, 4));
   const defaultMonth = Number(todayIso.slice(5, 7));
-  const month =
-    monthRaw && monthRaw.trim() !== "" ? Number(monthRaw.trim()) : defaultMonth;
-  const year =
-    yearRaw && yearRaw.trim() !== "" ? Number(yearRaw.trim()) : defaultYear;
+  const month = monthRaw && monthRaw.trim() !== "" ? Number(monthRaw.trim()) : defaultMonth;
+  const year = yearRaw && yearRaw.trim() !== "" ? Number(yearRaw.trim()) : defaultYear;
   if (
     !Number.isInteger(month) ||
     month < 1 ||
@@ -78,7 +76,8 @@ function parseOptionalCount(raw: unknown): { ok: boolean; value: number | null }
 }
 
 function countsMatch(existing: AttendanceCounts, expectedObj: Record<string, unknown>): boolean {
-  const expAtt = expectedObj.attendance === undefined ? existing.attendance : expectedObj.attendance;
+  const expAtt =
+    expectedObj.attendance === undefined ? existing.attendance : expectedObj.attendance;
   const expInPerson =
     expectedObj.inPersonAttendance === undefined
       ? existing.inPersonAttendance
@@ -313,7 +312,9 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }
 
     const existingKey = `r:${key}`;
-    const existing = Object.hasOwn(existingByKey, existingKey) ? existingByKey[existingKey] : undefined;
+    const existing = Object.hasOwn(existingByKey, existingKey)
+      ? existingByKey[existingKey]
+      : undefined;
 
     if (entry.expected && typeof entry.expected === "object" && !Array.isArray(entry.expected)) {
       const currentCounts: AttendanceCounts = existing
@@ -341,8 +342,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }
 
     const skipped = entry.skipped === true;
-    const skipReasonRaw =
-      typeof entry.skipReason === "string" ? entry.skipReason.trim() : "";
+    const skipReasonRaw = typeof entry.skipReason === "string" ? entry.skipReason.trim() : "";
     if (skipReasonRaw.length > SKIP_REASON_MAX) {
       return mobileError(400, "invalid_request", "Skip reason is too long.");
     }
@@ -359,8 +359,8 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       );
     }
 
-    let inPersonAttendance = skipped ? null : inPersonOpt.value;
-    let onlineAttendance = skipped ? null : onlineOpt.value;
+    const inPersonAttendance = skipped ? null : inPersonOpt.value;
+    const onlineAttendance = skipped ? null : onlineOpt.value;
     let attendance = skipped ? null : totalOpt.value;
 
     if (!skipped && (inPersonAttendance !== null || onlineAttendance !== null)) {

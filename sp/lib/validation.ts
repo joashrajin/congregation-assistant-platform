@@ -73,8 +73,7 @@ export interface ApplicationFieldErrors {
 }
 
 export type ValidationResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; field: string; message: string };
+  { ok: true; value: T } | { ok: false; field: string; message: string };
 
 export type ApplicationValidationResult =
   | { ok: true; value: NormalizedApplication }
@@ -263,10 +262,7 @@ export function validateApplicationSubmission(
     acceptedRaw === "1" ||
     acceptedRaw === "yes";
   if (!accepted) {
-    recordError(
-      "agreementAccepted",
-      "Confirm the operator and privacy terms before submitting.",
-    );
+    recordError("agreementAccepted", "Confirm the operator and privacy terms before submitting.");
   }
 
   if (errorCount > 0) {

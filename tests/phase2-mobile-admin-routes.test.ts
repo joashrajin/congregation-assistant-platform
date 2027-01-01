@@ -119,14 +119,16 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
 
 function makeKeyPair() {
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const spkiB64 = Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString("base64") as string;
+  const spkiB64 = Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString(
+    "base64",
+  ) as string;
   return { publicKey, privateKey, spkiB64 };
 }
 
 function makeQuery(params?: Record<string, string>) {
   const map = params ?? {};
   return {
-    get: (name: string) => (Object.hasOwn(map, name) ? map[name] ?? null : null),
+    get: (name: string) => (Object.hasOwn(map, name) ? (map[name] ?? null) : null),
     getAll: (name: string) => (Object.hasOwn(map, name) ? [map[name] ?? ""] : []),
     has: (name: string) => Object.hasOwn(map, name),
     entries: (): [string, string][] => Object.entries(map),
@@ -442,7 +444,11 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       });
 
       const badShape = await postHallRota(
-        makeUnsignedRequest("POST", "/clm-mobile/v1/hall-rota", JSON.stringify({ key: rotaKey, extra: 1 })) as never,
+        makeUnsignedRequest(
+          "POST",
+          "/clm-mobile/v1/hall-rota",
+          JSON.stringify({ key: rotaKey, extra: 1 }),
+        ) as never,
         { db: mock.db } as never,
       );
       expect(badShape.status).toBe(400);
@@ -454,7 +460,11 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       expect(missingKey.status).toBe(400);
 
       const malformed = await postHallRota(
-        makeUnsignedRequest("POST", "/clm-mobile/v1/hall-rota", JSON.stringify({ key: "short" })) as never,
+        makeUnsignedRequest(
+          "POST",
+          "/clm-mobile/v1/hall-rota",
+          JSON.stringify({ key: "short" }),
+        ) as never,
         { db: mock.db } as never,
       );
       expect(malformed.status).toBe(404);
@@ -462,14 +472,22 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
 
       const wrongKey = randomBytes(32).toString("base64url") as string;
       const mismatch = await postHallRota(
-        makeUnsignedRequest("POST", "/clm-mobile/v1/hall-rota", JSON.stringify({ key: wrongKey })) as never,
+        makeUnsignedRequest(
+          "POST",
+          "/clm-mobile/v1/hall-rota",
+          JSON.stringify({ key: wrongKey }),
+        ) as never,
         { db: mock.db } as never,
       );
       expect(mismatch.status).toBe(404);
 
       delete process.env.CLM_TOKEN_KEY;
       const noKeys = await postHallRota(
-        makeUnsignedRequest("POST", "/clm-mobile/v1/hall-rota", JSON.stringify({ key: rotaKey })) as never,
+        makeUnsignedRequest(
+          "POST",
+          "/clm-mobile/v1/hall-rota",
+          JSON.stringify({ key: rotaKey }),
+        ) as never,
         { db: mock.db } as never,
       );
       expect(noKeys.status).toBe(503);
@@ -526,7 +544,11 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       });
 
       const res = await postHallRota(
-        makeUnsignedRequest("POST", "/clm-mobile/v1/hall-rota", JSON.stringify({ key: rotaKey })) as never,
+        makeUnsignedRequest(
+          "POST",
+          "/clm-mobile/v1/hall-rota",
+          JSON.stringify({ key: rotaKey }),
+        ) as never,
         { db: mock.db } as never,
       );
       expect(res.status).toBe(200);
@@ -544,7 +566,11 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       const data = readJson(res);
       expect(data.congregation).toBe("Riverside");
       expect(data.congregations).toEqual(["Riverside", "Lakeside South"]);
-      const weeks = data.weeks as { weekStart: string; cleaning: string | null; gardening: string | null }[];
+      const weeks = data.weeks as {
+        weekStart: string;
+        cleaning: string | null;
+        gardening: string | null;
+      }[];
       expect(weeks).toHaveLength(26);
       expect(weeks[0]?.cleaning).toBe("Riverside");
       expect(weeks[0]?.gardening).toBe("Lakeside South");
@@ -556,25 +582,60 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       const mock = seedBase();
 
       expect(
-        (await getMobileParticipants(makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/participants", "") as never, { db: mock.db } as never)).status,
+        (
+          await getMobileParticipants(
+            makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/participants", "") as never,
+            { db: mock.db } as never,
+          )
+        ).status,
       ).toBe(401);
       expect(
-        (await getMobileDevices(makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/devices", "") as never, { db: mock.db } as never)).status,
+        (
+          await getMobileDevices(
+            makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/devices", "") as never,
+            { db: mock.db } as never,
+          )
+        ).status,
       ).toBe(401);
       expect(
-        (await getPairingPeople(makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/pairing-people", "") as never, { db: mock.db } as never)).status,
+        (
+          await getPairingPeople(
+            makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/pairing-people", "") as never,
+            { db: mock.db } as never,
+          )
+        ).status,
       ).toBe(401);
       expect(
-        (await getPairingTargets(makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/pairing-targets", "") as never, { db: mock.db } as never)).status,
+        (
+          await getPairingTargets(
+            makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/pairing-targets", "") as never,
+            { db: mock.db } as never,
+          )
+        ).status,
       ).toBe(401);
       expect(
-        (await getMobilePairings(makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/pairings", "") as never, { db: mock.db } as never)).status,
+        (
+          await getMobilePairings(
+            makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/pairings", "") as never,
+            { db: mock.db } as never,
+          )
+        ).status,
       ).toBe(401);
       expect(
-        (await getMobileConnectLinks(makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/connect-links", "") as never, { db: mock.db } as never)).status,
+        (
+          await getMobileConnectLinks(
+            makeUnsignedRequest("GET", "/clm-mobile/v1/mobile/connect-links", "") as never,
+            { db: mock.db } as never,
+          )
+        ).status,
       ).toBe(401);
       expect(
-        (await getDeviceConnectLinks(makeUnsignedRequest("GET", "/clm-mobile/v1/connect-links", "") as never, { db: mock.db } as never)).status,
+        (
+          await getDeviceConnectLinks(
+            makeUnsignedRequest("GET", "/clm-mobile/v1/connect-links", "") as never,
+            { db: mock.db } as never,
+          )
+        ).status,
       ).toBe(401);
 
       const pubParticipants = await getMobileParticipants(
@@ -628,7 +689,11 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
         { db: mock.db } as never,
       );
       expect(partRes.status).toBe(200);
-      const participants = readJsonAny(partRes) as { id: string; displayName: string; groupLabel: string }[];
+      const participants = readJsonAny(partRes) as {
+        id: string;
+        displayName: string;
+        groupLabel: string;
+      }[];
       expect(participants.map((p) => p.displayName)).toEqual([
         "Chris Coordinator",
         "Jordan Ellis",
@@ -648,7 +713,10 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       );
       expect(coordDevRes.status).toBe(200);
       assertNoSecretsLeak((coordDevRes as { body: string }).body);
-      const coordDevices = readJsonAny(coordDevRes) as { id: string; refreshExpiresAt: string | null }[];
+      const coordDevices = readJsonAny(coordDevRes) as {
+        id: string;
+        refreshExpiresAt: string | null;
+      }[];
       expect(coordDevices).toHaveLength(4);
       expect(coordDevices.every((d) => d.refreshExpiresAt === null)).toBe(true);
 
@@ -712,11 +780,32 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
           },
         ],
         push_subscriptions: [
-          { id: 301, deviceId: 104, deviceUid: "dev_pub_android", participantId: 3, endpoint: "https://push.test/1", p256dh: "k", authSecret: "a" },
-          { id: 302, deviceId: 201, deviceUid: "dev_old_revoked", participantId: 3, endpoint: "https://push.test/2", p256dh: "k", authSecret: "a" },
+          {
+            id: 301,
+            deviceId: 104,
+            deviceUid: "dev_pub_android",
+            participantId: 3,
+            endpoint: "https://push.test/1",
+            p256dh: "k",
+            authSecret: "a",
+          },
+          {
+            id: 302,
+            deviceId: 201,
+            deviceUid: "dev_old_revoked",
+            participantId: 3,
+            endpoint: "https://push.test/2",
+            p256dh: "k",
+            authSecret: "a",
+          },
         ],
         mobile_request_nonces: [
-          { id: 401, deviceUid: "dev_old_revoked", nonceHash: "a".repeat(64), expiresAt: "2025-01-01T00:00:00.000Z" },
+          {
+            id: 401,
+            deviceUid: "dev_old_revoked",
+            nonceHash: "a".repeat(64),
+            expiresAt: "2025-01-01T00:00:00.000Z",
+          },
         ],
       });
 
@@ -760,9 +849,15 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       expect(readJson(clearRes).cleared).toBe(2);
       expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_old_revoked")).toBe(false);
       expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_old_expired")).toBe(false);
-      expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_coord_android")).toBe(true);
-      expect(mock.tables.mobile_request_nonces.some((n) => n.deviceUid === "dev_old_revoked")).toBe(false);
-      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_old_revoked")).toBe(false);
+      expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_coord_android")).toBe(
+        true,
+      );
+      expect(mock.tables.mobile_request_nonces.some((n) => n.deviceUid === "dev_old_revoked")).toBe(
+        false,
+      );
+      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_old_revoked")).toBe(
+        false,
+      );
 
       const revokePub = await deleteMobileDevice(
         makeSignedRequest({
@@ -777,7 +872,9 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       );
       expect(revokePub.status).toBe(200);
       expect(readJson(revokePub).success).toBe(true);
-      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_pub_android")).toBe(false);
+      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_pub_android")).toBe(
+        false,
+      );
     });
   });
 
@@ -854,7 +951,12 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
         makeSignedRequest({
           method: "POST",
           routePath: "/clm-mobile/v1/mobile/pairings",
-          body: JSON.stringify({ mode: "auto", clientType: "android", participantId: "part_pub_01", wpUserId: 2 }),
+          body: JSON.stringify({
+            mode: "auto",
+            clientType: "android",
+            participantId: "part_pub_01",
+            wpUserId: 2,
+          }),
           deviceUid: "dev_coord_android",
           accessToken: coordToken,
           privateKey: coordKey.privateKey,
@@ -897,7 +999,11 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
         makeSignedRequest({
           method: "POST",
           routePath: "/clm-mobile/v1/mobile/pairings",
-          body: JSON.stringify({ mode: "auto", clientType: "android", participantId: "part_pub_01" }),
+          body: JSON.stringify({
+            mode: "auto",
+            clientType: "android",
+            participantId: "part_pub_01",
+          }),
           deviceUid: "dev_coord_android",
           accessToken: coordToken,
           privateKey: coordKey.privateKey,
@@ -1023,7 +1129,11 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
         makeSignedRequest({
           method: "POST",
           routePath: "/clm-mobile/v1/mobile/pairings",
-          body: JSON.stringify({ mode: "auto", clientType: "android", participantId: "part_pub_01" }),
+          body: JSON.stringify({
+            mode: "auto",
+            clientType: "android",
+            participantId: "part_pub_01",
+          }),
           deviceUid: "dev_coord_android",
           accessToken: coordToken,
           privateKey: coordKey.privateKey,

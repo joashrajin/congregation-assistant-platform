@@ -7,12 +7,7 @@ export function setOutboundDnsResolver(resolver: OutboundDnsResolver | null): vo
 }
 
 export type OutboundHttpErrorCode =
-  | "invalid_url"
-  | "blocked_host"
-  | "dns_failed"
-  | "redirect_blocked"
-  | "timeout"
-  | "network_error";
+  "invalid_url" | "blocked_host" | "dns_failed" | "redirect_blocked" | "timeout" | "network_error";
 
 export class OutboundHttpError extends Error {
   readonly code: OutboundHttpErrorCode;
@@ -97,12 +92,7 @@ export function isNonPublicIpv4(ip: string): boolean {
   if (!octets) {
     return true;
   }
-  return isNonPublicIpv4Octets(
-    octets[0] ?? 0,
-    octets[1] ?? 0,
-    octets[2] ?? 0,
-    octets[3] ?? 0,
-  );
+  return isNonPublicIpv4Octets(octets[0] ?? 0, octets[1] ?? 0, octets[2] ?? 0, octets[3] ?? 0);
 }
 
 const HEX_DIGITS = "0123456789abcdef";

@@ -16,7 +16,8 @@ export const access = "admin";
 
 export const metadata = {
   title: "Field Service Reports",
-  description: "Review monthly publisher reports, group progress, and S-1 branch submission status.",
+  description:
+    "Review monthly publisher reports, group progress, and S-1 branch submission status.",
   robots: { index: false, follow: false },
 };
 
@@ -80,15 +81,30 @@ export default async function WorkspaceReportsPage({
 
       <WorkspaceSubnav active="reports" />
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "0.75rem",
+          flexWrap: "wrap",
+          marginBottom: "1rem",
+        }}
+      >
         <h2>
           {monthName(month)} {year}
         </h2>
         <div style={{ display: "flex", gap: "0.5rem" }}>
-          <Link className="btn btn-secondary" href={`/workspace/reports?year=${prevYear}&month=${prevMonth}`}>
+          <Link
+            className="btn btn-secondary"
+            href={`/workspace/reports?year=${prevYear}&month=${prevMonth}`}
+          >
             Previous month
           </Link>
-          <Link className="btn btn-secondary" href={`/workspace/reports?year=${nextYear}&month=${nextMonth}`}>
+          <Link
+            className="btn btn-secondary"
+            href={`/workspace/reports?year=${nextYear}&month=${nextMonth}`}
+          >
             Next month
           </Link>
         </div>
@@ -180,7 +196,15 @@ export default async function WorkspaceReportsPage({
                   <input type="hidden" name="participantUid" value={p.participantUid} />
                   <input type="hidden" name="month" value={String(month)} />
                   <input type="hidden" name="year" value={String(year)} />
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.5rem" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: "0.5rem",
+                      flexWrap: "wrap",
+                      marginBottom: "0.5rem",
+                    }}
+                  >
                     <strong>
                       {p.displayName}
                       {p.groupLabel ? ` · ${p.groupLabel}` : ""}
@@ -211,8 +235,9 @@ export default async function WorkspaceReportsPage({
                       </label>
                     </div>
                     <div className="field">
-                      <label>Bible studies</label>
+                      <label htmlFor={`rep-studies-${p.participantUid}`}>Bible studies</label>
                       <input
+                        id={`rep-studies-${p.participantUid}`}
                         name="bibleStudies"
                         type="number"
                         min={0}
@@ -221,8 +246,9 @@ export default async function WorkspaceReportsPage({
                       />
                     </div>
                     <div className="field">
-                      <label>Hours</label>
+                      <label htmlFor={`rep-hours-${p.participantUid}`}>Hours</label>
                       <input
+                        id={`rep-hours-${p.participantUid}`}
                         name="hours"
                         type="number"
                         step="0.5"
@@ -232,8 +258,9 @@ export default async function WorkspaceReportsPage({
                       />
                     </div>
                     <div className="field">
-                      <label>Credit hours</label>
+                      <label htmlFor={`rep-credit-${p.participantUid}`}>Credit hours</label>
                       <input
+                        id={`rep-credit-${p.participantUid}`}
                         name="creditHours"
                         type="number"
                         step="0.5"
@@ -244,8 +271,11 @@ export default async function WorkspaceReportsPage({
                     </div>
                   </div>
                   <div className="field">
-                    <label>Secretary remarks (optional)</label>
+                    <label htmlFor={`rep-remarks-${p.participantUid}`}>
+                      Secretary remarks (optional)
+                    </label>
                     <input
+                      id={`rep-remarks-${p.participantUid}`}
                       name="remarks"
                       type="text"
                       maxLength={1000}

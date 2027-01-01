@@ -60,7 +60,12 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const keysObj = keysRaw as Record<string, unknown>;
   const p256dh = typeof keysObj.p256dh === "string" ? keysObj.p256dh.trim() : "";
   const authSecret = typeof keysObj.auth === "string" ? keysObj.auth.trim() : "";
-  if (p256dh.length < 16 || p256dh.length > 256 || authSecret.length < 8 || authSecret.length > 128) {
+  if (
+    p256dh.length < 16 ||
+    p256dh.length > 256 ||
+    authSecret.length < 8 ||
+    authSecret.length > 128
+  ) {
     return mobileError(400, "invalid_request", "Invalid push encryption keys.");
   }
 

@@ -138,7 +138,10 @@ async function loadPageRenderer(
   const body = transformed.code
     .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
     .replace(/export\s+const\s+/g, "const ")
-    .replace(new RegExp(`export\\s+default\\s+(async\\s+)?function\\s+${exportName}`), `$1function ${exportName}`);
+    .replace(
+      new RegExp(`export\\s+default\\s+(async\\s+)?function\\s+${exportName}`),
+      `$1function ${exportName}`,
+    );
 
   const argNames = ["__h", "__Fragment", ...Object.keys(bindings)];
   const argVals = [h, FRAGMENT, ...Object.values(bindings)];
@@ -321,17 +324,11 @@ describe("actions field errors and pointers", () => {
     };
 
     await expect(
-      saveHandler(
-        { db: {}, user: { id: 1 } },
-        { ...baseSettings, midweekMeetingDay: "sunday" },
-      ),
+      saveHandler({ db: {}, user: { id: 1 } }, { ...baseSettings, midweekMeetingDay: "sunday" }),
     ).rejects.toMatchObject({ status: 422, field: "/midweekMeetingDay" });
 
     await expect(
-      saveHandler(
-        { db: {}, user: { id: 1 } },
-        { ...baseSettings, weekendMeetingDay: "monday" },
-      ),
+      saveHandler({ db: {}, user: { id: 1 } }, { ...baseSettings, weekendMeetingDay: "monday" }),
     ).rejects.toMatchObject({ status: 422, field: "/weekendMeetingDay" });
 
     await expect(
@@ -402,8 +399,7 @@ describe("rendered page accessibility attributes", () => {
           requestedSlug: "That address is reserved by the platform. Choose another slug.",
           timezone: "Enter an IANA timezone such as Africa/Johannesburg or UTC.",
           coordinatorName: "Enter the Coordinator's full name when applying as Secretary.",
-          coordinatorEmail:
-            "Enter a valid Coordinator email address when applying as Secretary.",
+          coordinatorEmail: "Enter a valid Coordinator email address when applying as Secretary.",
         },
         values: {
           congregationName: "Central",

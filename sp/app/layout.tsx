@@ -61,13 +61,7 @@ export default function Layout({ children, user }: LayoutProps) {
       <header className="masthead">
         <div className="container masthead-inner">
           <Link className="brand" href="/">
-            <img
-              className="brand-icon"
-              src="/icons/app-icon.svg"
-              width={28}
-              height={28}
-              alt=""
-            />
+            <img className="brand-icon" src="/icons/app-icon.svg" width={28} height={28} alt="" />
             <span>Congregation Assistant</span>
           </Link>
           <nav className="site-nav" aria-label="Primary navigation">

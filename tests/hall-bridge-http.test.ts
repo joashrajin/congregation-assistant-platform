@@ -967,9 +967,7 @@ describe("sp/lib/hall-bridge-http helpers", () => {
         updatedAtIso: "2026-12-12T08:00:00Z",
       },
     ];
-    const sampleAssignments = [
-      makeAssignmentRow({ updatedAtIso: "2026-12-20T10:00:00Z" }),
-    ];
+    const sampleAssignments = [makeAssignmentRow({ updatedAtIso: "2026-12-20T10:00:00Z" })];
 
     it("applies orderBy clauses when ordered is true", async () => {
       const { db, spies } = makeHelperMockDb({

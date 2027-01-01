@@ -125,7 +125,9 @@ export async function runLiveSmoke(options) {
   const expectPrivateRoot = Boolean(options?.expectPrivateRoot);
   const allowHttpLocalhost = Boolean(options?.allowHttpLocalhost);
   const timeoutMs =
-    typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+    typeof options?.timeoutMs === "number" &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
       ? Math.floor(options.timeoutMs)
       : DEFAULT_TIMEOUT_MS;
   const fetchFn = options?.fetchImpl ?? globalThis.fetch;
@@ -152,7 +154,8 @@ export async function runLiveSmoke(options) {
           status,
           expected,
           ok: status === 403,
-          detail: status === 403 ? "Private root gated" : `Expected 403 for private root, got ${status}`,
+          detail:
+            status === 403 ? "Private root gated" : `Expected 403 for private root, got ${status}`,
         });
       } else {
         const ok = status === 200 || status === 403;
@@ -241,8 +244,12 @@ export function formatSmokeTable(report) {
   const lines = [];
   lines.push(`Live read-only smoke check: ${report.baseUrl}`);
   lines.push("");
-  lines.push("RESULT  STATUS  PATH                                EXPECTED                   DETAIL");
-  lines.push("------  ------  ----------------------------------  -------------------------  --------------------------------");
+  lines.push(
+    "RESULT  STATUS  PATH                                EXPECTED                   DETAIL",
+  );
+  lines.push(
+    "------  ------  ----------------------------------  -------------------------  --------------------------------",
+  );
   for (let i = 0; i < report.checks.length; i += 1) {
     const c = report.checks[i];
     const res = c.ok ? "PASS  " : "FAIL  ";

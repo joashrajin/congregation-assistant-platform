@@ -306,7 +306,12 @@ describe("POST /clm-hall-bridge/v1/sync/push cross-hall isolation", () => {
     expect(alphaRes).toEqual({ applied: 1, skipped: 0, conflicts: [] });
     expect(betaRes).toEqual({ applied: 1, skipped: 0, conflicts: [] });
     expect(mock.tables.hall_bridge_duties).toHaveLength(2);
-    expect(mock.tables.hall_bridge_duties?.map((r) => ({ hallUid: r.hallUid, holderPeerId: r.holderPeerId }))).toEqual([
+    expect(
+      mock.tables.hall_bridge_duties?.map((r) => ({
+        hallUid: r.hallUid,
+        holderPeerId: r.holderPeerId,
+      })),
+    ).toEqual([
       { hallUid: "hall-alpha", holderPeerId: "alpha-cong" },
       { hallUid: "hall-beta", holderPeerId: "beta-cong" },
     ]);

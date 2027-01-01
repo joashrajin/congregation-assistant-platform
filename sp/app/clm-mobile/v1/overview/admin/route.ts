@@ -1,7 +1,10 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { mobileError, mobileJson, requireMobileAuth } from "../../../../../lib/mobile-http";
 import { canDecideAuxiliaryPioneer } from "../../../../../lib/mobile-pioneers";
-import { canDecideNoticeProposals, canManageAssignmentNotices } from "../../../../../lib/mobile-requests";
+import {
+  canDecideNoticeProposals,
+  canManageAssignmentNotices,
+} from "../../../../../lib/mobile-requests";
 import { canManageEmergency } from "../../../../../lib/mobile-care-and-witnessing";
 
 export const access = "anyone";
@@ -14,7 +17,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   });
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
-  if (device.mode !== "admin" && !canManageAssignmentNotices(device.mode, device.participantRoleKind)) {
+  if (
+    device.mode !== "admin" &&
+    !canManageAssignmentNotices(device.mode, device.participantRoleKind)
+  ) {
     return mobileError(403, "forbidden", "Admin overview requires an administrator device.");
   }
 

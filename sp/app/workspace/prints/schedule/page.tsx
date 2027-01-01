@@ -1,10 +1,7 @@
 import { f } from "spacepress";
 import { Link, type PageProps } from "spacepress/app";
 import { indexParticipantsById } from "../../../../lib/participant-lookup";
-import {
-  csvDataUri,
-  formatSchedulePrintExport,
-} from "../../../../lib/print-exports";
+import { csvDataUri, formatSchedulePrintExport } from "../../../../lib/print-exports";
 
 export const access = "admin";
 

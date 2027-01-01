@@ -32,7 +32,12 @@ class InMemoryTable {
       const entries = Object.entries(opts.where);
       out = out.filter((row) =>
         entries.every(([k, v]) => {
-          if (v !== null && typeof v === "object" && "in" in v && Array.isArray((v as { in: unknown[] }).in)) {
+          if (
+            v !== null &&
+            typeof v === "object" &&
+            "in" in v &&
+            Array.isArray((v as { in: unknown[] }).in)
+          ) {
             return (v as { in: unknown[] }).in.includes(row[k]);
           }
           return row[k] === v;
@@ -105,9 +110,9 @@ function makeFakeDb(seed?: {
 
 function makeDeviceCredentials(deviceUid: string, tokenKey: Buffer) {
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const publicKeySpkiB64 = Buffer.from(
-    publicKey.export({ format: "der", type: "spki" }),
-  ).toString("base64");
+  const publicKeySpkiB64 = Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString(
+    "base64",
+  );
   const accessToken = `tok_access_${deviceUid}_${randomBytes(12).toString("base64url")}`;
   const refreshToken = `tok_refresh_${deviceUid}_${randomBytes(12).toString("base64url")}`;
   const accessTokenHash = hashMobileSecret("mobile.access", accessToken, tokenKey);
@@ -511,7 +516,13 @@ describe("migration import device revocation preservation", () => {
   it("previews extendedCounts and applies bundle.extended idempotently", async () => {
     const db = makeFakeDb({
       participants: [
-        { id: 7, participantUid: "part_ext_existing", displayName: "Existing Pub", roleKind: "publisher", active: true },
+        {
+          id: 7,
+          participantUid: "part_ext_existing",
+          displayName: "Existing Pub",
+          roleKind: "publisher",
+          active: true,
+        },
       ],
     });
     const transferKey = randomBytes(32).toString("hex");
@@ -603,7 +614,11 @@ describe("migration import device revocation preservation", () => {
         notices: { created: number; updated: number; skipped: number };
       } | null;
     };
-    expect(first.extendedApplied?.fieldServiceReports).toEqual({ created: 1, updated: 0, skipped: 0 });
+    expect(first.extendedApplied?.fieldServiceReports).toEqual({
+      created: 1,
+      updated: 0,
+      skipped: 0,
+    });
     expect(first.extendedApplied?.notices).toEqual({ created: 1, updated: 0, skipped: 0 });
     expect(db.system.service_reports.rows[0]?.participantId).toBe(7);
 
@@ -616,7 +631,11 @@ describe("migration import device revocation preservation", () => {
         notices: { created: number; updated: number; skipped: number };
       } | null;
     };
-    expect(second.extendedApplied?.fieldServiceReports).toEqual({ created: 0, updated: 1, skipped: 0 });
+    expect(second.extendedApplied?.fieldServiceReports).toEqual({
+      created: 0,
+      updated: 1,
+      skipped: 0,
+    });
     expect(second.extendedApplied?.notices).toEqual({ created: 0, updated: 1, skipped: 0 });
     expect(db.system.service_reports.rows).toHaveLength(1);
     expect(db.system.notices.rows).toHaveLength(1);

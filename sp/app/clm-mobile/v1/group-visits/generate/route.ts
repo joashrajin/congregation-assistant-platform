@@ -41,7 +41,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     }
   }
   if (!isValidIsoDate(startDate) || groups.length === 0) {
-    return mobileError(400, "invalid_request", "Valid startDate and non-empty groups list are required.");
+    return mobileError(
+      400,
+      "invalid_request",
+      "Valid startDate and non-empty groups list are required.",
+    );
   }
 
   const created: unknown[] = [];

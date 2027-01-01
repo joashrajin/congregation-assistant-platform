@@ -13,7 +13,8 @@ export const access = "admin";
 
 export const metadata = {
   title: "Meeting Attendance",
-  description: "Record in-person and online meeting attendance, Memorial counts, and service-year averages.",
+  description:
+    "Record in-person and online meeting attendance, Memorial counts, and service-year averages.",
   robots: { index: false, follow: false },
 };
 
@@ -35,8 +36,10 @@ export default async function WorkspaceAttendancePage({
 
   const queryMonth = Number((query?.month ?? "").trim());
   const queryYear = Number((query?.year ?? "").trim());
-  const month = Number.isInteger(queryMonth) && queryMonth >= 1 && queryMonth <= 12 ? queryMonth : defaultMonth;
-  const year = Number.isInteger(queryYear) && queryYear >= 2000 && queryYear <= 2100 ? queryYear : defaultYear;
+  const month =
+    Number.isInteger(queryMonth) && queryMonth >= 1 && queryMonth <= 12 ? queryMonth : defaultMonth;
+  const year =
+    Number.isInteger(queryYear) && queryYear >= 2000 && queryYear <= 2100 ? queryYear : defaultYear;
 
   const monthPrefix = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
   const rangeStart = addDaysIso(`${monthPrefix}-01`, -7);
@@ -129,13 +132,27 @@ export default async function WorkspaceAttendancePage({
       )}
 
       <section className="section">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "0.75rem",
+            flexWrap: "wrap",
+          }}
+        >
           <h2>{monthPrefix}</h2>
           <div style={{ display: "flex", gap: "0.5rem" }}>
-            <Link className="btn btn-secondary" href={`/workspace/attendance?year=${prevYear}&month=${prevMonth}`}>
+            <Link
+              className="btn btn-secondary"
+              href={`/workspace/attendance?year=${prevYear}&month=${prevMonth}`}
+            >
               Previous month
             </Link>
-            <Link className="btn btn-secondary" href={`/workspace/attendance?year=${nextYear}&month=${nextMonth}`}>
+            <Link
+              className="btn btn-secondary"
+              href={`/workspace/attendance?year=${nextYear}&month=${nextMonth}`}
+            >
               Next month
             </Link>
           </div>
@@ -143,11 +160,23 @@ export default async function WorkspaceAttendancePage({
 
         <div className="card-stack" style={{ marginTop: "1rem" }}>
           {slots.map((slot) => (
-            <form key={`${slot.weekStart}:${slot.kind}`} className="card" action={saveWorkspaceAttendance}>
+            <form
+              key={`${slot.weekStart}:${slot.kind}`}
+              className="card"
+              action={saveWorkspaceAttendance}
+            >
               <input type="hidden" name="weekStart" value={slot.weekStart} />
               <input type="hidden" name="kind" value={slot.kind} />
               <input type="hidden" name="meetingDate" value={slot.date} />
-              <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: "0.5rem",
+                  flexWrap: "wrap",
+                  marginBottom: "0.75rem",
+                }}
+              >
                 <strong>
                   {slot.date} · {slot.kind === "midweek" ? "Midweek" : "Weekend"}
                 </strong>
@@ -166,28 +195,37 @@ export default async function WorkspaceAttendancePage({
               </div>
               <div className="field-grid">
                 <div className="field">
-                  <label>In person</label>
+                  <label htmlFor={`att-in-person-${slot.weekStart}-${slot.kind}`}>In person</label>
                   <input
+                    id={`att-in-person-${slot.weekStart}-${slot.kind}`}
                     name="inPersonAttendance"
                     type="number"
                     min={0}
                     max={2000}
-                    defaultValue={slot.inPersonAttendance !== null ? String(slot.inPersonAttendance) : ""}
+                    defaultValue={
+                      slot.inPersonAttendance !== null ? String(slot.inPersonAttendance) : ""
+                    }
                   />
                 </div>
                 <div className="field">
-                  <label>Online</label>
+                  <label htmlFor={`att-online-${slot.weekStart}-${slot.kind}`}>Online</label>
                   <input
+                    id={`att-online-${slot.weekStart}-${slot.kind}`}
                     name="onlineAttendance"
                     type="number"
                     min={0}
                     max={2000}
-                    defaultValue={slot.onlineAttendance !== null ? String(slot.onlineAttendance) : ""}
+                    defaultValue={
+                      slot.onlineAttendance !== null ? String(slot.onlineAttendance) : ""
+                    }
                   />
                 </div>
                 <div className="field">
-                  <label>Skip reason (if cancelled)</label>
+                  <label htmlFor={`att-skip-${slot.weekStart}-${slot.kind}`}>
+                    Skip reason (if cancelled)
+                  </label>
                   <input
+                    id={`att-skip-${slot.weekStart}-${slot.kind}`}
                     name="skipReason"
                     type="text"
                     maxLength={240}
@@ -195,9 +233,21 @@ export default async function WorkspaceAttendancePage({
                   />
                 </div>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginTop: "0.5rem",
+                }}
+              >
                 <label>
-                  <input type="checkbox" name="skipped" value="1" defaultChecked={slot.manualSkip} />{" "}
+                  <input
+                    type="checkbox"
+                    name="skipped"
+                    value="1"
+                    defaultChecked={slot.manualSkip}
+                  />{" "}
                   Mark meeting skipped
                 </label>
                 <button type="submit" className="btn">
@@ -232,7 +282,11 @@ export default async function WorkspaceAttendancePage({
                 type="number"
                 min={0}
                 max={5000}
-                defaultValue={memorial && memorial.inPersonAttendance !== null ? String(memorial.inPersonAttendance) : ""}
+                defaultValue={
+                  memorial && memorial.inPersonAttendance !== null
+                    ? String(memorial.inPersonAttendance)
+                    : ""
+                }
               />
             </div>
             <div className="field">
@@ -243,7 +297,11 @@ export default async function WorkspaceAttendancePage({
                 type="number"
                 min={0}
                 max={5000}
-                defaultValue={memorial && memorial.onlineAttendance !== null ? String(memorial.onlineAttendance) : ""}
+                defaultValue={
+                  memorial && memorial.onlineAttendance !== null
+                    ? String(memorial.onlineAttendance)
+                    : ""
+                }
               />
             </div>
             <div className="field">
@@ -254,7 +312,9 @@ export default async function WorkspaceAttendancePage({
                 type="number"
                 min={0}
                 max={5000}
-                defaultValue={memorial && memorial.partakers !== null ? String(memorial.partakers) : ""}
+                defaultValue={
+                  memorial && memorial.partakers !== null ? String(memorial.partakers) : ""
+                }
               />
             </div>
           </div>

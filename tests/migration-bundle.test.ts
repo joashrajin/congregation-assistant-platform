@@ -157,10 +157,7 @@ describe("clm-migration-v1 encrypted bundle", () => {
     ).toThrow(/decrypt/i);
 
     expect(() =>
-      decryptAndValidateMigrationBundle(
-        JSON.stringify({ ...env, format: "other-v1" }),
-        key,
-      ),
+      decryptAndValidateMigrationBundle(JSON.stringify({ ...env, format: "other-v1" }), key),
     ).toThrow(/format/i);
   });
 
@@ -210,9 +207,7 @@ describe("clm-migration-v1 encrypted bundle", () => {
     const good = makeSampleBundle();
     const danglingWeek: MigrationBundleV1 = {
       ...good,
-      meetingParts: [
-        { ...good.meetingParts[0]!, weekUid: "week_missing_99" },
-      ],
+      meetingParts: [{ ...good.meetingParts[0]!, weekUid: "week_missing_99" }],
     };
     expect(() =>
       decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingWeek, key), key),
@@ -220,9 +215,7 @@ describe("clm-migration-v1 encrypted bundle", () => {
 
     const danglingParticipant: MigrationBundleV1 = {
       ...good,
-      mobileDevices: [
-        { ...good.mobileDevices[0]!, participantUid: "part_missing_99" },
-      ],
+      mobileDevices: [{ ...good.mobileDevices[0]!, participantUid: "part_missing_99" }],
     };
     expect(() =>
       decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingParticipant, key), key),
@@ -284,13 +277,13 @@ describe("clm-migration-v1 encrypted bundle", () => {
 
     const danglingAssigned: MigrationBundleV1 = {
       ...good,
-      meetingParts: [
-        { ...good.meetingParts[0]!, assignedParticipantUid: "part_missing_assigned" },
-      ],
+      meetingParts: [{ ...good.meetingParts[0]!, assignedParticipantUid: "part_missing_assigned" }],
     };
     expect(() =>
       decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingAssigned, key), key),
-    ).toThrow("migration_bundle_invalid: meetingPart references an unknown assignedParticipantUid.");
+    ).toThrow(
+      "migration_bundle_invalid: meetingPart references an unknown assignedParticipantUid.",
+    );
 
     const danglingAssistant: MigrationBundleV1 = {
       ...good,
@@ -300,7 +293,9 @@ describe("clm-migration-v1 encrypted bundle", () => {
     };
     expect(() =>
       decryptAndValidateMigrationBundle(encryptMigrationBundle(danglingAssistant, key), key),
-    ).toThrow("migration_bundle_invalid: meetingPart references an unknown assistantParticipantUid.");
+    ).toThrow(
+      "migration_bundle_invalid: meetingPart references an unknown assistantParticipantUid.",
+    );
   });
 
   it("handles prototype-named and numeric-string UIDs without false collisions", () => {
@@ -310,7 +305,11 @@ describe("clm-migration-v1 encrypted bundle", () => {
       ...base,
       participants: [
         { ...base.participants[0]!, participantUid: "__proto__", displayName: "Proto Person" },
-        { ...base.participants[0]!, participantUid: "constructor", displayName: "Constructor Person" },
+        {
+          ...base.participants[0]!,
+          participantUid: "constructor",
+          displayName: "Constructor Person",
+        },
         { ...base.participants[0]!, participantUid: "toString", displayName: "ToString Person" },
         { ...base.participants[0]!, participantUid: "12345678", displayName: "Numeric UID Person" },
       ],

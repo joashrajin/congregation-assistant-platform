@@ -41,10 +41,7 @@ function isCategoryEnabled(row: PushSubscriptionTargetRow, category: WebPushCate
   return row.notifyReports === true;
 }
 
-function isParticipantAllowed(
-  participantId: number,
-  allowlist: number[] | undefined,
-): boolean {
+function isParticipantAllowed(participantId: number, allowlist: number[] | undefined): boolean {
   if (!allowlist) return true;
   for (let i = 0; i < allowlist.length; i += 1) {
     if (allowlist[i] === participantId) return true;

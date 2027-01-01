@@ -87,7 +87,9 @@ describe("smoke-live harness", () => {
 
     expect(report.ok).toBe(false);
     const meCheck = report.checks.find((c: SmokeCheck) => c.path === "/clm-mobile/v1/me");
-    const snapCheck = report.checks.find((c: SmokeCheck) => c.path === "/clm-hall-bridge/v1/snapshot");
+    const snapCheck = report.checks.find(
+      (c: SmokeCheck) => c.path === "/clm-hall-bridge/v1/snapshot",
+    );
     expect(meCheck?.ok).toBe(false);
     expect(meCheck?.detail).toContain("FAIL-CLOSED VIOLATION");
     expect(snapCheck?.ok).toBe(false);

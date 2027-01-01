@@ -29,20 +29,30 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const arrangementUid = typeof body.arrangementId === "string" ? body.arrangementId.trim() : "";
   const meetingDate = typeof body.date === "string" ? body.date.trim() : "";
   if (arrangementUid === "" || !isValidIsoDate(meetingDate)) {
-    return mobileError(400, "invalid_request", "arrangementId and valid date (YYYY-MM-DD) are required.");
+    return mobileError(
+      400,
+      "invalid_request",
+      "arrangementId and valid date (YYYY-MM-DD) are required.",
+    );
   }
   const rawId = typeof body.id === "string" ? body.id.trim() : "";
   const dateUid = rawId !== "" && isValidRequestId(rawId) ? rawId : generateUid("fsmd");
   const statusRaw = typeof body.status === "string" ? body.status.trim() : "scheduled";
   const status: "scheduled" | "cancelled" = statusRaw === "cancelled" ? "cancelled" : "scheduled";
   const conductorName =
-    (typeof body.conductorName === "string" ? body.conductorName.trim() : "") !== "" ? (typeof body.conductorName === "string" ? body.conductorName.trim() : "").slice(0, 120)
+    (typeof body.conductorName === "string" ? body.conductorName.trim() : "") !== ""
+      ? (typeof body.conductorName === "string" ? body.conductorName.trim() : "").slice(0, 120)
       : undefined;
   const locationOverride =
-    (typeof body.locationOverride === "string" ? body.locationOverride.trim() : "") !== "" ? (typeof body.locationOverride === "string" ? body.locationOverride.trim() : "").slice(0, 160)
+    (typeof body.locationOverride === "string" ? body.locationOverride.trim() : "") !== ""
+      ? (typeof body.locationOverride === "string" ? body.locationOverride.trim() : "").slice(
+          0,
+          160,
+        )
       : undefined;
   const notes =
-    (typeof body.notes === "string" ? body.notes.trim() : "") !== "" ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 500)
+    (typeof body.notes === "string" ? body.notes.trim() : "") !== ""
+      ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 500)
       : undefined;
   const nowIso = new Date().toISOString();
 

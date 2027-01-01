@@ -11,10 +11,7 @@ import {
   parseMobileDateRange,
   requireMobileAuth,
 } from "../../../../lib/mobile-http";
-import {
-  indexParticipantsById,
-  lookupParticipantById,
-} from "../../../../lib/participant-lookup";
+import { indexParticipantsById, lookupParticipantById } from "../../../../lib/participant-lookup";
 import {
   SPECIAL_EVENT_SCHEDULE_MAX,
   filterPublicEventsForRange,
@@ -254,8 +251,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     },
     canManagePublicTalks: device.scopes.includes("public-talks:swap"),
     canExportPublicTalks: false,
-    canManageSpecialEvents:
-      device.mode === "admin" && device.participantRoleKind === "coordinator",
+    canManageSpecialEvents: device.mode === "admin" && device.participantRoleKind === "coordinator",
     specialEvents: filterPublicEventsForRange(
       specialEventRows,
       fromDate,

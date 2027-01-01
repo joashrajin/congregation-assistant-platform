@@ -1,9 +1,6 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  encryptMigrationBundle,
-  type MigrationBundleV1,
-} from "../sp/lib/migration-bundle";
+import { encryptMigrationBundle, type MigrationBundleV1 } from "../sp/lib/migration-bundle";
 import { deriveInboxVersionToken, hashInboxVersionToken } from "../sp/lib/mobile-auth";
 
 const { MockHttpError } = vi.hoisted(() => {
@@ -170,7 +167,8 @@ function createMockDb(options?: {
 
   function makeKind(table: keyof MockSystemDb): MockKindApi {
     return {
-      list: async () => runOp("read", table, "list", () => tables[table].map((row) => ({ ...row }))),
+      list: async () =>
+        runOp("read", table, "list", () => tables[table].map((row) => ({ ...row }))),
       create: async (data) =>
         runOp("write", table, "create", () => {
           const row: TableRow = { id: ++nextId, ...data };
@@ -215,7 +213,9 @@ let cachedSpkiB64: string | null = null;
 function getCanonicalP256SpkiB64(): string {
   if (!cachedSpkiB64) {
     const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-    cachedSpkiB64 = Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString("base64");
+    cachedSpkiB64 = Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString(
+      "base64",
+    );
   }
   return cachedSpkiB64;
 }
@@ -455,7 +455,9 @@ describe("applyMigrationBundle batched upserts", () => {
     });
 
     expect(mock.tables.workspace_settings).toHaveLength(1);
-    expect(mock.tables.workspace_settings[0]?.congregationName).toBe("Updated Central Congregation");
+    expect(mock.tables.workspace_settings[0]?.congregationName).toBe(
+      "Updated Central Congregation",
+    );
     expect(mock.tables.participants).toHaveLength(5);
     expect(mock.tables.meeting_weeks).toHaveLength(2);
     expect(mock.tables.meeting_parts).toHaveLength(6);
@@ -553,11 +555,17 @@ describe("applyMigrationBundle batched upserts", () => {
     // Validation errors
     const emptyMock = createMockDb();
     await expect(
-      runApplyMigrationBundle({ db: emptyMock.db, user: null }, { bundleJson, transferKey, confirmImport: "on" }),
+      runApplyMigrationBundle(
+        { db: emptyMock.db, user: null },
+        { bundleJson, transferKey, confirmImport: "on" },
+      ),
     ).rejects.toMatchObject({ status: 401, code: "unauthorized" });
 
     await expect(
-      runApplyMigrationBundle({ db: emptyMock.db, user: { id: 1 } }, { bundleJson, transferKey, confirmImport: "" }),
+      runApplyMigrationBundle(
+        { db: emptyMock.db, user: { id: 1 } },
+        { bundleJson, transferKey, confirmImport: "" },
+      ),
     ).rejects.toMatchObject({ status: 422, code: "confirmation_required" });
 
     // Phase 1 failure skips Phase 2 and audit_events
@@ -565,7 +573,10 @@ describe("applyMigrationBundle batched upserts", () => {
       failOn: { table: "participants", op: "create", callIndex: 1 },
     });
     await expect(
-      runApplyMigrationBundle({ db: failPhase1.db, user: { id: 1 } }, { bundleJson, transferKey, confirmImport: "on" }),
+      runApplyMigrationBundle(
+        { db: failPhase1.db, user: { id: 1 } },
+        { bundleJson, transferKey, confirmImport: "on" },
+      ),
     ).rejects.toThrow(/Simulated participants\.create failure/);
     expect(failPhase1.tables.meeting_parts).toHaveLength(0);
     expect(failPhase1.tables.mobile_devices).toHaveLength(0);
@@ -576,7 +587,10 @@ describe("applyMigrationBundle batched upserts", () => {
       failOn: { table: "meeting_parts", op: "create", callIndex: 1 },
     });
     await expect(
-      runApplyMigrationBundle({ db: failPhase2.db, user: { id: 1 } }, { bundleJson, transferKey, confirmImport: "on" }),
+      runApplyMigrationBundle(
+        { db: failPhase2.db, user: { id: 1 } },
+        { bundleJson, transferKey, confirmImport: "on" },
+      ),
     ).rejects.toThrow(/Simulated meeting_parts\.create failure/);
     expect(failPhase2.tables.audit_events).toHaveLength(0);
   });

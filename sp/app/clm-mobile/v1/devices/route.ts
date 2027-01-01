@@ -1,8 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import {
-  formatMobileDateTime,
-  parseMobileDateTimeMs,
-} from "../../../../lib/mobile-auth";
+import { formatMobileDateTime, parseMobileDateTimeMs } from "../../../../lib/mobile-auth";
 import { mobileError, mobileJson, requireMobileAuth } from "../../../../lib/mobile-http";
 import {
   indexParticipantsById,
@@ -23,11 +20,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const device = auth.device!;
 
   if (device.mode !== "admin") {
-    return mobileError(
-      403,
-      "forbidden",
-      "Only administrator devices can view connected devices.",
-    );
+    return mobileError(403, "forbidden", "Only administrator devices can view connected devices.");
   }
 
   const [deviceRows, allParticipants] = await Promise.all([

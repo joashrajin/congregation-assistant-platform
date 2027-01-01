@@ -35,14 +35,11 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       ? body.speakerCongregation.trim().slice(0, 120)
       : row.speakerCongregation;
   const outlineNumber =
-    typeof body.outlineNumber === "number"
-      ? Math.floor(body.outlineNumber)
-      : row.outlineNumber;
+    typeof body.outlineNumber === "number" ? Math.floor(body.outlineNumber) : row.outlineNumber;
   const songNumber =
     typeof body.songNumber === "number" ? Math.floor(body.songNumber) : row.songNumber;
   const isDraft = typeof body.isDraft === "boolean" ? body.isDraft : row.isDraft;
-  const notes =
-    typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : row.notes;
+  const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : row.notes;
 
   await db.system.public_talks.update(row.id, {
     title,

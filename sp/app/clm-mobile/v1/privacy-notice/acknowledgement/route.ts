@@ -34,11 +34,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     limit: 1,
   });
   const settings = settingsRows[0];
-  if (
-    !settings ||
-    !settings.privacyNoticeEnabled ||
-    settings.privacyNoticeRevision !== revision
-  ) {
+  if (!settings || !settings.privacyNoticeEnabled || settings.privacyNoticeRevision !== revision) {
     return mobileError(
       409,
       "privacy_notice_changed",

@@ -24,7 +24,9 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return bridgeError(403, "clm_bridge_hall_mismatch", "hallUid does not match this peer link.");
   }
 
-  const hallDuties: unknown[] = Array.isArray(body.hallDuties) ? (body.hallDuties as unknown[]) : [];
+  const hallDuties: unknown[] = Array.isArray(body.hallDuties)
+    ? (body.hallDuties as unknown[])
+    : [];
   const maintenanceCards: unknown[] = Array.isArray(body.maintenanceCards)
     ? (body.maintenanceCards as unknown[])
     : [];

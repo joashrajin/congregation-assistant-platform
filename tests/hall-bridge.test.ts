@@ -260,12 +260,7 @@ function makePairRequest(body: Record<string, unknown>): RouteRequest {
   };
 }
 
-async function callSnapshot(
-  db: RouteCtx["db"],
-  peerId: string,
-  secret: string,
-  nonce: string,
-) {
+async function callSnapshot(db: RouteCtx["db"], peerId: string, secret: string, nonce: string) {
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = signBridgeRequest(
     secret,
@@ -376,7 +371,12 @@ describe("POST /clm-hall-bridge/v1/pair/complete peer ID collision guards", () =
     expect(tables.hall_bridge_pairing_tokens[0]?.consumedAt).toBeNull();
     expect(tables.hall_bridge_peers[0]?.displayName).toBe("Existing Partner A");
 
-    const snap = await callSnapshot(db, "existing-partner-a", originalSecret, "nonce-active-a-12345678");
+    const snap = await callSnapshot(
+      db,
+      "existing-partner-a",
+      originalSecret,
+      "nonce-active-a-12345678",
+    );
     expect(snap.status).toBe(200);
   });
 
@@ -594,7 +594,12 @@ describe("POST /clm-hall-bridge/v1/pair/complete peer ID collision guards", () =
     expect(newBody.peer.peerId).toBe("brand-new-partner");
     expect(tables.hall_bridge_pairing_tokens[0]?.consumedAt).toBeTruthy();
 
-    const snapNew = await callSnapshot(db, "brand-new-partner", newBody.bridgeSecret, "nonce-new-partner-123456");
+    const snapNew = await callSnapshot(
+      db,
+      "brand-new-partner",
+      newBody.bridgeSecret,
+      "nonce-new-partner-123456",
+    );
     expect(snapNew.status).toBe(200);
 
     // Re-pairing a revoked same-hall partner -> 200
@@ -616,7 +621,12 @@ describe("POST /clm-hall-bridge/v1/pair/complete peer ID collision guards", () =
     expect(tables.hall_bridge_peers[1]?.revokedAt).toBeNull();
     expect(tables.hall_bridge_peers[1]?.displayName).toBe("Re-paired Partner");
 
-    const snapRepair = await callSnapshot(db, "revoked-partner", repairBody.bridgeSecret, "nonce-repair-1234567890");
+    const snapRepair = await callSnapshot(
+      db,
+      "revoked-partner",
+      repairBody.bridgeSecret,
+      "nonce-repair-1234567890",
+    );
     expect(snapRepair.status).toBe(200);
   });
 });

@@ -61,10 +61,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type QueryParamSource = QueryGetter | Record<string, string>;
 
-export function readQueryParam(
-  query: QueryParamSource,
-  name: string,
-): string | null | undefined {
+export function readQueryParam(query: QueryParamSource, name: string): string | null | undefined {
   if (typeof (query as QueryGetter).get === "function") {
     return (query as QueryGetter).get(name);
   }
@@ -178,7 +175,11 @@ export function extractStrictQueryRecord(query: QueryLike): StrictQueryResult {
       return {
         ok: false,
         query: null,
-        error: mobileError(400, "invalid_query", "Query parameters must have non-empty unique keys."),
+        error: mobileError(
+          400,
+          "invalid_query",
+          "Query parameters must have non-empty unique keys.",
+        ),
       };
     }
     const key = pair[0] ?? "";
@@ -187,7 +188,11 @@ export function extractStrictQueryRecord(query: QueryLike): StrictQueryResult {
       return {
         ok: false,
         query: null,
-        error: mobileError(400, "invalid_query", "Query parameters must have non-empty unique keys."),
+        error: mobileError(
+          400,
+          "invalid_query",
+          "Query parameters must have non-empty unique keys.",
+        ),
       };
     }
     if (seen.has(key)) {
@@ -399,7 +404,11 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
-      error: mobileError(503, "mobile_unavailable", "Mobile authentication keys are not configured."),
+      error: mobileError(
+        503,
+        "mobile_unavailable",
+        "Mobile authentication keys are not configured.",
+      ),
     };
   }
 
@@ -442,7 +451,11 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
-      error: mobileError(401, "mobile_timestamp_expired", "Request timestamp is outside the allowed window."),
+      error: mobileError(
+        401,
+        "mobile_timestamp_expired",
+        "Request timestamp is outside the allowed window.",
+      ),
     };
   }
 
@@ -558,7 +571,11 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
-      error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
+      error: mobileError(
+        403,
+        "participant_required",
+        "This device is not linked to an active participant.",
+      ),
     };
   }
 
@@ -605,7 +622,11 @@ export async function authenticateMobileRequest(params: {
         ok: false,
         device: null,
         query: null,
-        error: mobileError(403, "mobile_scope_denied", "This device does not have permission for this action."),
+        error: mobileError(
+          403,
+          "mobile_scope_denied",
+          "This device does not have permission for this action.",
+        ),
       };
     }
   }
@@ -614,7 +635,8 @@ export async function authenticateMobileRequest(params: {
     let shouldUpdateLastSeen = !device.lastSeenAt;
     if (!shouldUpdateLastSeen && device.lastSeenAt) {
       const lastSeenMs = parseMobileDateTimeMs(device.lastSeenAt);
-      shouldUpdateLastSeen = !Number.isFinite(lastSeenMs) || nowMs - lastSeenMs >= MOBILE_LAST_SEEN_THROTTLE_MS;
+      shouldUpdateLastSeen =
+        !Number.isFinite(lastSeenMs) || nowMs - lastSeenMs >= MOBILE_LAST_SEEN_THROTTLE_MS;
     }
     if (shouldUpdateLastSeen) {
       await params.db.system.mobile_devices.update(device.id, {

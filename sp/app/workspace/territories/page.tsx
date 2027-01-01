@@ -20,8 +20,15 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
   const decideState = useFormState(decideWorkspaceTerritoryRequest);
 
   const territories = await db.system.territories.list({ orderBy: { code: "asc" }, limit: 120 });
-  const requests = await db.system.territory_requests.list({ orderBy: { createdAt: "desc" }, limit: 80 });
-  const participants = await db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 });
+  const requests = await db.system.territory_requests.list({
+    orderBy: { createdAt: "desc" },
+    limit: 80,
+  });
+  const participants = await db.system.participants.list({
+    where: { active: true },
+    orderBy: { displayName: "asc" },
+    limit: 200,
+  });
 
   const openRequests = requests.filter((r) => r.status === "open");
   const errorMessage =
@@ -66,10 +73,16 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
           <div className="card-stack">
             {openRequests.map((req) => (
               <div key={req.requestUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
-                    <strong>{req.participantName}</strong>{" "}
-                    <span className="status-pill">Open</span>
+                    <strong>{req.participantName}</strong> <span className="status-pill">Open</span>
                     {req.territoryUid && (
                       <p className="eyebrow-note">Requested card: {req.territoryUid}</p>
                     )}
@@ -106,7 +119,14 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
           <div className="card-stack">
             {territories.map((t) => (
               <div key={t.territoryUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
                     <strong>
                       {t.code} &mdash; {t.label}
@@ -125,7 +145,10 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
                     </p>
                   </div>
                   {t.assigneeName ? (
-                    <form action={returnWorkspaceTerritory} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <form
+                      action={returnWorkspaceTerritory}
+                      style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+                    >
                       <input type="hidden" name="territoryUid" value={t.territoryUid} />
                       <input name="workedDate" type="date" aria-label="Worked date" />
                       <button type="submit" className="btn btn-secondary">
@@ -133,7 +156,10 @@ export default async function WorkspaceTerritoriesPage({ db }: PageProps) {
                       </button>
                     </form>
                   ) : (
-                    <form action={issueWorkspaceTerritory} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <form
+                      action={issueWorkspaceTerritory}
+                      style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+                    >
                       <input type="hidden" name="territoryUid" value={t.territoryUid} />
                       <select name="participantUid" aria-label="Publisher" required defaultValue="">
                         <option value="" disabled>

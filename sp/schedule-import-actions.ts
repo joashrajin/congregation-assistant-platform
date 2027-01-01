@@ -1,10 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
-import {
-  parseScheduleImportJson,
-  type NormalizedImportWeek,
-} from "./lib/schedule-import";
+import { parseScheduleImportJson, type NormalizedImportWeek } from "./lib/schedule-import";
 
 const UID_CHUNK_SIZE = 25;
 

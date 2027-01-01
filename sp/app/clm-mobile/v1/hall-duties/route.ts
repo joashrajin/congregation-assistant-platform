@@ -404,7 +404,10 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       );
       const resolution = resolved.resolution;
       if (!resolved.ok || !resolution) {
-        return resolved.error ?? mobileError(400, "invalid_request", "Invalid hall duty assignment value.");
+        return (
+          resolved.error ??
+          mobileError(400, "invalid_request", "Invalid hall duty assignment value.")
+        );
       }
       planned.push({
         weekStart,

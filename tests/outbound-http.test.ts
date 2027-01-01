@@ -451,13 +451,10 @@ describe("SSRF regression check against local loopback HTTPS and HTTP servers", 
     };
 
     await expect(
-      pushBridgeChangesToPeers(
-        mockSystemDb as never,
-        dataKey,
-        "riverside",
-        decryptEnvelope,
-        { hallUid: "hall_riverside_001", hallDuties: [] },
-      ),
+      pushBridgeChangesToPeers(mockSystemDb as never, dataKey, "riverside", decryptEnvelope, {
+        hallUid: "hall_riverside_001",
+        hallDuties: [],
+      }),
     ).rejects.toThrow(/Bridge push failed/);
 
     expect(httpsHits).toBe(0);

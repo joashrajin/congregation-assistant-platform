@@ -104,16 +104,14 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     nextType = parseSpecialEventType(rawType);
   }
 
-  const nextLabel =
-    typeof payload.label === "string" ? payload.label.trim() : existing.label;
+  const nextLabel = typeof payload.label === "string" ? payload.label.trim() : existing.label;
   if (nextLabel === "" || nextLabel.length > LABEL_MAX_CHARS) {
     return mobileError(400, "invalid_request", "Enter an event label (1 to 190 characters).");
   }
 
   const nextStart =
     typeof payload.startDate === "string" ? payload.startDate.trim() : existing.startDate;
-  const nextEnd =
-    typeof payload.endDate === "string" ? payload.endDate.trim() : existing.endDate;
+  const nextEnd = typeof payload.endDate === "string" ? payload.endDate.trim() : existing.endDate;
   if (!isValidIsoDate(nextStart) || !isValidIsoDate(nextEnd) || nextStart > nextEnd) {
     return mobileError(
       400,

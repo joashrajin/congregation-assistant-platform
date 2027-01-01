@@ -24,12 +24,7 @@ export {
   serializeCardRow,
   serializeDutyRow,
 } from "./hall-bridge";
-import {
-  getHeader,
-  mobileJson,
-  parseJsonObject,
-  type QueryLike,
-} from "./mobile-http";
+import { getHeader, mobileJson, parseJsonObject, type QueryLike } from "./mobile-http";
 export { MOBILE_SECURITY_HEADERS as BRIDGE_SECURITY_HEADERS } from "./mobile-http";
 
 export const BRIDGE_NONCE_PRUNE_BATCH_SIZE = 20;
@@ -375,8 +370,7 @@ export interface BridgeAssignmentRow {
 }
 
 export type LoadAssignmentForMutationResult =
-  | { ok: true; row: BridgeAssignmentRow }
-  | { ok: false; error: RouteResponse };
+  { ok: true; row: BridgeAssignmentRow } | { ok: false; error: RouteResponse };
 
 export async function loadAssignmentForMutation(
   db: Db,

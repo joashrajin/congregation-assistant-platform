@@ -1,8 +1,4 @@
-import {
-  decryptEnvelope,
-  encryptEnvelope,
-  readValidConfiguredKeys,
-} from "./crypto";
+import { decryptEnvelope, encryptEnvelope, readValidConfiguredKeys } from "./crypto";
 
 export const SHEPHERDING_NOTE_PURPOSE = "clm.shepherding.note";
 export const EMERGENCY_RECORD_PURPOSE = "clm.emergency.record";
@@ -26,11 +22,7 @@ export function canManageTerritories(mode: string, roleKind: string): boolean {
 
 export function canManageEmergency(mode: string, roleKind: string): boolean {
   if (mode !== "admin") return false;
-  return (
-    roleKind === "coordinator" ||
-    roleKind === "secretary" ||
-    roleKind === "service_overseer"
-  );
+  return roleKind === "coordinator" || roleKind === "secretary" || roleKind === "service_overseer";
 }
 
 export function encryptProtectedText(

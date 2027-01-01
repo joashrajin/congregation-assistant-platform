@@ -69,7 +69,10 @@ describe("pure-TS QR code SVG encoder", () => {
 
     const uri = renderQrDataUri("https://example.org", 280);
     expect(uri.startsWith("data:image/svg+xml;base64,")).toBe(true);
-    const decodedSvg = Buffer.from(uri.slice("data:image/svg+xml;base64,".length), "base64").toString("utf8");
+    const decodedSvg = Buffer.from(
+      uri.slice("data:image/svg+xml;base64,".length),
+      "base64",
+    ).toString("utf8");
     expect(decodedSvg).toBe(svg);
   });
 });

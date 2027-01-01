@@ -120,10 +120,7 @@ describe("parseMobileDateRange", () => {
   });
 
   it("treats blank whitespace parameters as missing and applies defaults", () => {
-    const result = parseMobileDateRange(
-      makeQueryParams({ from: "   ", to: "\t  " }),
-      fixedNowMs,
-    );
+    const result = parseMobileDateRange(makeQueryParams({ from: "   ", to: "\t  " }), fixedNowMs);
     expect(result).toEqual({
       ok: true,
       range: {
@@ -136,10 +133,7 @@ describe("parseMobileDateRange", () => {
   });
 
   it("allows partial date parameters and equal from/to dates", () => {
-    const onlyFrom = parseMobileDateRange(
-      makeQueryParams({ from: "2026-06-15" }),
-      fixedNowMs,
-    );
+    const onlyFrom = parseMobileDateRange(makeQueryParams({ from: "2026-06-15" }), fixedNowMs);
     expect(onlyFrom).toEqual({
       ok: true,
       range: {
@@ -285,7 +279,13 @@ interface ParticipantRow {
   id: number;
   participantUid: string;
   displayName: string;
-  roleKind: "publisher" | "group_overseer" | "ministerial_servant" | "elder" | "secretary" | "coordinator";
+  roleKind:
+    | "publisher"
+    | "group_overseer"
+    | "ministerial_servant"
+    | "elder"
+    | "secretary"
+    | "coordinator";
   active: boolean;
   privacyNoticeRevisionAck: number;
 }
@@ -1390,17 +1390,15 @@ describe("strict query key validation and parameter smuggling prevention", () =>
       to: "2026-01-07",
     });
 
-    const dup = extractStrictQueryRecord(
-      makeRouteQuery("from=2020-01-01&from=2026-01-01"),
-    );
+    const dup = extractStrictQueryRecord(makeRouteQuery("from=2020-01-01&from=2026-01-01"));
     expect(dup.ok).toBe(false);
     if (!dup.ok) {
       expect(dup.error.status).toBe(400);
       expect(parseResponseBody(dup.error)).toMatchObject({ code: "clm_invalid_query" });
     }
-    expect(() =>
-      extractQueryRecord(makeRouteQuery("from=2020-01-01&from=2026-01-01")),
-    ).toThrow(/invalid_query/);
+    expect(() => extractQueryRecord(makeRouteQuery("from=2020-01-01&from=2026-01-01"))).toThrow(
+      /invalid_query/,
+    );
 
     const dupProtoName = extractStrictQueryRecord(
       makeRouteQuery("constructor=first&constructor=second"),

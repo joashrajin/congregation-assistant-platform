@@ -42,7 +42,9 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     const a = apps[i];
     if (!a) continue;
     const pKey = String(a.participantId);
-    const participantName = Object.hasOwn(nameById, pKey) ? nameById[pKey] ?? "Publisher" : "Publisher";
+    const participantName = Object.hasOwn(nameById, pKey)
+      ? (nameById[pKey] ?? "Publisher")
+      : "Publisher";
     const isOwn = a.participantId === device.participantRowId;
     if (a.status === "open") {
       if (a.year < currentYear || (a.year === currentYear && a.month < currentMonth)) continue;

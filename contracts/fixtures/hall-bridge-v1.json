@@ -54,9 +54,7 @@
       "scheduledMonths": [12],
       "isHighRisk": true,
       "defaultHolderPeerId": "lakeside-south",
-      "reminders": [
-        "Turn off the circuit breaker before replacing fixtures."
-      ],
+      "reminders": ["Turn off the circuit breaker before replacing fixtures."],
       "checklist": [
         {
           "heading": "INTERIOR LIGHTING",
@@ -70,9 +68,7 @@
               "text": "Clean light fixture covers and inspect wiring."
             }
           ],
-          "notes": [
-            "Check ladder stability before starting."
-          ]
+          "notes": ["Check ladder stability before starting."]
         }
       ],
       "active": true,

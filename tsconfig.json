@@ -21,9 +21,5 @@
     "sp/_generated/types/**/*.d.ts",
     "tests/**/*.ts"
   ],
-  "exclude": [
-    "node_modules",
-    "sp/dist",
-    "sp/_generated/client"
-  ]
+  "exclude": ["node_modules", "sp/dist", "sp/_generated/client"]
 }

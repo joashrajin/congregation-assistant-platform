@@ -2,12 +2,7 @@ import { formatMobileDateTime } from "./mobile-auth";
 import { addDaysIso } from "./mobile-hall-duties";
 
 export type SpecialEventType =
-  | "assembly"
-  | "convention"
-  | "circuit-visit"
-  | "memorial"
-  | "branch-visit"
-  | "other";
+  "assembly" | "convention" | "circuit-visit" | "memorial" | "branch-visit" | "other";
 
 export const SPECIAL_EVENT_TYPES: SpecialEventType[] = [
   "assembly",
@@ -95,10 +90,14 @@ export function formatPublicSpecialEvent(row: SpecialEventRowLike): PublicSpecia
 }
 
 export function formatFullSpecialEvent(row: SpecialEventRowLike) {
-  const createdStr = row.createdAt.length === 19 ? row.createdAt : formatMobileDateTime(new Date(row.createdAt));
-  const updatedStr = row.updatedAt !== "" && row.updatedAt !== row.createdAt
-    ? (row.updatedAt.length === 19 ? row.updatedAt : formatMobileDateTime(new Date(row.updatedAt)))
-    : null;
+  const createdStr =
+    row.createdAt.length === 19 ? row.createdAt : formatMobileDateTime(new Date(row.createdAt));
+  const updatedStr =
+    row.updatedAt !== "" && row.updatedAt !== row.createdAt
+      ? row.updatedAt.length === 19
+        ? row.updatedAt
+        : formatMobileDateTime(new Date(row.updatedAt))
+      : null;
   return {
     id: row.eventUid,
     type: row.eventType,

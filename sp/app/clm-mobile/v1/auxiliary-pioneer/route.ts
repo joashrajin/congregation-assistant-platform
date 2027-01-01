@@ -126,9 +126,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     where: { participantId: device.participantRowId, year, month },
     limit: 10,
   });
-  const activeExisting = existingApps.find(
-    (a) => a.status === "open" || a.status === "approved",
-  );
+  const activeExisting = existingApps.find((a) => a.status === "open" || a.status === "approved");
   if (activeExisting) {
     return mobileJson(200, {
       id: activeExisting.applicationUid,

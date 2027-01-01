@@ -2,19 +2,9 @@ import { createHash } from "node:crypto";
 import { MOBILE_NEVER_EXPIRES, formatMobileDateTime } from "./mobile-auth";
 import type { HallDutyGroup } from "./mobile-hall-duties";
 
-export type NoticeCategory =
-  | "general"
-  | "letters"
-  | "accounts"
-  | "schedules"
-  | "field_service";
+export type NoticeCategory = "general" | "letters" | "accounts" | "schedules" | "field_service";
 
-export type NoticeAudienceType =
-  | "all"
-  | "elders"
-  | "ministerial_servants"
-  | "pioneers"
-  | "group";
+export type NoticeAudienceType = "all" | "elders" | "ministerial_servants" | "pioneers" | "group";
 
 export interface NoticeRowLike {
   noticeUid: string;
@@ -141,7 +131,11 @@ export function computeNoticeBoardVersion(
   return createHash("sha256").update(parts.join("|"), "utf8").digest("hex").slice(0, 32) as string;
 }
 
-export function computeNoticeExpiresAt(isStanding: boolean, expiryDays: number, nowMs?: number): string {
+export function computeNoticeExpiresAt(
+  isStanding: boolean,
+  expiryDays: number,
+  nowMs?: number,
+): string {
   if (isStanding) {
     return MOBILE_NEVER_EXPIRES;
   }
@@ -175,8 +169,10 @@ export function formatBoardNotice(
   viewerParticipantRowId: number,
   groups: HallDutyGroup[],
 ) {
-  const createdStr = row.createdAt.length === 19 ? row.createdAt : formatMobileDateTime(new Date(row.createdAt));
-  const updatedStr = row.updatedAt.length === 19 ? row.updatedAt : formatMobileDateTime(new Date(row.updatedAt));
+  const createdStr =
+    row.createdAt.length === 19 ? row.createdAt : formatMobileDateTime(new Date(row.createdAt));
+  const updatedStr =
+    row.updatedAt.length === 19 ? row.updatedAt : formatMobileDateTime(new Date(row.updatedAt));
   return {
     id: row.noticeUid,
     body: row.body,
@@ -199,7 +195,8 @@ export function formatBoardNotice(
 }
 
 export function formatLegacyNotice(row: NoticeRowLike, viewerParticipantRowId: number) {
-  const createdStr = row.createdAt.length === 19 ? row.createdAt : formatMobileDateTime(new Date(row.createdAt));
+  const createdStr =
+    row.createdAt.length === 19 ? row.createdAt : formatMobileDateTime(new Date(row.createdAt));
   let body = row.body;
   if (row.audienceType === "elders") {
     body = "There is a notice for the elders. (Update the app to read it.)";

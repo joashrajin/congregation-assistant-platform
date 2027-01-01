@@ -180,8 +180,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       hours: rep ? tenthsToHours(rep.hoursTenths) : null,
       creditHours: rep ? tenthsToHours(rep.creditHoursTenths) : null,
       pioneerAux: rep ? rep.auxiliaryPioneer : false,
-      remarks:
-        rep && (!isLeader || rep.submittedBy === "self") ? rep.remarks : null,
+      remarks: rep && (!isLeader || rep.submittedBy === "self") ? rep.remarks : null,
       submittedBy: rep ? rep.submittedBy : null,
       createdAt: rep ? rep.createdAt : null,
       updatedAt: rep ? rep.updatedAt : null,
@@ -252,7 +251,13 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const today = new Date().toISOString().slice(0, 10);
   const month = typeof payload.month === "number" ? payload.month : 0;
   const year = typeof payload.year === "number" ? payload.year : 0;
-  if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000) {
+  if (
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12 ||
+    !Number.isInteger(year) ||
+    year < 2000
+  ) {
     return mobileError(400, "invalid_request", "Provide valid month and year.");
   }
   if (isLeader && !isOpenReportMonth(year, month, today)) {
@@ -297,9 +302,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     }
     const entry = raw as Record<string, unknown>;
     const pUid = typeof entry.participantId === "string" ? entry.participantId.trim() : "";
-    const participant = Object.hasOwn(partByUid, `p:${pUid}`)
-      ? partByUid[`p:${pUid}`]
-      : undefined;
+    const participant = Object.hasOwn(partByUid, `p:${pUid}`) ? partByUid[`p:${pUid}`] : undefined;
     if (!participant) {
       return mobileError(
         isLeader ? 403 : 404,
@@ -337,7 +340,11 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     const ministry = entry.ministry === true;
     const pioneerAux = entry.pioneerAux === true;
     const bibleStudiesRaw = typeof entry.bibleStudies === "number" ? entry.bibleStudies : 0;
-    if (!Number.isInteger(bibleStudiesRaw) || bibleStudiesRaw < 0 || bibleStudiesRaw > MAX_BIBLE_STUDIES) {
+    if (
+      !Number.isInteger(bibleStudiesRaw) ||
+      bibleStudiesRaw < 0 ||
+      bibleStudiesRaw > MAX_BIBLE_STUDIES
+    ) {
       return mobileError(400, "invalid_request", "Bible studies must be a whole number.");
     }
     const hoursOpt = hoursToTenths(entry.hours);

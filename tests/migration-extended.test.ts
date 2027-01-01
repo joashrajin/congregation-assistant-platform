@@ -137,8 +137,24 @@ describe("clm-migration-v1 extended modules", () => {
         },
       ],
       participants: [
-        { id: 10, participantUid: "part_alpha_01", displayName: "Alex Example", groupLabel: "Group 1", roleKind: "coordinator", active: true, privacyNoticeRevisionAck: 1 },
-        { id: 20, participantUid: "part_beta_002", displayName: "Sam Example", groupLabel: "Group 1", roleKind: "elder", active: true, privacyNoticeRevisionAck: 1 },
+        {
+          id: 10,
+          participantUid: "part_alpha_01",
+          displayName: "Alex Example",
+          groupLabel: "Group 1",
+          roleKind: "coordinator",
+          active: true,
+          privacyNoticeRevisionAck: 1,
+        },
+        {
+          id: 20,
+          participantUid: "part_beta_002",
+          displayName: "Sam Example",
+          groupLabel: "Group 1",
+          roleKind: "elder",
+          active: true,
+          privacyNoticeRevisionAck: 1,
+        },
       ],
       service_reports: [
         {
@@ -276,8 +292,17 @@ describe("clm-migration-v1 extended modules", () => {
       ],
       // Encrypted / sensitive tables must NEVER be exported into extended
       shepherding_calls: [{ id: 1, callUid: "call_01", notesEncrypted: "secret_shep_ciphertext" }],
-      emergency_families: [{ id: 1, familyUid: "fam_01", recordEncrypted: "secret_emerg_ciphertext" }],
-      push_subscriptions: [{ id: 1, deviceUid: "dev_01", endpoint: "https://push.example/secret", authSecret: "raw_push_auth" }],
+      emergency_families: [
+        { id: 1, familyUid: "fam_01", recordEncrypted: "secret_emerg_ciphertext" },
+      ],
+      push_subscriptions: [
+        {
+          id: 1,
+          deviceUid: "dev_01",
+          endpoint: "https://push.example/secret",
+          authSecret: "raw_push_auth",
+        },
+      ],
     });
 
     const exported = await buildMigrationBundleFromDb(source.db, "2026-12-31T12:00:00.000Z");
@@ -369,8 +394,30 @@ describe("clm-migration-v1 extended modules", () => {
     dupBundle.extended = {
       fieldServiceReports: [],
       meetingAttendance: [
-        { recordKey: "att_dup_0001", weekStart: "2026-12-21", kind: "midweek", meetingDate: "2026-12-24", attendance: 50, inPersonAttendance: 40, onlineAttendance: 10, skipped: false, skipReason: null, circuitVisit: false },
-        { recordKey: "att_dup_0001", weekStart: "2026-12-28", kind: "midweek", meetingDate: "2026-12-31", attendance: 55, inPersonAttendance: 45, onlineAttendance: 10, skipped: false, skipReason: null, circuitVisit: false },
+        {
+          recordKey: "att_dup_0001",
+          weekStart: "2026-12-21",
+          kind: "midweek",
+          meetingDate: "2026-12-24",
+          attendance: 50,
+          inPersonAttendance: 40,
+          onlineAttendance: 10,
+          skipped: false,
+          skipReason: null,
+          circuitVisit: false,
+        },
+        {
+          recordKey: "att_dup_0001",
+          weekStart: "2026-12-28",
+          kind: "midweek",
+          meetingDate: "2026-12-31",
+          attendance: 55,
+          inPersonAttendance: 45,
+          onlineAttendance: 10,
+          skipped: false,
+          skipReason: null,
+          circuitVisit: false,
+        },
       ],
       notices: [],
       specialEvents: [],

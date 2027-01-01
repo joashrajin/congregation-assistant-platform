@@ -72,7 +72,12 @@ export const saveWorkspaceSettings = mutation(
 
     const congregationName = input.congregationName.trim();
     if (congregationName.length < 2 || congregationName.length > 120) {
-      throw new HttpError(422, "invalid_input", "Enter a congregation name (2 to 120 characters).", "/congregationName");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a congregation name (2 to 120 characters).",
+        "/congregationName",
+      );
     }
 
     const tz = normalizeAndValidateTimezone(input.timezone);
@@ -92,7 +97,12 @@ export const saveWorkspaceSettings = mutation(
     ) {
       midweekMeetingDay = midweekRaw;
     } else {
-      throw new HttpError(422, "invalid_input", "Choose Monday through Friday for the midweek meeting.", "/midweekMeetingDay");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Choose Monday through Friday for the midweek meeting.",
+        "/midweekMeetingDay",
+      );
     }
 
     const weekendRaw = input.weekendMeetingDay.trim().toLowerCase();
@@ -100,12 +110,22 @@ export const saveWorkspaceSettings = mutation(
     if (weekendRaw === "saturday" || weekendRaw === "sunday") {
       weekendMeetingDay = weekendRaw;
     } else {
-      throw new HttpError(422, "invalid_input", "Choose Saturday or Sunday for the weekend meeting.", "/weekendMeetingDay");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Choose Saturday or Sunday for the weekend meeting.",
+        "/weekendMeetingDay",
+      );
     }
 
     const publicTalkLabel = input.publicTalkLabel.trim();
     if (publicTalkLabel.length < 1 || publicTalkLabel.length > 60) {
-      throw new HttpError(422, "invalid_input", "Enter a public talk label up to 60 characters.", "/publicTalkLabel");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a public talk label up to 60 characters.",
+        "/publicTalkLabel",
+      );
     }
 
     const noticeEnabledRaw = (input.privacyNoticeEnabled ?? "").trim().toLowerCase();
@@ -113,16 +133,32 @@ export const saveWorkspaceSettings = mutation(
       noticeEnabledRaw === "on" || noticeEnabledRaw === "true" || noticeEnabledRaw === "1";
     const privacyNoticeText = (input.privacyNoticeText ?? "").trim();
     if (privacyNoticeText.length > 6000) {
-      throw new HttpError(422, "invalid_input", "Keep the privacy notice under 6000 characters.", "/privacyNoticeText");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Keep the privacy notice under 6000 characters.",
+        "/privacyNoticeText",
+      );
     }
     if (privacyNoticeEnabled && privacyNoticeText === "") {
-      throw new HttpError(422, "invalid_input", "Enter privacy notice text before enabling it.", "/privacyNoticeText");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter privacy notice text before enabling it.",
+        "/privacyNoticeText",
+      );
     }
 
     const buttonLabel = (input.privacyNoticeButtonLabel ?? "").trim();
-    const privacyNoticeButtonLabel = buttonLabel === "" ? "I have read and understand" : buttonLabel;
+    const privacyNoticeButtonLabel =
+      buttonLabel === "" ? "I have read and understand" : buttonLabel;
     if (privacyNoticeButtonLabel.length > 40) {
-      throw new HttpError(422, "invalid_input", "Keep the acknowledgement button label under 40 characters.", "/privacyNoticeButtonLabel");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Keep the acknowledgement button label under 40 characters.",
+        "/privacyNoticeButtonLabel",
+      );
     }
 
     const nowIso = new Date().toISOString();
@@ -192,12 +228,22 @@ export const createParticipant = mutation(
 
     const displayName = input.displayName.trim();
     if (displayName.length < 2 || displayName.length > 120) {
-      throw new HttpError(422, "invalid_input", "Enter a display name (2 to 120 characters).", "/displayName");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a display name (2 to 120 characters).",
+        "/displayName",
+      );
     }
 
     const groupLabel = (input.groupLabel ?? "").trim();
     if (groupLabel.length > 60) {
-      throw new HttpError(422, "invalid_input", "Keep the group label under 60 characters.", "/groupLabel");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Keep the group label under 60 characters.",
+        "/groupLabel",
+      );
     }
 
     const roleRaw = input.roleKind.trim().toLowerCase();
@@ -298,16 +344,31 @@ export const createMeetingWeek = mutation(
 
     const weekDate = input.weekDate.trim();
     if (weekDate.length < 2 || weekDate.length > 60) {
-      throw new HttpError(422, "invalid_input", "Enter a week heading such as JANUARY 10.", "/weekDate");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a week heading such as JANUARY 10.",
+        "/weekDate",
+      );
     }
 
     const meetingDate = input.meetingDate.trim();
     const weekendDate = input.weekendDate.trim();
     if (!isValidIsoDate(meetingDate)) {
-      throw new HttpError(422, "invalid_input", "Enter a valid midweek date (YYYY-MM-DD).", "/meetingDate");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a valid midweek date (YYYY-MM-DD).",
+        "/meetingDate",
+      );
     }
     if (!isValidIsoDate(weekendDate)) {
-      throw new HttpError(422, "invalid_input", "Enter a valid weekend date (YYYY-MM-DD).", "/weekendDate");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a valid weekend date (YYYY-MM-DD).",
+        "/weekendDate",
+      );
     }
 
     const bibleReading = (input.bibleReading ?? "").trim();
@@ -343,13 +404,62 @@ export const createMeetingWeek = mutation(
         partType: string;
         requiresAssistant: boolean;
       }[] = [
-        { section: "treasures", partNumber: 0, title: "Chairman", duration: null, partType: "chairman", requiresAssistant: false },
-        { section: "treasures", partNumber: 1, title: "Opening Comments", duration: 1, partType: "openingComments", requiresAssistant: false },
-        { section: "treasures", partNumber: 2, title: "Treasures From God's Word", duration: 10, partType: "talk", requiresAssistant: false },
-        { section: "treasures", partNumber: 3, title: "Spiritual Gems", duration: 10, partType: "gems", requiresAssistant: false },
-        { section: "treasures", partNumber: 4, title: "Bible Reading", duration: 4, partType: "bibleReading", requiresAssistant: false },
-        { section: "living", partNumber: 8, title: "Congregation Bible Study", duration: 30, partType: "bibleStudy", requiresAssistant: true },
-        { section: "weekend", partNumber: 20, title: "Public Talk Chairman", duration: null, partType: "weekendChairman", requiresAssistant: false },
+        {
+          section: "treasures",
+          partNumber: 0,
+          title: "Chairman",
+          duration: null,
+          partType: "chairman",
+          requiresAssistant: false,
+        },
+        {
+          section: "treasures",
+          partNumber: 1,
+          title: "Opening Comments",
+          duration: 1,
+          partType: "openingComments",
+          requiresAssistant: false,
+        },
+        {
+          section: "treasures",
+          partNumber: 2,
+          title: "Treasures From God's Word",
+          duration: 10,
+          partType: "talk",
+          requiresAssistant: false,
+        },
+        {
+          section: "treasures",
+          partNumber: 3,
+          title: "Spiritual Gems",
+          duration: 10,
+          partType: "gems",
+          requiresAssistant: false,
+        },
+        {
+          section: "treasures",
+          partNumber: 4,
+          title: "Bible Reading",
+          duration: 4,
+          partType: "bibleReading",
+          requiresAssistant: false,
+        },
+        {
+          section: "living",
+          partNumber: 8,
+          title: "Congregation Bible Study",
+          duration: 30,
+          partType: "bibleStudy",
+          requiresAssistant: true,
+        },
+        {
+          section: "weekend",
+          partNumber: 20,
+          title: "Public Talk Chairman",
+          duration: null,
+          partType: "weekendChairman",
+          requiresAssistant: false,
+        },
       ];
       const partCreates: Promise<unknown>[] = [];
       for (let i = 0; i < defaults.length; i += 1) {
@@ -410,7 +520,12 @@ export const addMeetingPart = mutation(
 
     const secRaw = input.section.trim().toLowerCase();
     let section: "treasures" | "ministry" | "living" | "weekend" = "treasures";
-    if (secRaw === "treasures" || secRaw === "ministry" || secRaw === "living" || secRaw === "weekend") {
+    if (
+      secRaw === "treasures" ||
+      secRaw === "ministry" ||
+      secRaw === "living" ||
+      secRaw === "weekend"
+    ) {
       section = secRaw;
     } else {
       throw new HttpError(422, "invalid_input", "Choose treasures, ministry, living, or weekend.");
@@ -421,13 +536,16 @@ export const addMeetingPart = mutation(
       throw new HttpError(422, "invalid_input", "Enter a part title (1 to 160 characters).");
     }
 
-    const partNumber = input.partNumber !== undefined && Number.isFinite(Number(input.partNumber))
-      ? Math.max(0, Math.floor(Number(input.partNumber)))
-      : 0;
-    const durationNum = input.duration !== undefined && String(input.duration).trim() !== ""
-      ? Number(input.duration)
-      : NaN;
-    const duration = Number.isFinite(durationNum) && durationNum > 0 ? Math.floor(durationNum) : null;
+    const partNumber =
+      input.partNumber !== undefined && Number.isFinite(Number(input.partNumber))
+        ? Math.max(0, Math.floor(Number(input.partNumber)))
+        : 0;
+    const durationNum =
+      input.duration !== undefined && String(input.duration).trim() !== ""
+        ? Number(input.duration)
+        : NaN;
+    const duration =
+      Number.isFinite(durationNum) && durationNum > 0 ? Math.floor(durationNum) : null;
     const reqRaw = (input.requiresAssistant ?? "").trim().toLowerCase();
     const requiresAssistant = reqRaw === "on" || reqRaw === "true" || reqRaw === "1";
 
@@ -477,7 +595,9 @@ export const assignMeetingPart = mutation(
     const assistantRaw = (input.assistantParticipantId ?? "").trim();
     const assistantCandidate = assistantRaw !== "" ? Number(assistantRaw) : null;
     const assistantCandidateValid =
-      assistantCandidate !== null && Number.isInteger(assistantCandidate) && assistantCandidate >= 1;
+      assistantCandidate !== null &&
+      Number.isInteger(assistantCandidate) &&
+      assistantCandidate >= 1;
 
     const [week, assignedParticipant, assistantParticipant] = await Promise.all([
       db.system.meeting_weeks.get(part.weekId),
@@ -590,7 +710,11 @@ export const createMobilePairingCode = mutation(
 
     const keys = readValidConfiguredKeys();
     if (!keys) {
-      throw new HttpError(503, "mobile_unavailable", "Configure CLM_DATA_KEY and CLM_TOKEN_KEY first.");
+      throw new HttpError(
+        503,
+        "mobile_unavailable",
+        "Configure CLM_DATA_KEY and CLM_TOKEN_KEY first.",
+      );
     }
 
     const participantId = Number(input.participantId);
@@ -1350,7 +1474,11 @@ export const applyMigrationBundle = mutation(
       if (!pt) continue;
       const weekId = lookupRowIdByUid(weekMap, pt.weekUid);
       if (weekId === null) {
-        throw new HttpError(422, "invalid_bundle", "Meeting part week reference could not be resolved.");
+        throw new HttpError(
+          422,
+          "invalid_bundle",
+          "Meeting part week reference could not be resolved.",
+        );
       }
       const assignedId =
         pt.assignedParticipantUid !== null
@@ -1406,11 +1534,19 @@ export const applyMigrationBundle = mutation(
       if (!d) continue;
       const participantId = lookupRowIdByUid(peopleMap, d.participantUid);
       if (participantId === null) {
-        throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+        throw new HttpError(
+          422,
+          "invalid_bundle",
+          "Mobile device participant reference could not be resolved.",
+        );
       }
       const resolvedRoleKind = lookupRoleKindByUid(participantRoleByUid, d.participantUid);
       if (resolvedRoleKind === null) {
-        throw new HttpError(422, "invalid_bundle", "Mobile device participant reference could not be resolved.");
+        throw new HttpError(
+          422,
+          "invalid_bundle",
+          "Mobile device participant reference could not be resolved.",
+        );
       }
       const allowedPlan = defaultPlanForParticipant(resolvedRoleKind, d.platform);
       if (d.mode !== allowedPlan.mode) {
@@ -1559,7 +1695,12 @@ export const createHallBridgePairingCode = mutation(
     const hallUid = rawHallUid !== "" ? rawHallUid : `hall_${hostPeerId}`;
 
     if (hallName.length < 2 || hallName.length > 120) {
-      throw new HttpError(422, "invalid_input", "Enter a Kingdom Hall name (2 to 120 characters).", "/hallName");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Enter a Kingdom Hall name (2 to 120 characters).",
+        "/hallName",
+      );
     }
     if (!isValidPeerId(hostPeerId)) {
       throw new HttpError(
@@ -1771,7 +1912,8 @@ export const reassignHallBridgeHolder = mutation(
       if (!row) {
         throw new HttpError(404, "not_found", "Shared maintenance assignment not found.");
       }
-      const previousHolder = row.holderPeerId !== newHolderPeerId ? row.holderPeerId : row.previousHolderPeerId;
+      const previousHolder =
+        row.holderPeerId !== newHolderPeerId ? row.holderPeerId : row.previousHolderPeerId;
       await db.system.hall_bridge_assignments.update(row.id, {
         holderPeerId: newHolderPeerId,
         previousHolderPeerId: previousHolder,
@@ -1901,7 +2043,11 @@ export const joinHallBridge = mutation(
     const body = bodyRaw as Record<string, unknown>;
     const bridgeSecret = typeof body.bridgeSecret === "string" ? body.bridgeSecret.trim() : "";
     if (bridgeSecret.length < 20) {
-      throw new HttpError(502, "bridge_pair_failed", "Hall Host did not return a valid shared secret.");
+      throw new HttpError(
+        502,
+        "bridge_pair_failed",
+        "Hall Host did not return a valid shared secret.",
+      );
     }
 
     const secretEncrypted = encryptEnvelope(
@@ -1988,7 +2134,13 @@ export const syncHallBridgeNow = mutation(
     const settings = settingsRows[0];
     const localPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
 
-    const result = await pullChangesFromHost(db.system, peer, dataKey, localPeerId, decryptEnvelope);
+    const result = await pullChangesFromHost(
+      db.system,
+      peer,
+      dataKey,
+      localPeerId,
+      decryptEnvelope,
+    );
     return {
       ok: true,
       hostPeerId,
@@ -2036,7 +2188,11 @@ export const syncHallRotaLink = mutation(
 
     const dataRaw: unknown = await response.json();
     if (typeof dataRaw !== "object" || dataRaw === null || Array.isArray(dataRaw)) {
-      throw new HttpError(502, "rota_link_failed", "The view-only rota link returned invalid JSON.");
+      throw new HttpError(
+        502,
+        "rota_link_failed",
+        "The view-only rota link returned invalid JSON.",
+      );
     }
     const data = dataRaw as Record<string, unknown>;
     const hostCongName = typeof data.congregation === "string" ? data.congregation : "host";
@@ -2078,7 +2234,9 @@ export const syncHallRotaLink = mutation(
       }
     }
 
-    const appliedResult = await applyBridgeBatchToDb(db.system, hallUid, { hallDuties: dutiesBatch });
+    const appliedResult = await applyBridgeBatchToDb(db.system, hallUid, {
+      hallDuties: dutiesBatch,
+    });
 
     const existingDuties = await db.system.hall_bridge_duties.list({
       where: { hallUid },

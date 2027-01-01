@@ -57,7 +57,10 @@ type MockCtx = {
   user: { id: number; name: string } | null;
 };
 
-type AnyMutation = (ctx: MockCtx, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+type AnyMutation = (
+  ctx: MockCtx,
+  input: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
 
 const run = (fn: unknown) => fn as AnyMutation;
 

@@ -276,9 +276,9 @@ describe("schedule-import actions", () => {
       ctx: { db: unknown; user: null },
       input: { scheduleJson: string },
     ) => Promise<unknown>;
-    await expect(previewFn({ db: fake.db, user: null }, { scheduleJson: SAMPLE_PAYLOAD })).rejects.toThrow(
-      /Sign in as an administrator/,
-    );
+    await expect(
+      previewFn({ db: fake.db, user: null }, { scheduleJson: SAMPLE_PAYLOAD }),
+    ).rejects.toThrow(/Sign in as an administrator/);
   });
 
   it("performs dry-run preview without modifying the database", async () => {

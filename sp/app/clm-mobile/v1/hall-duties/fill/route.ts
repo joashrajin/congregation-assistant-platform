@@ -69,7 +69,11 @@ function resolvePatternEntry(
         error: mobileError(400, "invalid_request", `Group ${raw} was not found.`),
       };
     }
-    return { ok: true, slot: { holderPeerId: ownPeerId, localGroupLabel: group.label }, error: null };
+    return {
+      ok: true,
+      slot: { holderPeerId: ownPeerId, localGroupLabel: group.label },
+      error: null,
+    };
   }
   if (typeof raw === "object" && !Array.isArray(raw)) {
     const obj = raw as Record<string, unknown>;
@@ -123,7 +127,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const startWeek = mondayOfDate(fromRaw);
 
   const weeksCountRaw = typeof payload.weeks === "number" ? payload.weeks : 0;
-  if (!Number.isInteger(weeksCountRaw) || weeksCountRaw < 1 || weeksCountRaw > MAX_HALL_DUTY_WEEKS) {
+  if (
+    !Number.isInteger(weeksCountRaw) ||
+    weeksCountRaw < 1 ||
+    weeksCountRaw > MAX_HALL_DUTY_WEEKS
+  ) {
     return mobileError(
       400,
       "invalid_request",

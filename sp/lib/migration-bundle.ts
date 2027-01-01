@@ -1,9 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  hkdfSync,
-  randomBytes,
-} from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { decodeKeyMaterial } from "./crypto";
 import {
   MOBILE_NEVER_EXPIRES,
@@ -48,12 +43,7 @@ const MAX_EXTENDED_GROUP_VISITS = 200;
 export type MigrationMidweekDay = "monday" | "tuesday" | "wednesday" | "thursday" | "friday";
 export type MigrationWeekendDay = "saturday" | "sunday";
 export type MigrationRoleKind =
-  | "publisher"
-  | "group_overseer"
-  | "ministerial_servant"
-  | "elder"
-  | "secretary"
-  | "coordinator";
+  "publisher" | "group_overseer" | "ministerial_servant" | "elder" | "secretary" | "coordinator";
 export type MigrationSection = "treasures" | "ministry" | "living" | "weekend";
 
 export interface MigrationSourceSite {
@@ -324,12 +314,20 @@ function asArray(value: unknown, label: string, maxLen: number): unknown[] {
   }
   const items = value as unknown[];
   if (items.length > maxLen) {
-    throw new Error(`migration_bundle_invalid: ${label} exceeds maximum of ${String(maxLen)} entries.`);
+    throw new Error(
+      `migration_bundle_invalid: ${label} exceeds maximum of ${String(maxLen)} entries.`,
+    );
   }
   return items;
 }
 
-function reqString(obj: Record<string, unknown>, key: string, minLen: number, maxLen: number, label: string): string {
+function reqString(
+  obj: Record<string, unknown>,
+  key: string,
+  minLen: number,
+  maxLen: number,
+  label: string,
+): string {
   const raw = obj[key];
   if (typeof raw !== "string") {
     throw new Error(`migration_bundle_invalid: ${label} must be a string.`);
@@ -341,7 +339,12 @@ function reqString(obj: Record<string, unknown>, key: string, minLen: number, ma
   return trimmed;
 }
 
-function optString(obj: Record<string, unknown>, key: string, maxLen: number, label: string): string | null {
+function optString(
+  obj: Record<string, unknown>,
+  key: string,
+  maxLen: number,
+  label: string,
+): string | null {
   const raw = obj[key];
   if (raw === null || raw === undefined) {
     return null;
@@ -366,11 +369,18 @@ function optBool(obj: Record<string, unknown>, key: string, fallback: boolean): 
   throw new Error(`migration_bundle_invalid: ${key} must be a boolean.`);
 }
 
-function optNonNegInt(obj: Record<string, unknown>, key: string, fallback: number, maxVal: number): number {
+function optNonNegInt(
+  obj: Record<string, unknown>,
+  key: string,
+  fallback: number,
+  maxVal: number,
+): number {
   const raw = obj[key];
   if (raw === undefined || raw === null) return fallback;
   if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > maxVal) {
-    throw new Error(`migration_bundle_invalid: ${key} must be an integer between 0 and ${String(maxVal)}.`);
+    throw new Error(
+      `migration_bundle_invalid: ${key} must be an integer between 0 and ${String(maxVal)}.`,
+    );
   }
   return raw;
 }
@@ -462,7 +472,9 @@ function normalizeDeferredModules(raw: unknown): MigrationDeferredModule[] {
         throw new Error("migration_bundle_invalid: Invalid deferredModules key.");
       }
       if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 10000000) {
-        throw new Error("migration_bundle_invalid: deferredModules counts must be non-negative integers.");
+        throw new Error(
+          "migration_bundle_invalid: deferredModules counts must be non-negative integers.",
+        );
       }
       out.push({ module: k.trim(), count: v });
     }
@@ -471,13 +483,12 @@ function normalizeDeferredModules(raw: unknown): MigrationDeferredModule[] {
   throw new Error("migration_bundle_invalid: deferredModules must be an array or object.");
 }
 
-export function encryptMigrationBundle(
-  payload: MigrationBundleV1,
-  transferKeyRaw: string,
-): string {
+export function encryptMigrationBundle(payload: MigrationBundleV1, transferKeyRaw: string): string {
   const transferKey = decodeKeyMaterial(transferKeyRaw);
   if (!transferKey) {
-    throw new Error("migration_key_invalid: Transfer key must be 32 bytes (hex, base64, hex:, or base64:).");
+    throw new Error(
+      "migration_key_invalid: Transfer key must be 32 bytes (hex, base64, hex:, or base64:).",
+    );
   }
   const salt = randomBytes(16);
   const iv = randomBytes(12);
@@ -504,7 +515,9 @@ export function decryptAndValidateMigrationBundle(
 ): MigrationBundleV1 {
   const transferKey = decodeKeyMaterial(transferKeyRaw);
   if (!transferKey) {
-    throw new Error("migration_key_invalid: Transfer key must be 32 bytes (hex, base64, hex:, or base64:).");
+    throw new Error(
+      "migration_key_invalid: Transfer key must be 32 bytes (hex, base64, hex:, or base64:).",
+    );
   }
   const trimmed = rawEnvelope.trim();
   if (trimmed === "") {
@@ -546,7 +559,9 @@ export function decryptAndValidateMigrationBundle(
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     plaintext = decrypted.toString("utf8") as string;
   } catch {
-    throw new Error("migration_decrypt_failed: Could not decrypt bundle. Check the transfer key and file integrity.");
+    throw new Error(
+      "migration_decrypt_failed: Could not decrypt bundle. Check the transfer key and file integrity.",
+    );
   }
 
   let parsedBody: unknown;
@@ -563,16 +578,30 @@ export function decryptAndValidateMigrationBundle(
   const exportedAt = normalizeTimestampToIso(root.exportedAt, "exportedAt", false);
 
   const siteObj = asObject(root.sourceSite, "sourceSite");
-  const tzResult = normalizeAndValidateTimezone(reqString(siteObj, "timezone", 2, 64, "sourceSite.timezone"));
+  const tzResult = normalizeAndValidateTimezone(
+    reqString(siteObj, "timezone", 2, 64, "sourceSite.timezone"),
+  );
   if (!tzResult.ok) {
-    throw new Error(`migration_bundle_invalid: ${tzResult.message ?? "Invalid sourceSite timezone."}`);
+    throw new Error(
+      `migration_bundle_invalid: ${tzResult.message ?? "Invalid sourceSite timezone."}`,
+    );
   }
   const timezoneValue = tzResult.value;
   if (!timezoneValue) {
     throw new Error("migration_bundle_invalid: Invalid sourceSite timezone.");
   }
-  const privacyNoticeText = optString(siteObj, "privacyNoticeText", 6000, "sourceSite.privacyNoticeText");
-  const privacyButtonRaw = optString(siteObj, "privacyNoticeButtonLabel", 40, "sourceSite.privacyNoticeButtonLabel");
+  const privacyNoticeText = optString(
+    siteObj,
+    "privacyNoticeText",
+    6000,
+    "sourceSite.privacyNoticeText",
+  );
+  const privacyButtonRaw = optString(
+    siteObj,
+    "privacyNoticeButtonLabel",
+    40,
+    "sourceSite.privacyNoticeButtonLabel",
+  );
   const sourceSite: MigrationSourceSite = {
     congregationName: reqString(siteObj, "congregationName", 2, 120, "sourceSite.congregationName"),
     timezone: timezoneValue,
@@ -675,21 +704,42 @@ export function decryptAndValidateMigrationBundle(
       throw new Error("migration_bundle_invalid: meetingPart references an unknown weekUid.");
     }
 
-    const assignedUid = optString(ptObj, "assignedParticipantUid", 64, "meetingPart.assignedParticipantUid");
+    const assignedUid = optString(
+      ptObj,
+      "assignedParticipantUid",
+      64,
+      "meetingPart.assignedParticipantUid",
+    );
     if (assignedUid !== null && !hasMigrationUid(participantUids, assignedUid)) {
-      throw new Error("migration_bundle_invalid: meetingPart references an unknown assignedParticipantUid.");
+      throw new Error(
+        "migration_bundle_invalid: meetingPart references an unknown assignedParticipantUid.",
+      );
     }
 
-    const assistantUid = optString(ptObj, "assistantParticipantUid", 64, "meetingPart.assistantParticipantUid");
+    const assistantUid = optString(
+      ptObj,
+      "assistantParticipantUid",
+      64,
+      "meetingPart.assistantParticipantUid",
+    );
     if (assistantUid !== null && !hasMigrationUid(participantUids, assistantUid)) {
-      throw new Error("migration_bundle_invalid: meetingPart references an unknown assistantParticipantUid.");
+      throw new Error(
+        "migration_bundle_invalid: meetingPart references an unknown assistantParticipantUid.",
+      );
     }
 
     const durationRaw = ptObj.duration;
     let duration: number | null = null;
     if (durationRaw !== null && durationRaw !== undefined) {
-      if (typeof durationRaw !== "number" || !Number.isInteger(durationRaw) || durationRaw < 0 || durationRaw > 300) {
-        throw new Error("migration_bundle_invalid: meetingPart.duration must be an integer 0-300 or null.");
+      if (
+        typeof durationRaw !== "number" ||
+        !Number.isInteger(durationRaw) ||
+        durationRaw < 0 ||
+        durationRaw > 300
+      ) {
+        throw new Error(
+          "migration_bundle_invalid: meetingPart.duration must be an integer 0-300 or null.",
+        );
       }
       duration = durationRaw;
     }
@@ -727,7 +777,9 @@ export function decryptAndValidateMigrationBundle(
       ? participantsByUid[migrationUidKey(participantUid)]
       : undefined;
     if (!linkedParticipant) {
-      throw new Error("migration_bundle_invalid: mobileDevice references an unknown participantUid.");
+      throw new Error(
+        "migration_bundle_invalid: mobileDevice references an unknown participantUid.",
+      );
     }
 
     const modeRaw = dObj.mode;
@@ -752,19 +804,42 @@ export function decryptAndValidateMigrationBundle(
     const pubKeyRaw = reqString(dObj, "publicKeySpkiB64", 80, 260, "mobileDevice.publicKeySpkiB64");
     const canonicalPubKey = validateCanonicalP256PublicKey(pubKeyRaw);
     if (!canonicalPubKey) {
-      throw new Error("migration_bundle_invalid: mobileDevice.publicKeySpkiB64 must be a canonical P-256 SPKI key.");
+      throw new Error(
+        "migration_bundle_invalid: mobileDevice.publicKeySpkiB64 must be a canonical P-256 SPKI key.",
+      );
     }
 
-    const accessTokenHash = reqString(dObj, "accessTokenHash", 64, 64, "mobileDevice.accessTokenHash").toLowerCase();
-    const refreshTokenHash = reqString(dObj, "refreshTokenHash", 64, 64, "mobileDevice.refreshTokenHash").toLowerCase();
+    const accessTokenHash = reqString(
+      dObj,
+      "accessTokenHash",
+      64,
+      64,
+      "mobileDevice.accessTokenHash",
+    ).toLowerCase();
+    const refreshTokenHash = reqString(
+      dObj,
+      "refreshTokenHash",
+      64,
+      64,
+      "mobileDevice.refreshTokenHash",
+    ).toLowerCase();
     if (!HEX64_PATTERN.test(accessTokenHash) || !HEX64_PATTERN.test(refreshTokenHash)) {
-      throw new Error("migration_bundle_invalid: Device token hashes must be 64-character lowercase hex.");
+      throw new Error(
+        "migration_bundle_invalid: Device token hashes must be 64-character lowercase hex.",
+      );
     }
 
-    const inboxHashRaw = optString(dObj, "inboxVersionTokenHash", 64, "mobileDevice.inboxVersionTokenHash");
+    const inboxHashRaw = optString(
+      dObj,
+      "inboxVersionTokenHash",
+      64,
+      "mobileDevice.inboxVersionTokenHash",
+    );
     const inboxVersionTokenHash = inboxHashRaw !== null ? inboxHashRaw.toLowerCase() : null;
     if (inboxVersionTokenHash !== null && !HEX64_PATTERN.test(inboxVersionTokenHash)) {
-      throw new Error("migration_bundle_invalid: inboxVersionTokenHash must be 64-character hex or null.");
+      throw new Error(
+        "migration_bundle_invalid: inboxVersionTokenHash must be 64-character hex or null.",
+      );
     }
 
     const scopeItems = asArray(dObj.scopes, "mobileDevice.scopes", MAX_SCOPES_PER_DEVICE);
@@ -807,9 +882,17 @@ export function decryptAndValidateMigrationBundle(
       publicKeySpkiB64: canonicalPubKey,
       scopes,
       accessTokenHash,
-      accessExpiresAt: normalizeTimestampToIso(dObj.accessExpiresAt, "mobileDevice.accessExpiresAt", false),
+      accessExpiresAt: normalizeTimestampToIso(
+        dObj.accessExpiresAt,
+        "mobileDevice.accessExpiresAt",
+        false,
+      ),
       refreshTokenHash,
-      refreshExpiresAt: normalizeTimestampToIso(dObj.refreshExpiresAt, "mobileDevice.refreshExpiresAt", true),
+      refreshExpiresAt: normalizeTimestampToIso(
+        dObj.refreshExpiresAt,
+        "mobileDevice.refreshExpiresAt",
+        true,
+      ),
       inboxVersionTokenHash,
       lastSeenAt,
     });
@@ -848,7 +931,9 @@ function optIntOrNull(
   const raw = obj[key];
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "number" || !Number.isInteger(raw) || raw < minVal || raw > maxVal) {
-    throw new Error(`migration_bundle_invalid: ${label} must be an integer between ${String(minVal)} and ${String(maxVal)} or null.`);
+    throw new Error(
+      `migration_bundle_invalid: ${label} must be an integer between ${String(minVal)} and ${String(maxVal)} or null.`,
+    );
   }
   return raw;
 }
@@ -862,12 +947,20 @@ function reqIntInRange(
 ): number {
   const raw = obj[key];
   if (typeof raw !== "number" || !Number.isInteger(raw) || raw < minVal || raw > maxVal) {
-    throw new Error(`migration_bundle_invalid: ${label} must be an integer between ${String(minVal)} and ${String(maxVal)}.`);
+    throw new Error(
+      `migration_bundle_invalid: ${label} must be an integer between ${String(minVal)} and ${String(maxVal)}.`,
+    );
   }
   return raw;
 }
 
-function reqExtKey(obj: Record<string, unknown>, key: string, minLen: number, maxLen: number, label: string): string {
+function reqExtKey(
+  obj: Record<string, unknown>,
+  key: string,
+  minLen: number,
+  maxLen: number,
+  label: string,
+): string {
   const val = reqString(obj, key, minLen, maxLen, label);
   if (!EXT_KEY_PATTERN.test(val)) {
     throw new Error(`migration_bundle_invalid: Invalid ${label} format.`);
@@ -909,7 +1002,12 @@ function optExtParticipantUid(
   return uid;
 }
 
-function optStrDefaultEmpty(obj: Record<string, unknown>, key: string, maxLen: number, label: string): string {
+function optStrDefaultEmpty(
+  obj: Record<string, unknown>,
+  key: string,
+  maxLen: number,
+  label: string,
+): string {
   const val = optString(obj, key, maxLen, label);
   return val ?? "";
 }
@@ -988,18 +1086,32 @@ function validateExtendedModules(
 
   const fieldServiceReports: MigrationFieldServiceReport[] = [];
   if (ext.fieldServiceReports !== undefined && ext.fieldServiceReports !== null) {
-    const items = asArray(ext.fieldServiceReports, "extended.fieldServiceReports", MAX_EXTENDED_SERVICE_REPORTS);
+    const items = asArray(
+      ext.fieldServiceReports,
+      "extended.fieldServiceReports",
+      MAX_EXTENDED_SERVICE_REPORTS,
+    );
     const seen: Record<string, true> = {};
     for (let i = 0; i < items.length; i += 1) {
       const obj = asObject(items[i], "extended.fieldServiceReports item");
       const reportKey = reqExtKey(obj, "reportKey", 10, 80, "fieldServiceReport.reportKey");
       if (hasMigrationUid(seen, reportKey)) {
-        throw new Error("migration_bundle_invalid: Duplicate reportKey in extended.fieldServiceReports.");
+        throw new Error(
+          "migration_bundle_invalid: Duplicate reportKey in extended.fieldServiceReports.",
+        );
       }
       seen[migrationUidKey(reportKey)] = true;
-      const participantUid = reqString(obj, "participantUid", 8, 64, "fieldServiceReport.participantUid");
+      const participantUid = reqString(
+        obj,
+        "participantUid",
+        8,
+        64,
+        "fieldServiceReport.participantUid",
+      );
       if (!UID_PATTERN.test(participantUid) || !hasMigrationUid(participantUids, participantUid)) {
-        throw new Error("migration_bundle_invalid: fieldServiceReport references an unknown participantUid.");
+        throw new Error(
+          "migration_bundle_invalid: fieldServiceReport references an unknown participantUid.",
+        );
       }
       fieldServiceReports.push({
         reportKey,
@@ -1010,7 +1122,13 @@ function validateExtendedModules(
         bibleStudies: optNonNegInt(obj, "bibleStudies", 0, 500),
         auxiliaryPioneer: optBool(obj, "auxiliaryPioneer", false),
         hoursTenths: optIntOrNull(obj, "hoursTenths", 0, 10000, "fieldServiceReport.hoursTenths"),
-        creditHoursTenths: optIntOrNull(obj, "creditHoursTenths", 0, 10000, "fieldServiceReport.creditHoursTenths"),
+        creditHoursTenths: optIntOrNull(
+          obj,
+          "creditHoursTenths",
+          0,
+          10000,
+          "fieldServiceReport.creditHoursTenths",
+        ),
         remarks: optString(obj, "remarks", 1000, "fieldServiceReport.remarks"),
         submittedBy: parseSubmittedBy(obj.submittedBy),
         submittedByParticipantUid: optExtParticipantUid(
@@ -1026,13 +1144,19 @@ function validateExtendedModules(
 
   const meetingAttendance: MigrationAttendanceRecord[] = [];
   if (ext.meetingAttendance !== undefined && ext.meetingAttendance !== null) {
-    const items = asArray(ext.meetingAttendance, "extended.meetingAttendance", MAX_EXTENDED_ATTENDANCE_RECORDS);
+    const items = asArray(
+      ext.meetingAttendance,
+      "extended.meetingAttendance",
+      MAX_EXTENDED_ATTENDANCE_RECORDS,
+    );
     const seen: Record<string, true> = {};
     for (let i = 0; i < items.length; i += 1) {
       const obj = asObject(items[i], "extended.meetingAttendance item");
       const recordKey = reqExtKey(obj, "recordKey", 10, 32, "meetingAttendance.recordKey");
       if (hasMigrationUid(seen, recordKey)) {
-        throw new Error("migration_bundle_invalid: Duplicate recordKey in extended.meetingAttendance.");
+        throw new Error(
+          "migration_bundle_invalid: Duplicate recordKey in extended.meetingAttendance.",
+        );
       }
       seen[migrationUidKey(recordKey)] = true;
       meetingAttendance.push({
@@ -1041,8 +1165,20 @@ function validateExtendedModules(
         kind: parseAttendanceKind(obj.kind),
         meetingDate: reqExtIsoDate(obj, "meetingDate", "meetingAttendance.meetingDate"),
         attendance: optIntOrNull(obj, "attendance", 0, 10000, "meetingAttendance.attendance"),
-        inPersonAttendance: optIntOrNull(obj, "inPersonAttendance", 0, 10000, "meetingAttendance.inPersonAttendance"),
-        onlineAttendance: optIntOrNull(obj, "onlineAttendance", 0, 10000, "meetingAttendance.onlineAttendance"),
+        inPersonAttendance: optIntOrNull(
+          obj,
+          "inPersonAttendance",
+          0,
+          10000,
+          "meetingAttendance.inPersonAttendance",
+        ),
+        onlineAttendance: optIntOrNull(
+          obj,
+          "onlineAttendance",
+          0,
+          10000,
+          "meetingAttendance.onlineAttendance",
+        ),
         skipped: optBool(obj, "skipped", false),
         skipReason: optString(obj, "skipReason", 240, "meetingAttendance.skipReason"),
         circuitVisit: optBool(obj, "circuitVisit", false),
@@ -1063,8 +1199,11 @@ function validateExtendedModules(
       seen[migrationUidKey(noticeUid)] = true;
       const turnedOffRaw = optString(obj, "turnedOffAt", 64, "notice.turnedOffAt");
       const turnedOffAt =
-        turnedOffRaw !== null ? normalizeTimestampToIso(turnedOffRaw, "notice.turnedOffAt", false) : null;
-      const expiresAtRaw = optString(obj, "expiresAt", 32, "notice.expiresAt") ?? MOBILE_NEVER_EXPIRES;
+        turnedOffRaw !== null
+          ? normalizeTimestampToIso(turnedOffRaw, "notice.turnedOffAt", false)
+          : null;
+      const expiresAtRaw =
+        optString(obj, "expiresAt", 32, "notice.expiresAt") ?? MOBILE_NEVER_EXPIRES;
       notices.push({
         noticeUid,
         title: optStrDefaultEmpty(obj, "title", 120, "notice.title"),
@@ -1106,11 +1245,27 @@ function validateExtendedModules(
         startDate: reqExtIsoDate(obj, "startDate", "specialEvent.startDate"),
         endDate: reqExtIsoDate(obj, "endDate", "specialEvent.endDate"),
         notes: optString(obj, "notes", 2000, "specialEvent.notes"),
-        circuitOverseerName: optString(obj, "circuitOverseerName", 190, "specialEvent.circuitOverseerName"),
+        circuitOverseerName: optString(
+          obj,
+          "circuitOverseerName",
+          190,
+          "specialEvent.circuitOverseerName",
+        ),
         serviceTalkTitle: optString(obj, "serviceTalkTitle", 500, "specialEvent.serviceTalkTitle"),
-        closingSongNumber: optIntOrNull(obj, "closingSongNumber", 1, 300, "specialEvent.closingSongNumber"),
+        closingSongNumber: optIntOrNull(
+          obj,
+          "closingSongNumber",
+          1,
+          300,
+          "specialEvent.closingSongNumber",
+        ),
         publicTalkTitle: optString(obj, "publicTalkTitle", 500, "specialEvent.publicTalkTitle"),
-        concludingTalkTitle: optString(obj, "concludingTalkTitle", 500, "specialEvent.concludingTalkTitle"),
+        concludingTalkTitle: optString(
+          obj,
+          "concludingTalkTitle",
+          500,
+          "specialEvent.concludingTalkTitle",
+        ),
         weekendClosingSongNumber: optIntOrNull(
           obj,
           "weekendClosingSongNumber",
@@ -1142,7 +1297,12 @@ function validateExtendedModules(
         title: optStrDefaultEmpty(obj, "title", 240, "publicTalk.title"),
         songNumber: optIntOrNull(obj, "songNumber", 1, 300, "publicTalk.songNumber"),
         speakerName: optStrDefaultEmpty(obj, "speakerName", 120, "publicTalk.speakerName"),
-        speakerCongregation: optStrDefaultEmpty(obj, "speakerCongregation", 120, "publicTalk.speakerCongregation"),
+        speakerCongregation: optStrDefaultEmpty(
+          obj,
+          "speakerCongregation",
+          120,
+          "publicTalk.speakerCongregation",
+        ),
         chairmanParticipantUid: optExtParticipantUid(
           obj,
           "chairmanParticipantUid",
@@ -1156,9 +1316,19 @@ function validateExtendedModules(
           "publicTalk.watchtowerReaderParticipantUid",
           participantUids,
         ),
-        watchtowerReaderName: optString(obj, "watchtowerReaderName", 120, "publicTalk.watchtowerReaderName"),
+        watchtowerReaderName: optString(
+          obj,
+          "watchtowerReaderName",
+          120,
+          "publicTalk.watchtowerReaderName",
+        ),
         hospitalityGroup: optString(obj, "hospitalityGroup", 60, "publicTalk.hospitalityGroup"),
-        hospitalityHostName: optString(obj, "hospitalityHostName", 120, "publicTalk.hospitalityHostName"),
+        hospitalityHostName: optString(
+          obj,
+          "hospitalityHostName",
+          120,
+          "publicTalk.hospitalityHostName",
+        ),
         hospitalityHostParticipantUid: optExtParticipantUid(
           obj,
           "hospitalityHostParticipantUid",
@@ -1179,7 +1349,9 @@ function validateExtendedModules(
       const obj = asObject(items[i], "extended.territories item");
       const territoryUid = reqExtKey(obj, "territoryUid", 4, 64, "territory.territoryUid");
       if (hasMigrationUid(seen, territoryUid)) {
-        throw new Error("migration_bundle_invalid: Duplicate territoryUid in extended.territories.");
+        throw new Error(
+          "migration_bundle_invalid: Duplicate territoryUid in extended.territories.",
+        );
       }
       seen[migrationUidKey(territoryUid)] = true;
       territories.push({
@@ -1212,22 +1384,44 @@ function validateExtendedModules(
     const seen: Record<string, true> = {};
     for (let i = 0; i < items.length; i += 1) {
       const obj = asObject(items[i], "extended.fieldServiceArrangements item");
-      const arrangementUid = reqExtKey(obj, "arrangementUid", 4, 64, "fieldServiceArrangement.arrangementUid");
+      const arrangementUid = reqExtKey(
+        obj,
+        "arrangementUid",
+        4,
+        64,
+        "fieldServiceArrangement.arrangementUid",
+      );
       if (hasMigrationUid(seen, arrangementUid)) {
-        throw new Error("migration_bundle_invalid: Duplicate arrangementUid in extended.fieldServiceArrangements.");
+        throw new Error(
+          "migration_bundle_invalid: Duplicate arrangementUid in extended.fieldServiceArrangements.",
+        );
       }
       seen[migrationUidKey(arrangementUid)] = true;
       const startTime = reqString(obj, "startTime", 5, 5, "fieldServiceArrangement.startTime");
       if (!EXT_TIME_PATTERN.test(startTime)) {
-        throw new Error("migration_bundle_invalid: fieldServiceArrangement.startTime must be HH:MM.");
+        throw new Error(
+          "migration_bundle_invalid: fieldServiceArrangement.startTime must be HH:MM.",
+        );
       }
       fieldServiceArrangements.push({
         arrangementUid,
-        groupLabel: optString(obj, "groupLabel", 60, "fieldServiceArrangement.groupLabel") ?? "Congregation",
+        groupLabel:
+          optString(obj, "groupLabel", 60, "fieldServiceArrangement.groupLabel") ?? "Congregation",
         weekday: reqIntInRange(obj, "weekday", 0, 6, "fieldServiceArrangement.weekday"),
         startTime,
-        locationLabel: reqString(obj, "locationLabel", 1, 160, "fieldServiceArrangement.locationLabel"),
-        locationNotes: optString(obj, "locationNotes", 500, "fieldServiceArrangement.locationNotes"),
+        locationLabel: reqString(
+          obj,
+          "locationLabel",
+          1,
+          160,
+          "fieldServiceArrangement.locationLabel",
+        ),
+        locationNotes: optString(
+          obj,
+          "locationNotes",
+          500,
+          "fieldServiceArrangement.locationNotes",
+        ),
         zoomUrl: optString(obj, "zoomUrl", 500, "fieldServiceArrangement.zoomUrl"),
         meetingType: parseFsmMeetingType(obj.meetingType),
         active: optBool(obj, "active", true),

@@ -13,19 +13,123 @@ interface VersionSpec {
 
 const VERSION_SPECS: readonly VersionSpec[] = [
   { version: 1, ecPerBlock: 10, g1Blocks: 1, g1Data: 16, g2Blocks: 0, g2Data: 0, alignment: [] },
-  { version: 2, ecPerBlock: 16, g1Blocks: 1, g1Data: 28, g2Blocks: 0, g2Data: 0, alignment: [6, 18] },
-  { version: 3, ecPerBlock: 26, g1Blocks: 1, g1Data: 44, g2Blocks: 0, g2Data: 0, alignment: [6, 22] },
-  { version: 4, ecPerBlock: 18, g1Blocks: 2, g1Data: 32, g2Blocks: 0, g2Data: 0, alignment: [6, 26] },
-  { version: 5, ecPerBlock: 24, g1Blocks: 2, g1Data: 43, g2Blocks: 0, g2Data: 0, alignment: [6, 30] },
-  { version: 6, ecPerBlock: 16, g1Blocks: 4, g1Data: 27, g2Blocks: 0, g2Data: 0, alignment: [6, 34] },
-  { version: 7, ecPerBlock: 18, g1Blocks: 4, g1Data: 31, g2Blocks: 0, g2Data: 0, alignment: [6, 22, 38] },
-  { version: 8, ecPerBlock: 22, g1Blocks: 2, g1Data: 38, g2Blocks: 2, g2Data: 39, alignment: [6, 24, 42] },
-  { version: 9, ecPerBlock: 22, g1Blocks: 3, g1Data: 36, g2Blocks: 2, g2Data: 37, alignment: [6, 26, 46] },
-  { version: 10, ecPerBlock: 26, g1Blocks: 4, g1Data: 43, g2Blocks: 1, g2Data: 44, alignment: [6, 28, 50] },
-  { version: 11, ecPerBlock: 30, g1Blocks: 1, g1Data: 50, g2Blocks: 4, g2Data: 51, alignment: [6, 30, 54] },
-  { version: 12, ecPerBlock: 22, g1Blocks: 6, g1Data: 36, g2Blocks: 2, g2Data: 37, alignment: [6, 32, 58] },
-  { version: 13, ecPerBlock: 22, g1Blocks: 8, g1Data: 37, g2Blocks: 1, g2Data: 38, alignment: [6, 34, 62] },
-  { version: 14, ecPerBlock: 24, g1Blocks: 4, g1Data: 40, g2Blocks: 5, g2Data: 41, alignment: [6, 26, 46, 66] },
+  {
+    version: 2,
+    ecPerBlock: 16,
+    g1Blocks: 1,
+    g1Data: 28,
+    g2Blocks: 0,
+    g2Data: 0,
+    alignment: [6, 18],
+  },
+  {
+    version: 3,
+    ecPerBlock: 26,
+    g1Blocks: 1,
+    g1Data: 44,
+    g2Blocks: 0,
+    g2Data: 0,
+    alignment: [6, 22],
+  },
+  {
+    version: 4,
+    ecPerBlock: 18,
+    g1Blocks: 2,
+    g1Data: 32,
+    g2Blocks: 0,
+    g2Data: 0,
+    alignment: [6, 26],
+  },
+  {
+    version: 5,
+    ecPerBlock: 24,
+    g1Blocks: 2,
+    g1Data: 43,
+    g2Blocks: 0,
+    g2Data: 0,
+    alignment: [6, 30],
+  },
+  {
+    version: 6,
+    ecPerBlock: 16,
+    g1Blocks: 4,
+    g1Data: 27,
+    g2Blocks: 0,
+    g2Data: 0,
+    alignment: [6, 34],
+  },
+  {
+    version: 7,
+    ecPerBlock: 18,
+    g1Blocks: 4,
+    g1Data: 31,
+    g2Blocks: 0,
+    g2Data: 0,
+    alignment: [6, 22, 38],
+  },
+  {
+    version: 8,
+    ecPerBlock: 22,
+    g1Blocks: 2,
+    g1Data: 38,
+    g2Blocks: 2,
+    g2Data: 39,
+    alignment: [6, 24, 42],
+  },
+  {
+    version: 9,
+    ecPerBlock: 22,
+    g1Blocks: 3,
+    g1Data: 36,
+    g2Blocks: 2,
+    g2Data: 37,
+    alignment: [6, 26, 46],
+  },
+  {
+    version: 10,
+    ecPerBlock: 26,
+    g1Blocks: 4,
+    g1Data: 43,
+    g2Blocks: 1,
+    g2Data: 44,
+    alignment: [6, 28, 50],
+  },
+  {
+    version: 11,
+    ecPerBlock: 30,
+    g1Blocks: 1,
+    g1Data: 50,
+    g2Blocks: 4,
+    g2Data: 51,
+    alignment: [6, 30, 54],
+  },
+  {
+    version: 12,
+    ecPerBlock: 22,
+    g1Blocks: 6,
+    g1Data: 36,
+    g2Blocks: 2,
+    g2Data: 37,
+    alignment: [6, 32, 58],
+  },
+  {
+    version: 13,
+    ecPerBlock: 22,
+    g1Blocks: 8,
+    g1Data: 37,
+    g2Blocks: 1,
+    g2Data: 38,
+    alignment: [6, 34, 62],
+  },
+  {
+    version: 14,
+    ecPerBlock: 24,
+    g1Blocks: 4,
+    g1Data: 40,
+    g2Blocks: 5,
+    g2Data: 41,
+    alignment: [6, 26, 46, 66],
+  },
 ];
 
 export interface QrMatrix {
@@ -249,11 +353,7 @@ function drawAlignmentPattern(
   }
 }
 
-function drawFormatBits(
-  modules: boolean[][],
-  isFunction: boolean[][],
-  mask: number,
-): void {
+function drawFormatBits(modules: boolean[][], isFunction: boolean[][], mask: number): void {
   // Error Correction Level M format indicator bits = 00
   const data = (0b00 << 3) | mask;
   let rem = data;
@@ -278,11 +378,7 @@ function drawFormatBits(
   setModule(modules, isFunction, 8, size - 8, true); // Dark module
 }
 
-function drawVersionBits(
-  modules: boolean[][],
-  isFunction: boolean[][],
-  version: number,
-): void {
+function drawVersionBits(modules: boolean[][], isFunction: boolean[][], version: number): void {
   if (version < 7) return;
   let rem = version;
   for (let i = 0; i < 12; i += 1) {

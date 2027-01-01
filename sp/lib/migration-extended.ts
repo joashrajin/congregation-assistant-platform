@@ -60,10 +60,7 @@ function asBoolDefault(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function lookupUidById(
-  participantUidById: Record<string, string>,
-  rawId: unknown,
-): string | null {
+function lookupUidById(participantUidById: Record<string, string>, rawId: unknown): string | null {
   if (rawId === null || rawId === undefined) return null;
   const key = String(rawId);
   if (!Object.hasOwn(participantUidById, key)) return null;
@@ -104,8 +101,7 @@ export function serializeExtendedModulesFromRows(
     if (!r) continue;
     const reportKey = asNullableString(r.reportKey);
     const participantUid =
-      lookupUidById(participantUidById, r.participantId) ??
-      asNullableString(r.participantUid);
+      lookupUidById(participantUidById, r.participantId) ?? asNullableString(r.participantUid);
     const month = asNullableInt(r.month);
     const year = asNullableInt(r.year);
     if (!reportKey || !participantUid || month === null || year === null) continue;

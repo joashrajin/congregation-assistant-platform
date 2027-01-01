@@ -34,12 +34,14 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const rawId = typeof body.id === "string" ? body.id.trim() : "";
   const arrangementUid = rawId !== "" && isValidRequestId(rawId) ? rawId : generateUid("fsm");
   const startTime = typeof body.startTime === "string" ? body.startTime.trim() : "";
-  const locationLabel = typeof body.locationLabel === "string" ? body.locationLabel.trim().slice(0, 160) : "";
+  const locationLabel =
+    typeof body.locationLabel === "string" ? body.locationLabel.trim().slice(0, 160) : "";
   if (!isValidTimeHHMM(startTime) || locationLabel === "") {
     return mobileError(400, "invalid_request", "startTime (HH:MM) and locationLabel are required.");
   }
   const groupLabel =
-    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== ""
+      ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : "Congregation";
   const weekday = typeof body.weekday === "number" ? Math.floor(body.weekday) : 6;
   if (weekday < 1 || weekday > 7) {
@@ -51,7 +53,8 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const meetingType = parseMeetingType(typeRaw);
   const locationNotes =
-    (typeof body.locationNotes === "string" ? body.locationNotes.trim() : "") !== "" ? (typeof body.locationNotes === "string" ? body.locationNotes.trim() : "").slice(0, 500)
+    (typeof body.locationNotes === "string" ? body.locationNotes.trim() : "") !== ""
+      ? (typeof body.locationNotes === "string" ? body.locationNotes.trim() : "").slice(0, 500)
       : undefined;
   const zoomUrlRaw = typeof body.zoomUrl === "string" ? body.zoomUrl.trim() : "";
   const zoomUrl = sanitizeHttpsUrl(zoomUrlRaw) ?? undefined;

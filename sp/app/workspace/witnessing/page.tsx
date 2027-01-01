@@ -98,7 +98,13 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
           <div className="field-grid">
             <div className="field">
               <label htmlFor="shiftStartTime">Start time</label>
-              <input id="shiftStartTime" name="startTime" type="time" required defaultValue="09:00" />
+              <input
+                id="shiftStartTime"
+                name="startTime"
+                type="time"
+                required
+                defaultValue="09:00"
+              />
             </div>
             <div className="field">
               <label htmlFor="shiftEndTime">End time</label>
@@ -176,11 +182,7 @@ export default async function WorkspaceWitnessingPage({ db }: PageProps) {
                             <span>{label}</span>
                             <form action={cancelWitnessingBooking}>
                               <input type="hidden" name="shiftUid" value={shift.shiftUid} />
-                              <input
-                                type="hidden"
-                                name="participantUid"
-                                value={participantUid}
-                              />
+                              <input type="hidden" name="participantUid" value={participantUid} />
                               <button type="submit" className="btn btn-secondary">
                                 Cancel booking
                               </button>

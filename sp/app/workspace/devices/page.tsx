@@ -15,7 +15,8 @@ export const access = "admin";
 
 export const metadata = {
   title: "Mobile devices",
-  description: "Pair existing Android and iPhone/iPad Congregation Assistant apps over /clm-mobile/v1.",
+  description:
+    "Pair existing Android and iPhone/iPad Congregation Assistant apps over /clm-mobile/v1.",
   robots: { index: false, follow: false },
 };
 
@@ -47,6 +48,8 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
 
       <section className="section">
         <h2>Server address</h2>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable mono-box must be keyboard focusable */}
+        {/* biome-ignore lint/a11y/useSemanticElements: mono-box uses region role for scrollable accessible name */}
         <div className="mono-box" tabIndex={0} role="region" aria-label="Mobile API server address">
           {mobileServerUrl}
         </div>
@@ -80,15 +83,36 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
           <details className="qr-details">
             <summary>Manual setup details (code &amp; JSON payload)</summary>
             <p className="eyebrow-note">Server address:</p>
-            <div className="mono-box" tabIndex={0} role="region" aria-label="Pairing server address">
+            {/* biome-ignore lint/a11y/useSemanticElements: mono-box uses region role for scrollable accessible name */}
+            <div
+              className="mono-box"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable mono-box must be keyboard focusable
+              tabIndex={0}
+              role="region"
+              aria-label="Pairing server address"
+            >
               {pairState.result.serverUrl}
             </div>
             <p className="eyebrow-note">43-character pairing code:</p>
-            <div className="mono-box" tabIndex={0} role="region" aria-label="43-character pairing code">
+            {/* biome-ignore lint/a11y/useSemanticElements: mono-box uses region role for scrollable accessible name */}
+            <div
+              className="mono-box"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable mono-box must be keyboard focusable
+              tabIndex={0}
+              role="region"
+              aria-label="43-character pairing code"
+            >
               {pairState.result.pairingCode}
             </div>
             <p className="eyebrow-note">QR payload JSON (contract v2):</p>
-            <div className="mono-box" tabIndex={0} role="region" aria-label="QR payload JSON (contract v2)">
+            {/* biome-ignore lint/a11y/useSemanticElements: mono-box uses region role for scrollable accessible name */}
+            <div
+              className="mono-box"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable mono-box must be keyboard focusable
+              tabIndex={0}
+              role="region"
+              aria-label="QR payload JSON (contract v2)"
+            >
               {pairState.result.qrPayload}
             </div>
           </details>
@@ -192,8 +216,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
                 <p className="eyebrow-note">
                   {lookupParticipantDisplayName(participantsById, d.participantId) ??
                     `Participant #${d.participantId}`}{" "}
-                  · app{" "}
-                  {d.appVersion}
+                  · app {d.appVersion}
                   {d.lastSeenAt ? ` · last seen ${d.lastSeenAt}` : ""}
                 </p>
                 <form action={revokeMobileDevice}>

@@ -122,7 +122,10 @@ vi.mock("spacepress/app", () => ({
     formStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
 }));
 
-type ActionFn = (ctx: { db: MockDb; user: { id: number; name: string } | null }, input: unknown) => Promise<unknown>;
+type ActionFn = (
+  ctx: { db: MockDb; user: { id: number; name: string } | null },
+  input: unknown,
+) => Promise<unknown>;
 
 interface CareActionsModule {
   createWitnessingShift: ActionFn;
@@ -348,10 +351,7 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
       JSON.stringify(["part_bob_5678"]),
     );
 
-    await actions.deleteWitnessingShift(
-      { db, user: ADMIN_USER },
-      { shiftUid: created.shiftUid },
-    );
+    await actions.deleteWitnessingShift({ db, user: ADMIN_USER }, { shiftUid: created.shiftUid });
     expect(db.system.public_witnessing_shifts.rows).toHaveLength(0);
 
     const summaries = db.system.audit_events.rows.map((r) => String(r.summary)).join(" ");

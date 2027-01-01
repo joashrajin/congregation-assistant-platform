@@ -1,5 +1,8 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { isValidBridgeDate, type BridgeAssignmentStatus } from "../../../../../../../lib/hall-bridge";
+import {
+  isValidBridgeDate,
+  type BridgeAssignmentStatus,
+} from "../../../../../../../lib/hall-bridge";
 import {
   bridgeError,
   bridgeJson,
@@ -27,8 +30,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     typeof body.volunteerCount === "number" && body.volunteerCount >= 0
       ? Math.floor(body.volunteerCount)
       : null;
-  const repairNotes =
-    typeof body.repairNotes === "string" ? body.repairNotes.slice(0, 4000) : "";
+  const repairNotes = typeof body.repairNotes === "string" ? body.repairNotes.slice(0, 4000) : "";
 
   if (!isValidBridgeDate(completedDate)) {
     return bridgeError(400, "invalid_request", "completedDate (YYYY-MM-DD) is required.");

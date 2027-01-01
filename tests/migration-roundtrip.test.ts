@@ -28,7 +28,9 @@ function makeDb(seed: Record<string, Row[]>): SystemDb {
 describe("bi-directional clm-migration-v1 export & round-trip", () => {
   it("exports active devices only, records extended module counts, and round-trips through encrypt/decrypt", async () => {
     const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-    const spkiB64 = (publicKey.export({ type: "spki", format: "der" }) as Buffer).toString("base64");
+    const spkiB64 = (publicKey.export({ type: "spki", format: "der" }) as Buffer).toString(
+      "base64",
+    );
     const db = makeDb({
       workspace_settings: [
         {
@@ -46,8 +48,24 @@ describe("bi-directional clm-migration-v1 export & round-trip", () => {
         },
       ],
       participants: [
-        { id: 1, participantUid: "part_coord_1", displayName: "Alex Example", groupLabel: "Group 1", roleKind: "coordinator", active: true, privacyNoticeRevisionAck: 1 },
-        { id: 2, participantUid: "part_pub_002", displayName: "Sam Example", groupLabel: "Group 1", roleKind: "publisher", active: true, privacyNoticeRevisionAck: 0 },
+        {
+          id: 1,
+          participantUid: "part_coord_1",
+          displayName: "Alex Example",
+          groupLabel: "Group 1",
+          roleKind: "coordinator",
+          active: true,
+          privacyNoticeRevisionAck: 1,
+        },
+        {
+          id: 2,
+          participantUid: "part_pub_002",
+          displayName: "Sam Example",
+          groupLabel: "Group 1",
+          roleKind: "publisher",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
       ],
       meeting_weeks: [
         {

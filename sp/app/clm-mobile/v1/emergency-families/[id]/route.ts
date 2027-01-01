@@ -24,16 +24,16 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
   if (!canManageEmergency(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Emergency records are restricted to authorized coordinators.");
+    return mobileError(
+      403,
+      "forbidden",
+      "Emergency records are restricted to authorized coordinators.",
+    );
   }
   const rows = await db.system.emergency_families.list({ where: { familyUid: id }, limit: 1 });
   const fam = rows[0];
   if (!fam) return mobileError(404, "not_found", "Household not found.");
-  const dec = decryptProtectedText(
-    EMERGENCY_RECORD_PURPOSE,
-    fam.familyUid,
-    fam.recordEncrypted,
-  );
+  const dec = decryptProtectedText(EMERGENCY_RECORD_PURPOSE, fam.familyUid, fam.recordEncrypted);
   if (!dec.ok) {
     return mobileError(
       503,
@@ -69,7 +69,11 @@ export async function PATCH(request: RouteRequest, { db }: RouteCtx): Promise<Ro
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
   if (!canManageEmergency(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Emergency records are restricted to authorized coordinators.");
+    return mobileError(
+      403,
+      "forbidden",
+      "Emergency records are restricted to authorized coordinators.",
+    );
   }
   const rows = await db.system.emergency_families.list({ where: { familyUid: id }, limit: 1 });
   const fam = rows[0];
@@ -77,10 +81,12 @@ export async function PATCH(request: RouteRequest, { db }: RouteCtx): Promise<Ro
   const body = parseJsonObject(request.body);
   if (!body) return mobileError(400, "invalid_request", "Request body must be a JSON object.");
   const householdName =
-    (typeof body.name === "string" ? body.name.trim() : "") !== "" ? (typeof body.name === "string" ? body.name.trim() : "").slice(0, 160)
+    (typeof body.name === "string" ? body.name.trim() : "") !== ""
+      ? (typeof body.name === "string" ? body.name.trim() : "").slice(0, 160)
       : fam.householdName;
   const groupLabel =
-    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== ""
+      ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : fam.groupLabel;
   await db.system.emergency_families.update(fam.id, {
     householdName,

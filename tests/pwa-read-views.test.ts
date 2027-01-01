@@ -131,7 +131,11 @@ class FakeElement {
   closest(selector: string): FakeElement | null {
     let cur: FakeElement | null = this;
     while (cur) {
-      if (selector === "button[data-tab]" && cur.tagName === "BUTTON" && cur.getAttribute("data-tab")) {
+      if (
+        selector === "button[data-tab]" &&
+        cur.tagName === "BUTTON" &&
+        cur.getAttribute("data-tab")
+      ) {
         return cur;
       }
       cur = cur.parentNode;
@@ -170,7 +174,10 @@ interface DeferredResponse {
   reject: (err: Error) => void;
 }
 
-function makeResponse(status: number, payload: unknown): {
+function makeResponse(
+  status: number,
+  payload: unknown,
+): {
   ok: boolean;
   status: number;
   json: () => Promise<unknown>;
@@ -223,7 +230,15 @@ async function flushAsync(turns = 12): Promise<void> {
 
 interface SandboxOptions {
   paired?: boolean;
-  fetchImpl: (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+  fetchImpl: (
+    url: string,
+    init?: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      signal?: AbortSignal;
+    },
+  ) => Promise<{
     ok: boolean;
     status: number;
     json: () => Promise<unknown>;
@@ -319,7 +334,12 @@ function createSandbox(js: string, options: SandboxOptions) {
 
   const fakeFetch = async (
     url: string,
-    init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+    init?: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      signal?: AbortSignal;
+    },
   ) => {
     lastFetchUrl = url;
     fetchCalls.push({ url, method: init?.method ?? "GET", signal: init?.signal });
@@ -425,7 +445,7 @@ describe("Companion PWA read-only parity views", () => {
 
   it("fetches /clm-mobile/v1/messages?board=1 with canonical sorted query signing and renders title/isPinned safely", async () => {
     const js = String(asPlain(await getClientJs()).body ?? "");
-    const xssTitle = '<img src=x onerror=alert(1)>';
+    const xssTitle = "<img src=x onerror=alert(1)>";
     const xssBody = '<script>alert("xss")</script> Elders note';
 
     const app = createSandbox(js, {
@@ -671,7 +691,13 @@ describe("Companion PWA read-only parity views", () => {
     hallDeferred!.resolve(
       makeResponse(200, {
         thisWeek: "2026-12-07",
-        weeks: [{ weekStart: "2026-12-07", cleaning: { label: "Group A" }, gardening: { label: "Group B" } }],
+        weeks: [
+          {
+            weekStart: "2026-12-07",
+            cleaning: { label: "Group A" },
+            gardening: { label: "Group B" },
+          },
+        ],
       }),
     );
     await flushAsync();

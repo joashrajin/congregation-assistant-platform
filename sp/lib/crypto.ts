@@ -77,8 +77,7 @@ export function decodeKeyMaterial(raw: string | undefined): Buffer | null {
 export function readConfiguredKeys(): ConfiguredKeys {
   const dataKey = decodeKeyMaterial(process.env.CLM_DATA_KEY);
   const tokenKey = decodeKeyMaterial(process.env.CLM_TOKEN_KEY);
-  const keysDistinct =
-    dataKey !== null && tokenKey !== null && !timingSafeEqual(dataKey, tokenKey);
+  const keysDistinct = dataKey !== null && tokenKey !== null && !timingSafeEqual(dataKey, tokenKey);
   return { dataKey, tokenKey, keysDistinct };
 }
 
@@ -159,7 +158,13 @@ export function decryptEnvelope(
   const ivB64 = parts[2] ?? "";
   const tagB64 = parts[3] ?? "";
   const ctB64 = parts[4] ?? "";
-  if (keyId === "" || ivB64 === "" || tagB64 === "" || ctB64 === "" || !KEY_ID_PATTERN.test(keyId)) {
+  if (
+    keyId === "" ||
+    ivB64 === "" ||
+    tagB64 === "" ||
+    ctB64 === "" ||
+    !KEY_ID_PATTERN.test(keyId)
+  ) {
     throw new Error("crypto_envelope_invalid: Invalid key identifier.");
   }
   const masterKey = resolveConfiguredKey("data", masterKeyOverride);

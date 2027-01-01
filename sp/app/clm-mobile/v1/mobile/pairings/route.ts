@@ -44,7 +44,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const caller = auth.device;
 
   const [grantRows, participantRows] = await Promise.all([
-    db.system.mobile_pairing_grants.list({ orderBy: { createdAt: "desc" }, limit: MAX_PAIRING_LIST_LIMIT }),
+    db.system.mobile_pairing_grants.list({
+      orderBy: { createdAt: "desc" },
+      limit: MAX_PAIRING_LIST_LIMIT,
+    }),
     db.system.participants.list({ limit: 500 }),
   ]);
 
@@ -100,8 +103,12 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
   const clientType: "android" | "web" = clientRaw;
 
-  const hasParticipantId = Object.hasOwn(body, "participantId") && body.participantId !== null && body.participantId !== "";
-  const hasWpUserId = Object.hasOwn(body, "wpUserId") && body.wpUserId !== null && body.wpUserId !== "";
+  const hasParticipantId =
+    Object.hasOwn(body, "participantId") &&
+    body.participantId !== null &&
+    body.participantId !== "";
+  const hasWpUserId =
+    Object.hasOwn(body, "wpUserId") && body.wpUserId !== null && body.wpUserId !== "";
   const callerIsCoord = isCoordinatorRole(caller.participantRoleKind);
 
   let target: ParticipantRowLike | null = null;
@@ -109,7 +116,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   if (modeRaw === "auto") {
     if (hasParticipantId === hasWpUserId) {
-      return mobileError(400, "invalid_request", "Provide exactly one of participantId or wpUserId.");
+      return mobileError(
+        400,
+        "invalid_request",
+        "Provide exactly one of participantId or wpUserId.",
+      );
     }
     if (hasWpUserId) {
       const wpUserIdValue = typeof body.wpUserId === "number" ? body.wpUserId : 0;
@@ -175,7 +186,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     if (!target || !target.active) {
       return mobileError(404, "not_found", "Selected person was not found or is inactive.");
     }
-    if (isAdminRoleKind(target.roleKind) && target.id !== caller.participantRowId && !callerIsCoord) {
+    if (
+      isAdminRoleKind(target.roleKind) &&
+      target.id !== caller.participantRowId &&
+      !callerIsCoord
+    ) {
       return mobileError(
         403,
         "connect_administrator_forbidden",

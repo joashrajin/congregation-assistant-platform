@@ -1,9 +1,6 @@
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
-import {
-  applyMigrationBundle,
-  previewMigrationBundle,
-} from "../../../workspace-actions";
+import { applyMigrationBundle, previewMigrationBundle } from "../../../workspace-actions";
 
 export const access = "admin";
 
@@ -67,7 +64,8 @@ export default function WorkspaceImportPage(_props: PageProps) {
             <div className="stat-card">
               <span className="stat-label">People</span>
               <span className="stat-value">
-                +{previewState.result.participantsToCreate} / ~{previewState.result.participantsToUpdate}
+                +{previewState.result.participantsToCreate} / ~
+                {previewState.result.participantsToUpdate}
               </span>
             </div>
             <div className="stat-card">
@@ -100,8 +98,8 @@ export default function WorkspaceImportPage(_props: PageProps) {
             <div className="notice notice-warn">
               <p>
                 {previewState.result.devicesSkippedRevoked} previously revoked device(s) in this
-                backup will be skipped and remain disconnected. Issue a new pairing code if you
-                want to reconnect a revoked phone.
+                backup will be skipped and remain disconnected. Issue a new pairing code if you want
+                to reconnect a revoked phone.
               </p>
             </div>
           )}
@@ -119,14 +117,15 @@ export default function WorkspaceImportPage(_props: PageProps) {
           )}
           {previewState.result.extendedCounts && (
             <p className="eyebrow-note">
-              Extended modules included: reports ({previewState.result.extendedCounts.fieldServiceReports}),{" "}
-              attendance ({previewState.result.extendedCounts.meetingAttendance}),{" "}
-              notices ({previewState.result.extendedCounts.notices}),{" "}
-              events ({previewState.result.extendedCounts.specialEvents}),{" "}
-              public talks ({previewState.result.extendedCounts.publicTalks}),{" "}
-              territories ({previewState.result.extendedCounts.territories}),{" "}
-              field service ({previewState.result.extendedCounts.fieldServiceArrangements}),{" "}
-              group visits ({previewState.result.extendedCounts.groupVisits}).
+              Extended modules included: reports (
+              {previewState.result.extendedCounts.fieldServiceReports}), attendance (
+              {previewState.result.extendedCounts.meetingAttendance}), notices (
+              {previewState.result.extendedCounts.notices}), events (
+              {previewState.result.extendedCounts.specialEvents}), public talks (
+              {previewState.result.extendedCounts.publicTalks}), territories (
+              {previewState.result.extendedCounts.territories}), field service (
+              {previewState.result.extendedCounts.fieldServiceArrangements}), group visits (
+              {previewState.result.extendedCounts.groupVisits}).
             </p>
           )}
         </section>
@@ -149,7 +148,8 @@ export default function WorkspaceImportPage(_props: PageProps) {
           </p>
           {applyState.result.extendedApplied && (
             <p className="eyebrow-note">
-              Extended modules imported — Reports: +{applyState.result.extendedApplied.fieldServiceReports.created}/~
+              Extended modules imported — Reports: +
+              {applyState.result.extendedApplied.fieldServiceReports.created}/~
               {applyState.result.extendedApplied.fieldServiceReports.updated} · Attendance: +
               {applyState.result.extendedApplied.meetingAttendance.created}/~
               {applyState.result.extendedApplied.meetingAttendance.updated} · Notices: +
@@ -246,13 +246,7 @@ export default function WorkspaceImportPage(_props: PageProps) {
             />
           </div>
           <div className="checkbox-row">
-            <input
-              id="confirmImport"
-              name="confirmImport"
-              type="checkbox"
-              value="on"
-              required
-            />
+            <input id="confirmImport" name="confirmImport" type="checkbox" value="on" required />
             <label htmlFor="confirmImport">
               I reviewed the dry-run summary and confirm I want to upsert these congregation records
               and paired device bindings into this workspace.

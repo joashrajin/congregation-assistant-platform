@@ -16,7 +16,8 @@ export const access = "admin";
 
 export const metadata = {
   title: "Shared Kingdom Hall",
-  description: "Link congregations sharing a Kingdom Hall for cleaning rotas and maintenance task cards.",
+  description:
+    "Link congregations sharing a Kingdom Hall for cleaning rotas and maintenance task cards.",
   robots: { index: false, follow: false },
 };
 
@@ -138,9 +139,9 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
     <>
       <h1>Shared Kingdom Hall</h1>
       <p className="lead">
-        Link congregations that share this Kingdom Hall using{" "}
-        <code>clm-hall-bridge/v1</code>. Cleaning rotas and maintenance task cards sync with zero
-        publisher PII — group rosters and helper lists stay strictly local.
+        Link congregations that share this Kingdom Hall using <code>clm-hall-bridge/v1</code>.
+        Cleaning rotas and maintenance task cards sync with zero publisher PII — group rosters and
+        helper lists stay strictly local.
       </p>
 
       <WorkspaceSubnav active="hall" />
@@ -192,16 +193,13 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
             after you leave this page.
           </p>
           <p>
-            <strong>Link:</strong>{" "}
-            <code>{rotaCreateResult.rotaUrl ?? ""}</code>
+            <strong>Link:</strong> <code>{rotaCreateResult.rotaUrl ?? ""}</code>
           </p>
           <p>
-            <strong>One-time key:</strong>{" "}
-            <code>{rotaCreateResult.key ?? ""}</code>
+            <strong>One-time key:</strong> <code>{rotaCreateResult.key ?? ""}</code>
           </p>
           <p>
-            <strong>API endpoint:</strong>{" "}
-            <code>{rotaCreateResult.endpointUrl ?? ""}</code>
+            <strong>API endpoint:</strong> <code>{rotaCreateResult.endpointUrl ?? ""}</code>
           </p>
         </section>
       )}
@@ -210,8 +208,8 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         <div className="notice notice-ok" role="status">
           <p>
             Joined <strong>{joinResult.hallName ?? ""}</strong> (host:{" "}
-            <code>{joinResult.hostPeerId ?? ""}</code>). Tap <strong>Sync now</strong> below to
-            pull the rota and shared cards.
+            <code>{joinResult.hostPeerId ?? ""}</code>). Tap <strong>Sync now</strong> below to pull
+            the rota and shared cards.
           </p>
         </div>
       )}
@@ -219,8 +217,8 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       {syncResult && (
         <div className="notice notice-ok" role="status">
           <p>
-            Synced with <code>{syncResult?.hostPeerId ?? ""}</code>:{" "}
-            {syncResult?.applied ?? 0} updated, {syncResult?.skipped ?? 0} unchanged.
+            Synced with <code>{syncResult?.hostPeerId ?? ""}</code>: {syncResult?.applied ?? 0}{" "}
+            updated, {syncResult?.skipped ?? 0} unchanged.
           </p>
         </div>
       )}
@@ -238,8 +236,8 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
         <section className="card card-highlight" role="status">
           <h3>One-time pairing code created</h3>
           <p className="eyebrow-note">
-            Expires {pairingResult.expiresAt}. Share this once with the partner
-            congregation&apos;s Coordinator — it cannot be retrieved again after leaving this page.
+            Expires {pairingResult.expiresAt}. Share this once with the partner congregation&apos;s
+            Coordinator — it cannot be retrieved again after leaving this page.
           </p>
           <p>
             <strong>Bridge endpoint:</strong> <code>{pairingResult.baseUrl}</code>

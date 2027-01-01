@@ -31,11 +31,14 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     const t = talks[i];
     if (!t || !t.isDraft) continue;
     const m = t.talkDate.slice(0, 7);
-    const prev = Object.hasOwn(waitingByMonth, m) ? waitingByMonth[m] ?? 0 : 0;
+    const prev = Object.hasOwn(waitingByMonth, m) ? (waitingByMonth[m] ?? 0) : 0;
     waitingByMonth[m] = prev + 1;
   }
 
-  const pubByKey: Record<string, { published: boolean; publishedAt: string | null; stateToken: string }> = {};
+  const pubByKey: Record<
+    string,
+    { published: boolean; publishedAt: string | null; stateToken: string }
+  > = {};
   for (let i = 0; i < pubRows.length; i += 1) {
     const r = pubRows[i];
     if (!r) continue;

@@ -9,14 +9,21 @@
     "wp:build": "spacepress build",
     "sf:check": "sf check --api-url https://api.spacefast.com",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "biome lint .",
+    "lint:fix": "biome lint --write .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "prepare": "lefthook install"
   },
   "dependencies": {
     "spacepress": "^1.0.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@types/node": "^26.6.12",
     "jsqr": "^1.4.0",
+    "lefthook": "^2.3.3",
     "spacefast": "^0.19.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"

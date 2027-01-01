@@ -57,9 +57,7 @@ function renderToHtml(node: unknown): string {
   return `<${tag}${attrs.length > 0 ? ` ${attrs.join(" ")}` : ""}>${inner}</${tag}>`;
 }
 
-async function loadWorkspaceSubnav(): Promise<
-  (props: { active: string }) => unknown
-> {
+async function loadWorkspaceSubnav(): Promise<(props: { active: string }) => unknown> {
   const fullPath = resolve(process.cwd(), "sp/components/WorkspaceSubnav.tsx");
   const source = readFileSync(fullPath, "utf8");
   const transformed = await transformWithOxc(source, fullPath, {
@@ -73,12 +71,7 @@ async function loadWorkspaceSubnav(): Promise<
   const Link = (props: Record<string, unknown>) =>
     h("a", { href: props.href, className: props.className }, props.children);
 
-  const factory = new Function(
-    "__h",
-    "__Fragment",
-    "Link",
-    `${body}\nreturn WorkspaceSubnav;`,
-  );
+  const factory = new Function("__h", "__Fragment", "Link", `${body}\nreturn WorkspaceSubnav;`);
 
   return factory(h, FRAGMENT, Link) as (props: { active: string }) => unknown;
 }

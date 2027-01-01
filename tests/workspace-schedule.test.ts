@@ -2,10 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  indexParticipantsById,
-  lookupParticipantDisplayName,
-} from "../sp/lib/participant-lookup";
+import { indexParticipantsById, lookupParticipantDisplayName } from "../sp/lib/participant-lookup";
 
 interface VNode {
   type: string | symbol | ((props: Record<string, unknown>) => unknown);
@@ -125,7 +122,10 @@ async function loadSchedulePageModule(): Promise<SchedulePageModule> {
   const body = transformed.code
     .replace(/^\s*import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
     .replace(/export\s+const\s+/g, "const ")
-    .replace(/export\s+default\s+async\s+function\s+WorkspaceSchedulePage/, "async function WorkspaceSchedulePage");
+    .replace(
+      /export\s+default\s+async\s+function\s+WorkspaceSchedulePage/,
+      "async function WorkspaceSchedulePage",
+    );
 
   const factory = new Function(
     "__h",
@@ -256,14 +256,71 @@ describe("WorkspaceSchedulePage SSR", () => {
 
   it("defaults to the first week on or after today and queries only its parts", async () => {
     const weeks: MockWeek[] = [
-      { id: 1, weekUid: "w1", weekDate: "JUNE 1", bibleReading: "Genesis 1", meetingDate: "2026-06-03", weekendDate: "2026-06-07" },
-      { id: 2, weekUid: "w2", weekDate: "JUNE 15", bibleReading: "Genesis 2", meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
-      { id: 3, weekUid: "w3", weekDate: "JUNE 22", bibleReading: "Genesis 3", meetingDate: "2026-06-24", weekendDate: "2026-06-28" },
+      {
+        id: 1,
+        weekUid: "w1",
+        weekDate: "JUNE 1",
+        bibleReading: "Genesis 1",
+        meetingDate: "2026-06-03",
+        weekendDate: "2026-06-07",
+      },
+      {
+        id: 2,
+        weekUid: "w2",
+        weekDate: "JUNE 15",
+        bibleReading: "Genesis 2",
+        meetingDate: "2026-06-15",
+        weekendDate: "2026-06-21",
+      },
+      {
+        id: 3,
+        weekUid: "w3",
+        weekDate: "JUNE 22",
+        bibleReading: "Genesis 3",
+        meetingDate: "2026-06-24",
+        weekendDate: "2026-06-28",
+      },
     ];
     const parts: MockPart[] = [
-      { id: 10, partUid: "p10", weekId: 1, section: "treasures", partNumber: 1, title: "Past Part", duration: 10, partType: "talk", requiresAssistant: false, assignedParticipantId: null, assistantParticipantId: null },
-      { id: 20, partUid: "p20", weekId: 2, section: "treasures", partNumber: 1, title: "Current Week Part", duration: 10, partType: "talk", requiresAssistant: false, assignedParticipantId: 1, assistantParticipantId: null },
-      { id: 30, partUid: "p30", weekId: 3, section: "treasures", partNumber: 1, title: "Future Part", duration: 10, partType: "talk", requiresAssistant: false, assignedParticipantId: null, assistantParticipantId: null },
+      {
+        id: 10,
+        partUid: "p10",
+        weekId: 1,
+        section: "treasures",
+        partNumber: 1,
+        title: "Past Part",
+        duration: 10,
+        partType: "talk",
+        requiresAssistant: false,
+        assignedParticipantId: null,
+        assistantParticipantId: null,
+      },
+      {
+        id: 20,
+        partUid: "p20",
+        weekId: 2,
+        section: "treasures",
+        partNumber: 1,
+        title: "Current Week Part",
+        duration: 10,
+        partType: "talk",
+        requiresAssistant: false,
+        assignedParticipantId: 1,
+        assistantParticipantId: null,
+      },
+      {
+        id: 30,
+        partUid: "p30",
+        weekId: 3,
+        section: "treasures",
+        partNumber: 1,
+        title: "Future Part",
+        duration: 10,
+        partType: "talk",
+        requiresAssistant: false,
+        assignedParticipantId: null,
+        assistantParticipantId: null,
+      },
     ];
     const participants: MockParticipant[] = [{ id: 1, displayName: "Alex Rivera", active: true }];
     const { db, partsListCalls } = createMockDb({ weeks, parts, participants });
@@ -288,8 +345,22 @@ describe("WorkspaceSchedulePage SSR", () => {
 
   it("falls back to the last week when all weeks are in the past", async () => {
     const weeks: MockWeek[] = [
-      { id: 1, weekUid: "w1", weekDate: "MAY 4", bibleReading: null, meetingDate: "2026-05-06", weekendDate: "2026-05-10" },
-      { id: 2, weekUid: "w2", weekDate: "MAY 11", bibleReading: null, meetingDate: "2026-05-13", weekendDate: "2026-05-17" },
+      {
+        id: 1,
+        weekUid: "w1",
+        weekDate: "MAY 4",
+        bibleReading: null,
+        meetingDate: "2026-05-06",
+        weekendDate: "2026-05-10",
+      },
+      {
+        id: 2,
+        weekUid: "w2",
+        weekDate: "MAY 11",
+        bibleReading: null,
+        meetingDate: "2026-05-13",
+        weekendDate: "2026-05-17",
+      },
     ];
     const { db, partsListCalls } = createMockDb({ weeks, parts: [], participants: [] });
 
@@ -311,8 +382,22 @@ describe("WorkspaceSchedulePage SSR", () => {
       values: {},
     });
     const weeks: MockWeek[] = [
-      { id: 2, weekUid: "w2", weekDate: "JUNE 15", bibleReading: null, meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
-      { id: 3, weekUid: "w3", weekDate: "JUNE 22", bibleReading: null, meetingDate: "2026-06-24", weekendDate: "2026-06-28" },
+      {
+        id: 2,
+        weekUid: "w2",
+        weekDate: "JUNE 15",
+        bibleReading: null,
+        meetingDate: "2026-06-15",
+        weekendDate: "2026-06-21",
+      },
+      {
+        id: 3,
+        weekUid: "w3",
+        weekDate: "JUNE 22",
+        bibleReading: null,
+        meetingDate: "2026-06-24",
+        weekendDate: "2026-06-28",
+      },
     ];
     const { db, partsListCalls } = createMockDb({ weeks, parts: [], participants: [] });
 
@@ -328,12 +413,50 @@ describe("WorkspaceSchedulePage SSR", () => {
 
   it("switches to the requested ?week=<id> and ignores invalid or missing search values", async () => {
     const weeks: MockWeek[] = [
-      { id: 1, weekUid: "w1", weekDate: "JUNE 1", bibleReading: null, meetingDate: "2026-06-03", weekendDate: "2026-06-07" },
-      { id: 2, weekUid: "w2", weekDate: "JUNE 15", bibleReading: null, meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
+      {
+        id: 1,
+        weekUid: "w1",
+        weekDate: "JUNE 1",
+        bibleReading: null,
+        meetingDate: "2026-06-03",
+        weekendDate: "2026-06-07",
+      },
+      {
+        id: 2,
+        weekUid: "w2",
+        weekDate: "JUNE 15",
+        bibleReading: null,
+        meetingDate: "2026-06-15",
+        weekendDate: "2026-06-21",
+      },
     ];
     const parts: MockPart[] = [
-      { id: 11, partUid: "p11", weekId: 1, section: "treasures", partNumber: 1, title: "Week 1 Talk", duration: 10, partType: "talk", requiresAssistant: false, assignedParticipantId: null, assistantParticipantId: null },
-      { id: 22, partUid: "p22", weekId: 2, section: "treasures", partNumber: 1, title: "Week 2 Talk", duration: 10, partType: "talk", requiresAssistant: false, assignedParticipantId: null, assistantParticipantId: null },
+      {
+        id: 11,
+        partUid: "p11",
+        weekId: 1,
+        section: "treasures",
+        partNumber: 1,
+        title: "Week 1 Talk",
+        duration: 10,
+        partType: "talk",
+        requiresAssistant: false,
+        assignedParticipantId: null,
+        assistantParticipantId: null,
+      },
+      {
+        id: 22,
+        partUid: "p22",
+        weekId: 2,
+        section: "treasures",
+        partNumber: 1,
+        title: "Week 2 Talk",
+        duration: 10,
+        partType: "talk",
+        requiresAssistant: false,
+        assignedParticipantId: null,
+        assistantParticipantId: null,
+      },
     ];
 
     const valid = createMockDb({ weeks, parts, participants: [] });
@@ -367,7 +490,14 @@ describe("WorkspaceSchedulePage SSR", () => {
 
   it("conditionally renders assistantParticipantId only when required or already assigned", async () => {
     const weeks: MockWeek[] = [
-      { id: 1, weekUid: "w1", weekDate: "JUNE 15", bibleReading: null, meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
+      {
+        id: 1,
+        weekUid: "w1",
+        weekDate: "JUNE 15",
+        bibleReading: null,
+        meetingDate: "2026-06-15",
+        weekendDate: "2026-06-21",
+      },
     ];
     const parts: MockPart[] = [
       {
@@ -442,8 +572,12 @@ describe("WorkspaceSchedulePage SSR", () => {
     let partId = 1;
     const baseDate = Date.UTC(2026, 5, 15);
     for (let w = 1; w <= 30; w += 1) {
-      const meetingDate = new Date(baseDate + (w - 1) * 7 * 86400 * 1000).toISOString().slice(0, 10);
-      const weekendDate = new Date(baseDate + ((w - 1) * 7 + 4) * 86400 * 1000).toISOString().slice(0, 10);
+      const meetingDate = new Date(baseDate + (w - 1) * 7 * 86400 * 1000)
+        .toISOString()
+        .slice(0, 10);
+      const weekendDate = new Date(baseDate + ((w - 1) * 7 + 4) * 86400 * 1000)
+        .toISOString()
+        .slice(0, 10);
       weeks.push({
         id: w,
         weekUid: `week-${w}`,

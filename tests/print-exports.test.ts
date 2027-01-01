@@ -41,9 +41,7 @@ describe("escapeCsvCell", () => {
     expect(escapeCsvCell("Hello, world")).toBe('"Hello, world"');
     expect(escapeCsvCell('Say "hi"')).toBe('"Say ""hi"""');
     expect(escapeCsvCell("line1\nline2")).toBe('"line1\nline2"');
-    expect(escapeCsvCell('=HYPERLINK("http://x","y")')).toBe(
-      `"'=HYPERLINK(""http://x"",""y"")"`,
-    );
+    expect(escapeCsvCell('=HYPERLINK("http://x","y")')).toBe(`"'=HYPERLINK(""http://x"",""y"")"`);
   });
 
   it("handles plain values and nullish values", () => {

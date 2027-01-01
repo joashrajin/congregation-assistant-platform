@@ -8,11 +8,7 @@ import {
   type AttendanceMeetingKind,
 } from "./lib/mobile-attendance";
 import { addDaysIso } from "./lib/mobile-hall-duties";
-import {
-  buildPeriodKey,
-  buildReportKey,
-  hoursToTenths,
-} from "./lib/mobile-field-service";
+import { buildPeriodKey, buildReportKey, hoursToTenths } from "./lib/mobile-field-service";
 import {
   NOTICE_MAX_BODY_CHARS,
   NOTICE_MAX_TITLE_CHARS,
@@ -22,10 +18,7 @@ import {
   parseNoticeAudienceType,
   parseNoticeCategory,
 } from "./lib/mobile-notices";
-import {
-  isValidSpecialEventType,
-  parseSpecialEventType,
-} from "./lib/mobile-special-events";
+import { isValidSpecialEventType, parseSpecialEventType } from "./lib/mobile-special-events";
 
 export interface PostNoticeInput {
   title?: string;
@@ -180,14 +173,16 @@ export const createWorkspaceSpecialEvent = mutation(
     }
 
     const isCo = eventType === "circuit-visit";
-    const cancelsMidweek =
-      isCo
-        ? false
-        : input.cancelsMidweek === "1" || input.cancelsMidweek === "on" || input.cancelsMidweek === "true";
-    const cancelsWeekend =
-      isCo
-        ? false
-        : input.cancelsWeekend === "1" || input.cancelsWeekend === "on" || input.cancelsWeekend === "true";
+    const cancelsMidweek = isCo
+      ? false
+      : input.cancelsMidweek === "1" ||
+        input.cancelsMidweek === "on" ||
+        input.cancelsMidweek === "true";
+    const cancelsWeekend = isCo
+      ? false
+      : input.cancelsWeekend === "1" ||
+        input.cancelsWeekend === "on" ||
+        input.cancelsWeekend === "true";
     const notesTrim = (input.notes ?? "").trim();
     const coNameTrim = (input.circuitOverseerName ?? "").trim();
     const talkTrim = (input.serviceTalkTitle ?? "").trim();
@@ -380,8 +375,10 @@ export const saveWorkspaceMemorial = mutation(
     const partakers = pkRaw !== "" ? Number(pkRaw) : null;
 
     if (
-      (inPersonAttendance !== null && (!Number.isInteger(inPersonAttendance) || inPersonAttendance < 0)) ||
-      (onlineAttendance !== null && (!Number.isInteger(onlineAttendance) || onlineAttendance < 0)) ||
+      (inPersonAttendance !== null &&
+        (!Number.isInteger(inPersonAttendance) || inPersonAttendance < 0)) ||
+      (onlineAttendance !== null &&
+        (!Number.isInteger(onlineAttendance) || onlineAttendance < 0)) ||
       (partakers !== null && (!Number.isInteger(partakers) || partakers < 0))
     ) {
       throw new HttpError(422, "invalid_input", "Counts must be whole numbers of 0 or more.");
@@ -441,7 +438,13 @@ export const saveWorkspaceServiceReport = mutation(
     const participantUid = input.participantUid.trim();
     const month = Number(input.month.trim());
     const year = Number(input.year.trim());
-    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000) {
+    if (
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12 ||
+      !Number.isInteger(year) ||
+      year < 2000
+    ) {
       throw new HttpError(422, "invalid_input", "Provide a valid month and year.");
     }
 
@@ -450,9 +453,13 @@ export const saveWorkspaceServiceReport = mutation(
     if (!participant) throw new HttpError(404, "not_found", "Participant not found.");
 
     const sharedInMinistry =
-      input.sharedInMinistry === "1" || input.sharedInMinistry === "on" || input.sharedInMinistry === "true";
+      input.sharedInMinistry === "1" ||
+      input.sharedInMinistry === "on" ||
+      input.sharedInMinistry === "true";
     const auxiliaryPioneer =
-      input.auxiliaryPioneer === "1" || input.auxiliaryPioneer === "on" || input.auxiliaryPioneer === "true";
+      input.auxiliaryPioneer === "1" ||
+      input.auxiliaryPioneer === "on" ||
+      input.auxiliaryPioneer === "true";
     const studiesRaw = (input.bibleStudies ?? "").trim();
     const bibleStudies = studiesRaw !== "" ? Number(studiesRaw) : 0;
     if (!Number.isInteger(bibleStudies) || bibleStudies < 0 || bibleStudies > 200) {
@@ -522,7 +529,13 @@ export const markBranchReportSent = mutation(
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const month = Number(input.month.trim());
     const year = Number(input.year.trim());
-    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000) {
+    if (
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12 ||
+      !Number.isInteger(year) ||
+      year < 2000
+    ) {
       throw new HttpError(422, "invalid_input", "Provide a valid month and year.");
     }
     const lateRaw = (input.lateReportCount ?? "0").trim();
@@ -584,7 +597,8 @@ export const createHallMaintenanceCard = mutation(
     const categoryRaw = (input.category ?? "general").trim().toLowerCase();
     const category = categoryRaw !== "" ? categoryRaw.slice(0, 32) : "general";
     const freqNum = Number((input.frequencyMonths ?? "12").trim());
-    const frequencyMonths = Number.isInteger(freqNum) && freqNum >= 1 && freqNum <= 120 ? freqNum : 12;
+    const frequencyMonths =
+      Number.isInteger(freqNum) && freqNum >= 1 && freqNum <= 120 ? freqNum : 12;
     const isHighRisk =
       input.isHighRisk === "1" || input.isHighRisk === "on" || input.isHighRisk === "true";
 
@@ -594,7 +608,10 @@ export const createHallMaintenanceCard = mutation(
     });
     const settings = settingsRows[0];
     const ownSlug = settings
-      ? settings.congregationName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "our-cong"
+      ? settings.congregationName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "our-cong"
       : "our-cong";
     const peers = await db.system.hall_bridge_peers.list({ limit: 5 });
     const activePeer = peers.find((p) => !p.revokedAt);
@@ -608,9 +625,8 @@ export const createHallMaintenanceCard = mutation(
         items.push({ id: `s1-i${items.length + 1}`, text: line.slice(0, 240) });
       }
     }
-    const checklistJson = items.length > 0
-      ? JSON.stringify([{ id: "s1", heading: "Checklist", items }])
-      : "[]";
+    const checklistJson =
+      items.length > 0 ? JSON.stringify([{ id: "s1", heading: "Checklist", items }]) : "[]";
     const nowIso = new Date().toISOString();
     const bridgeCardId = `card_${randomBytes(6).toString("hex")}`;
 
@@ -691,5 +707,3 @@ export const createHallMaintenanceAssignment = mutation(
     return { bridgeAssignmentId };
   },
 );
-
-

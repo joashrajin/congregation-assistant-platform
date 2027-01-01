@@ -62,7 +62,10 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         expiryDays: p.expiryDays ?? null,
         status: p.status,
       });
-    } else if ((p.status === "approved" || p.status === "declined") && answered.length < PROPOSAL_ANSWERED_LIMIT) {
+    } else if (
+      (p.status === "approved" || p.status === "declined") &&
+      answered.length < PROPOSAL_ANSWERED_LIMIT
+    ) {
       const answeredItem: Record<string, unknown> = {
         id: p.proposalUid,
         authorName: p.authorName,
@@ -112,27 +115,38 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
   const rawId = typeof body.id === "string" ? body.id.trim() : "";
   const proposalUid = rawId !== "" && isValidRequestId(rawId) ? rawId : generateUid("prop");
-  const title = typeof body.title === "string" ? body.title.trim().slice(0, NOTICE_MAX_TITLE_CHARS) : "";
-  const text = typeof body.body === "string" ? body.body.trim().slice(0, NOTICE_MAX_BODY_CHARS) : "";
+  const title =
+    typeof body.title === "string" ? body.title.trim().slice(0, NOTICE_MAX_TITLE_CHARS) : "";
+  const text =
+    typeof body.body === "string" ? body.body.trim().slice(0, NOTICE_MAX_BODY_CHARS) : "";
   if (title === "" && text === "") {
     return mobileError(400, "invalid_request", "A title or body is required.");
   }
 
-  const category = parseNoticeCategory(typeof body.category === "string" ? body.category.trim() : "general");
+  const category = parseNoticeCategory(
+    typeof body.category === "string" ? body.category.trim() : "general",
+  );
   const audienceType = parseNoticeAudienceType(
     typeof body.audienceType === "string" ? body.audienceType.trim() : "all",
   );
   const audienceGroupLabel =
-    (typeof body.audienceGroupLabel === "string" ? body.audienceGroupLabel.trim() : "") !== "" ? (typeof body.audienceGroupLabel === "string" ? body.audienceGroupLabel.trim() : "").slice(0, 60)
+    (typeof body.audienceGroupLabel === "string" ? body.audienceGroupLabel.trim() : "") !== ""
+      ? (typeof body.audienceGroupLabel === "string" ? body.audienceGroupLabel.trim() : "").slice(
+          0,
+          60,
+        )
       : undefined;
   const noticeUid =
-    (typeof body.noticeId === "string" ? body.noticeId.trim() : "") !== "" ? (typeof body.noticeId === "string" ? body.noticeId.trim() : "").slice(0, 64)
+    (typeof body.noticeId === "string" ? body.noticeId.trim() : "") !== ""
+      ? (typeof body.noticeId === "string" ? body.noticeId.trim() : "").slice(0, 64)
       : undefined;
   const baseRevision =
-    (typeof body.revision === "string" ? body.revision.trim() : "") !== "" ? (typeof body.revision === "string" ? body.revision.trim() : "").slice(0, 64)
+    (typeof body.revision === "string" ? body.revision.trim() : "") !== ""
+      ? (typeof body.revision === "string" ? body.revision.trim() : "").slice(0, 64)
       : undefined;
   const revisesProposalUid =
-    (typeof body.revises === "string" ? body.revises.trim() : "") !== "" ? (typeof body.revises === "string" ? body.revises.trim() : "").slice(0, 64)
+    (typeof body.revises === "string" ? body.revises.trim() : "") !== ""
+      ? (typeof body.revises === "string" ? body.revises.trim() : "").slice(0, 64)
       : undefined;
   const isStanding = body.isStanding === true;
   const expiryDays =

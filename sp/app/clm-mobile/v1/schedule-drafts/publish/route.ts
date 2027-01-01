@@ -61,14 +61,10 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   const [pubRows, talkRows] = await Promise.all([
     db.system.schedule_draft_publications.list({ where: { draftKey }, limit: 1 }),
-    kind === "publicTalks"
-      ? db.system.public_talks.list({ limit: 300 })
-      : Promise.resolve([]),
+    kind === "publicTalks" ? db.system.public_talks.list({ limit: 300 }) : Promise.resolve([]),
   ]);
 
-  const monthDraftTalks = talkRows.filter(
-    (t) => t.isDraft && t.talkDate.startsWith(month),
-  );
+  const monthDraftTalks = talkRows.filter((t) => t.isDraft && t.talkDate.startsWith(month));
   const existingPub = pubRows[0];
   const currentToken = existingPub
     ? existingPub.stateToken

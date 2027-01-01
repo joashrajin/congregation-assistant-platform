@@ -1,9 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import {
-  mobileError,
-  mobileJson,
-  requireMobileAuth,
-} from "../../../../../../lib/mobile-http";
+import { mobileError, mobileJson, requireMobileAuth } from "../../../../../../lib/mobile-http";
 
 export const access = "anyone";
 
@@ -22,11 +18,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const device = auth.device!;
 
   if (device.mode !== "admin") {
-    return mobileError(
-      403,
-      "forbidden",
-      "Only administrator devices can disconnect devices.",
-    );
+    return mobileError(403, "forbidden", "Only administrator devices can disconnect devices.");
   }
 
   if (targetDeviceUid === "") {
@@ -34,11 +26,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   if (targetDeviceUid === device.deviceUid) {
-    return mobileError(
-      409,
-      "current_device",
-      "Use Sign out on this device to disconnect it.",
-    );
+    return mobileError(409, "current_device", "Use Sign out on this device to disconnect it.");
   }
 
   const rows = await db.system.mobile_devices.list({

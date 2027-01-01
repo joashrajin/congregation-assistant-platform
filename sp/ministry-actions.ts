@@ -729,7 +729,11 @@ export const createWorkspaceGroupVisit = mutation(
     }
     const endRaw = (input.endDate ?? "").trim();
     if (endRaw !== "" && (!isValidIsoDate(endRaw) || endRaw < visitDate)) {
-      throw new HttpError(422, "invalid_input", "End date must be YYYY-MM-DD and on or after the visit date.");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "End date must be YYYY-MM-DD and on or after the visit date.",
+      );
     }
 
     const overseerTrim = (input.overseerName ?? "").trim().slice(0, 120);

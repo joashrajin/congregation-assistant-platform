@@ -25,8 +25,7 @@ export default function ApplyPage() {
     : validationFailure
       ? validationFailure.message
       : undefined;
-  const v =
-    validationFailure && validationFailure.values ? validationFailure.values : state.values;
+  const v = validationFailure && validationFailure.values ? validationFailure.values : state.values;
   const se = stateError ? stateError.fields : undefined;
   const fe = validationFailure ? validationFailure.fieldErrors : undefined;
 

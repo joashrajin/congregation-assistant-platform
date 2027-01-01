@@ -27,8 +27,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   if (!card) return mobileError(404, "not_found", "Territory card not found.");
   const body = parseJsonObject(request.body);
   if (!body) return mobileError(400, "invalid_request", "Request body must be a JSON object.");
-  const participantUid =
-    typeof body.participantId === "string" ? body.participantId.trim() : "";
+  const participantUid = typeof body.participantId === "string" ? body.participantId.trim() : "";
   if (participantUid === "") {
     return mobileError(400, "invalid_request", "participantId is required.");
   }

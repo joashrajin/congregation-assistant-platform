@@ -41,13 +41,24 @@ openssl rand -hex 32   # use a second, distinct value for CLM_TOKEN_KEY
 ## Local commands
 
 ```bash
-npm install
-npm test            # Vitest unit tests (43 test files, 294 tests)
-npm run wp:build    # Generate SpacePress declarations and compile standalone PHP 8 WordPress plugins to sp/dist/
-npm run typecheck   # Generate SpacePress declarations before running TypeScript type check (tsc --noEmit)
-npm run check       # SpacePress compiler check
-npm run sf:check    # Spacefast deployment check
+npm install           # Installs dependencies and sets up Lefthook git hooks automatically (via prepare)
+npm run format        # Format TypeScript, TSX, CSS, and non-generated JSON files with Biome
+npm run format:check  # Verify formatting without modifying files
+npm run lint          # Run Biome static linter
+npm run lint:fix      # Apply safe Biome lint fixes
+npm run wp:build      # Generate SpacePress declarations and compile standalone PHP 8 WordPress plugins to sp/dist/
+npm run typecheck     # TypeScript type check (tsc --noEmit; run after npm run wp:build on clean checkouts)
+npm run check         # SpacePress compiler check
+npm test              # Vitest unit tests
+npm run sf:check      # Spacefast deployment check (requires network access to api.spacefast.com)
 ```
+
+### Git hooks (Lefthook)
+
+Running `npm install` automatically installs the git hooks configured in `lefthook.yml`:
+
+- **`pre-commit`**: Runs strict Biome lint/format checks on staged files (excluding `sp/_generated/`, `sp/dist/`, and `package-lock.json`), then runs `npm run typecheck` and `npm test`.
+- **`pre-push`**: Runs full verification (`npm run lint`, `npm run format:check`, `npm run wp:build`, `npm run typecheck`, `npm run check`, `npm test`, and `npm run sf:check`) before commits reach `main`.
 
 See [`docs/SPACEPRESS-COMPILER-NOTES.md`](docs/SPACEPRESS-COMPILER-NOTES.md) for verified SpacePress `1.0.1` compiler guardrails.
 

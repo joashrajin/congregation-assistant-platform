@@ -1,8 +1,5 @@
 import { Link, type PageProps } from "spacepress/app";
-import {
-  csvDataUri,
-  formatTerritoriesPrintExport,
-} from "../../../../lib/print-exports";
+import { csvDataUri, formatTerritoriesPrintExport } from "../../../../lib/print-exports";
 
 export const access = "admin";
 

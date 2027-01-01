@@ -1,8 +1,5 @@
 import { Link, type PageProps } from "spacepress/app";
-import {
-  csvDataUri,
-  formatHallRotaPrintExport,
-} from "../../../../lib/print-exports";
+import { csvDataUri, formatHallRotaPrintExport } from "../../../../lib/print-exports";
 
 export const access = "admin";
 

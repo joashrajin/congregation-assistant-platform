@@ -5,11 +5,7 @@ import {
   indexParticipantsById,
   lookupParticipantDisplayName,
 } from "../../../lib/participant-lookup";
-import {
-  addMeetingPart,
-  assignMeetingPart,
-  createMeetingWeek,
-} from "../../../workspace-actions";
+import { addMeetingPart, assignMeetingPart, createMeetingWeek } from "../../../workspace-actions";
 
 export const access = "admin";
 
@@ -97,7 +93,9 @@ export default async function WorkspaceSchedulePage({
 
       {weekState.result && (
         <div className="notice notice-ok" role="status">
-          <p>Created meeting week <strong>{weekState.result.weekDate}</strong>.</p>
+          <p>
+            Created meeting week <strong>{weekState.result.weekDate}</strong>.
+          </p>
         </div>
       )}
       {weekState.error && (
@@ -127,11 +125,24 @@ export default async function WorkspaceSchedulePage({
           <div className="field-grid">
             <div className="field">
               <label htmlFor="weekDate">Week heading</label>
-              <input id="weekDate" name="weekDate" type="text" required maxLength={60} placeholder="JANUARY 10" />
+              <input
+                id="weekDate"
+                name="weekDate"
+                type="text"
+                required
+                maxLength={60}
+                placeholder="JANUARY 10"
+              />
             </div>
             <div className="field">
               <label htmlFor="bibleReading">Bible reading (optional)</label>
-              <input id="bibleReading" name="bibleReading" type="text" maxLength={120} placeholder="Genesis 1-2" />
+              <input
+                id="bibleReading"
+                name="bibleReading"
+                type="text"
+                maxLength={120}
+                placeholder="Genesis 1-2"
+              />
             </div>
           </div>
           <div className="field-grid">
@@ -145,10 +156,16 @@ export default async function WorkspaceSchedulePage({
             </div>
           </div>
           <div className="checkbox-row">
-            <input id="seedDefaults" name="seedDefaults" type="checkbox" value="on" defaultChecked />
+            <input
+              id="seedDefaults"
+              name="seedDefaults"
+              type="checkbox"
+              value="on"
+              defaultChecked
+            />
             <label htmlFor="seedDefaults">
-              Pre-fill standard midweek &amp; weekend parts (Chairman, Treasures, Gems, Bible Reading,
-              Congregation Bible Study, Public Talk Chairman).
+              Pre-fill standard midweek &amp; weekend parts (Chairman, Treasures, Gems, Bible
+              Reading, Congregation Bible Study, Public Talk Chairman).
             </label>
           </div>
           <button className="button button-full" type="submit">

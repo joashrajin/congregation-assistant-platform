@@ -31,7 +31,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       : new Date().toISOString();
 
   if (itemId === "" || itemId.length > 64 || !isValidChecklistStatus(statusRaw)) {
-    return bridgeError(400, "invalid_request", "Valid itemId and status (done, na, or '') are required.");
+    return bridgeError(
+      400,
+      "invalid_request",
+      "Valid itemId and status (done, na, or '') are required.",
+    );
   }
 
   const loaded = await loadAssignmentForMutation(db, peer, bridgeAssignmentId, expectedVersion);
@@ -50,7 +54,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const nextVersion = merged.changed ? row.rowVersion + 1 : row.rowVersion;
   const nextStatus: BridgeAssignmentStatus =
     row.status === "assigned" && statusRaw !== "" ? "in_progress" : row.status;
-  const nextUpdatedAt = merged.changed && updatedAt > row.updatedAtIso ? updatedAt : row.updatedAtIso;
+  const nextUpdatedAt =
+    merged.changed && updatedAt > row.updatedAtIso ? updatedAt : row.updatedAtIso;
   const checklistStateJson = JSON.stringify(merged.state);
   const patch = {
     checklistStateJson,

@@ -38,7 +38,13 @@ interface ParticipantRow {
   id: number;
   participantUid: string;
   displayName: string;
-  roleKind: "publisher" | "group_overseer" | "ministerial_servant" | "elder" | "secretary" | "coordinator";
+  roleKind:
+    | "publisher"
+    | "group_overseer"
+    | "ministerial_servant"
+    | "elder"
+    | "secretary"
+    | "coordinator";
   active: boolean;
 }
 

@@ -1,9 +1,5 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import {
-  buildInboxFeedPayload,
-  mobileJson,
-  requireMobileAuth,
-} from "../../../../lib/mobile-http";
+import { buildInboxFeedPayload, mobileJson, requireMobileAuth } from "../../../../lib/mobile-http";
 
 export const access = "anyone";
 

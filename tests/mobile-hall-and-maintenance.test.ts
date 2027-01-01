@@ -7,10 +7,7 @@ import { encryptEnvelope } from "../sp/lib/crypto";
 import { BRIDGE_SECRET_PURPOSE, verifyBridgeSignature } from "../sp/lib/hall-bridge";
 import { setOutboundDnsResolver } from "../sp/lib/outbound-http";
 import { resolveNodeDnsRecords } from "./setup-outbound-dns";
-import {
-  applyBridgeBatchToDb,
-  pushBridgeChangesToPeers,
-} from "../sp/lib/hall-bridge-client";
+import { applyBridgeBatchToDb, pushBridgeChangesToPeers } from "../sp/lib/hall-bridge-client";
 import { buildCanonicalRequest, hashMobileSecret } from "../sp/lib/mobile-auth";
 import {
   UNASSIGNED_OWN_GROUP_ID,
@@ -362,7 +359,11 @@ describe("mobile hall duties & maintenance parity", () => {
           role: "host",
           platform: "wordpress",
           baseUrl: "https://riverside.example/wp-json/clm-hall-bridge/v1",
-          secretEncrypted: encryptEnvelope(riversideBridgeSecret, { purpose: "hall-bridge.secret", recordId: "riverside" }, dataKeyBuf),
+          secretEncrypted: encryptEnvelope(
+            riversideBridgeSecret,
+            { purpose: "hall-bridge.secret", recordId: "riverside" },
+            dataKeyBuf,
+          ),
           revokedAt: null,
         },
         {
@@ -374,7 +375,11 @@ describe("mobile hall duties & maintenance parity", () => {
           role: "partner",
           platform: "spacefast",
           baseUrl: "https://westside.example/clm-hall-bridge/v1",
-          secretEncrypted: encryptEnvelope(westBridgeSecret, { purpose: "hall-bridge.secret", recordId: "westside" }, dataKeyBuf),
+          secretEncrypted: encryptEnvelope(
+            westBridgeSecret,
+            { purpose: "hall-bridge.secret", recordId: "westside" },
+            dataKeyBuf,
+          ),
           revokedAt: null,
         },
       ],
@@ -391,11 +396,18 @@ describe("mobile hall duties & maintenance parity", () => {
 
     expect(legacySharedLabel([])).toBe("Other congregation");
     expect(legacySharedLabel([{ id: 1, name: "Riverside" }])).toBe("Riverside");
-    expect(legacySharedLabel([{ id: 1, name: "Riverside" }, { id: 2, name: "West" }])).toBe(
-      "Another congregation (update the app)",
-    );
+    expect(
+      legacySharedLabel([
+        { id: 1, name: "Riverside" },
+        { id: 2, name: "West" },
+      ]),
+    ).toBe("Another congregation (update the app)");
 
-    const groups = buildLocalGroups([{ groupLabel: "Group 2" }, { groupLabel: "Group 1" }, { groupLabel: "group 1" }]);
+    const groups = buildLocalGroups([
+      { groupLabel: "Group 2" },
+      { groupLabel: "Group 1" },
+      { groupLabel: "group 1" },
+    ]);
     expect(groups).toEqual([
       { id: 1, label: "Group 1" },
       { id: 2, label: "Group 2" },
@@ -425,9 +437,24 @@ describe("mobile hall duties & maintenance parity", () => {
       groups,
       congIndex,
       dutyRows: [
-        { weekStart: "2026-10-12", duty: "cleaning", holderPeerId: "lakeside-south", localGroupLabel: null },
-        { weekStart: "2026-10-12", duty: "gardening", holderPeerId: "riverside", localGroupLabel: null },
-        { weekStart: "2026-10-19", duty: "cleaning", holderPeerId: "lakeside-south", localGroupLabel: "Group 1" },
+        {
+          weekStart: "2026-10-12",
+          duty: "cleaning",
+          holderPeerId: "lakeside-south",
+          localGroupLabel: null,
+        },
+        {
+          weekStart: "2026-10-12",
+          duty: "gardening",
+          holderPeerId: "riverside",
+          localGroupLabel: null,
+        },
+        {
+          weekStart: "2026-10-19",
+          duty: "cleaning",
+          holderPeerId: "lakeside-south",
+          localGroupLabel: "Group 1",
+        },
       ],
     });
 
@@ -506,7 +533,9 @@ describe("mobile hall duties & maintenance parity", () => {
       makeSignedRequest({
         method: "PUT",
         routePath: "/clm-mobile/v1/hall-duties",
-        body: JSON.stringify({ weeks: [{ weekStart: "2026-10-12", cleaning: 1, gardening: null }] }),
+        body: JSON.stringify({
+          weeks: [{ weekStart: "2026-10-12", cleaning: 1, gardening: null }],
+        }),
         deviceUid: "dev_pub_01",
         accessToken: pubToken,
         privateKey: pubKey.privateKey,
@@ -621,7 +650,9 @@ describe("mobile hall duties & maintenance parity", () => {
           isHighRisk: true,
           defaultHolderPeerId: "lakeside-south",
           remindersJson: JSON.stringify(["Large reminder payload"]),
-          checklistJson: JSON.stringify([{ heading: "TEST", items: [{ id: "1", text: "X".repeat(2000) }] }]),
+          checklistJson: JSON.stringify([
+            { heading: "TEST", items: [{ id: "1", text: "X".repeat(2000) }] },
+          ]),
           active: true,
           sortOrder: 1,
           rowVersion: 1,
@@ -692,12 +723,7 @@ describe("mobile hall duties & maintenance parity", () => {
         ) {
           continue;
         }
-        const key =
-          rawKey === "className"
-            ? "class"
-            : rawKey === "defaultValue"
-              ? "value"
-              : rawKey;
+        const key = rawKey === "className" ? "class" : rawKey === "defaultValue" ? "value" : rawKey;
         if (rawVal === true) {
           attrs += ` ${key}`;
         } else if (typeof rawVal === "object") {
@@ -822,8 +848,8 @@ describe("mobile hall duties & maintenance parity", () => {
           scheduledMonthsJson: "[12]",
           isHighRisk: true,
           defaultHolderPeerId: "lakeside-south",
-          remindersJson: "[\"REMINDER_BLOB_UNPROJECTED\"]",
-          checklistJson: "[{\"heading\":\"CHECKLIST_BLOB_UNPROJECTED\",\"items\":[]}]",
+          remindersJson: '["REMINDER_BLOB_UNPROJECTED"]',
+          checklistJson: '[{"heading":"CHECKLIST_BLOB_UNPROJECTED","items":[]}]',
           active: true,
           sortOrder: 1,
           rowVersion: 4,
@@ -841,7 +867,7 @@ describe("mobile hall duties & maintenance parity", () => {
           holderPeerId: "riverside",
           previousHolderPeerId: "lakeside-south",
           status: "in_progress",
-          checklistStateJson: "{\"CHECKLIST_STATE_BLOB_UNPROJECTED\":true}",
+          checklistStateJson: '{"CHECKLIST_STATE_BLOB_UNPROJECTED":true}',
           repairNotes: "REPAIR_NOTES_BLOB_UNPROJECTED",
           rowVersion: 2,
           updatedAtIso: "2026-12-21T00:00:00.000Z",
@@ -922,7 +948,9 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("checklistJson");
     expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("remindersJson");
     expect(mock.listCalls.hall_bridge_cards[0]?.columns).not.toHaveProperty("scheduledMonthsJson");
-    expect(mock.listCalls.hall_bridge_assignments[0]?.columns).not.toHaveProperty("checklistStateJson");
+    expect(mock.listCalls.hall_bridge_assignments[0]?.columns).not.toHaveProperty(
+      "checklistStateJson",
+    );
     expect(mock.listCalls.hall_bridge_assignments[0]?.columns).not.toHaveProperty("repairNotes");
 
     // Verify rendered HTML preserves all displayed fields and omits revoked peer & blobs.
@@ -1010,9 +1038,20 @@ describe("mobile hall duties & maintenance parity", () => {
 
     const congIndex = buildHallCongregations([], "lakeside-south");
     expect(MAINTENANCE_CATEGORIES).toHaveLength(8);
-    expect(formatMaintenanceCard(cardRow, congIndex, "lakeside-south").categoryLabel).toBe("Electrical");
-    expect(formatMaintenanceAssignment(asgRow, cardRow, { ownPeerId: "lakeside-south", ownCongName: "Lakeside South", isManager: true, congIndex }).progressTotal).toBe(2);
-    expect(computeDueCards([cardRow, dueCardRow], [asgRow], currentMonth).map((d) => d.cardId)).toEqual(["card-carpets"]);
+    expect(formatMaintenanceCard(cardRow, congIndex, "lakeside-south").categoryLabel).toBe(
+      "Electrical",
+    );
+    expect(
+      formatMaintenanceAssignment(asgRow, cardRow, {
+        ownPeerId: "lakeside-south",
+        ownCongName: "Lakeside South",
+        isManager: true,
+        congIndex,
+      }).progressTotal,
+    ).toBe(2);
+    expect(
+      computeDueCards([cardRow, dueCardRow], [asgRow], currentMonth).map((d) => d.cardId),
+    ).toEqual(["card-carpets"]);
 
     const mock = seedBase({
       hall_bridge_cards: [cardRow, dueCardRow],
@@ -1058,7 +1097,9 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(afterCheck.progressTicked).toBe(1);
     expect(afterCheck.progressTotal).toBe(2);
     expect(afterCheck.checklistState["s1-i1"].participantId).toBeNull();
-    expect(String(mock.tables.hall_bridge_assignments[0]?.checklistStateJson)).not.toContain("participantId");
+    expect(String(mock.tables.hall_bridge_assignments[0]?.checklistStateJson)).not.toContain(
+      "participantId",
+    );
 
     // Non-manager complete -> 403
     const forbiddenComplete = await postComplete(
@@ -1403,13 +1444,16 @@ describe("mobile hall duties & maintenance parity", () => {
     // pushBridgeChangesToPeers signs requests properly and treats 409 as delivered, 500 as throw
     setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const fetchCalls: { url: string; headers: Record<string, string>; body: string }[] = [];
-    vi.stubGlobal("fetch", async (url: string, init?: { headers?: Record<string, string>; body?: string }) => {
-      fetchCalls.push({ url, headers: init?.headers ?? {}, body: init?.body ?? "" });
-      if (url.includes("westside.example")) {
-        return { ok: false, status: 409 };
-      }
-      return { ok: true, status: 200 };
-    });
+    vi.stubGlobal(
+      "fetch",
+      async (url: string, init?: { headers?: Record<string, string>; body?: string }) => {
+        fetchCalls.push({ url, headers: init?.headers ?? {}, body: init?.body ?? "" });
+        if (url.includes("westside.example")) {
+          return { ok: false, status: 409 };
+        }
+        return { ok: true, status: 200 };
+      },
+    );
 
     const pushResult = await pushBridgeChangesToPeers(
       mock.system,
@@ -1424,7 +1468,13 @@ describe("mobile hall duties & maintenance parity", () => {
       {
         hallUid: "hall_riverside",
         hallDuties: [
-          { weekStart: "2026-10-12", duty: "cleaning", holderPeerId: "lakeside-south", rowVersion: 4, updatedAt: "2026-10-12T00:00:00.000Z" },
+          {
+            weekStart: "2026-10-12",
+            duty: "cleaning",
+            holderPeerId: "lakeside-south",
+            rowVersion: 4,
+            updatedAt: "2026-10-12T00:00:00.000Z",
+          },
         ],
       },
     );
@@ -1535,7 +1585,10 @@ describe("mobile hall duties & maintenance parity", () => {
 
     vi.stubGlobal(
       "fetch",
-      async (url: string, init?: { headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => {
+      async (
+        url: string,
+        init?: { headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+      ) => {
         requestedUrls.push(url);
         signals.push(init?.signal);
         inFlight += 1;
@@ -1590,13 +1643,10 @@ describe("mobile hall duties & maintenance parity", () => {
     });
 
     await expect(
-      pushBridgeChangesToPeers(
-        mock.system,
-        dataKeyBuf,
-        "lakeside-south",
-        () => "shared-secret",
-        { hallUid: "hall_fanout", hallDuties: [] },
-      ),
+      pushBridgeChangesToPeers(mock.system, dataKeyBuf, "lakeside-south", () => "shared-secret", {
+        hallUid: "hall_fanout",
+        hallDuties: [],
+      }),
     ).rejects.toThrow(/peer-3: HTTP 500.*peer-4: Outbound request timed out\./);
     expect(attempted).toHaveLength(10);
   });
@@ -1694,7 +1744,10 @@ describe("mobile hall duties & maintenance parity", () => {
         return out;
       }) as T;
 
-    const system = mock.system as unknown as Record<string, { list: (...args: never[]) => Promise<unknown> }>;
+    const system = mock.system as unknown as Record<
+      string,
+      { list: (...args: never[]) => Promise<unknown> }
+    >;
     system.workspace_settings.list = wrapList(system.workspace_settings.list);
     system.hall_bridge_duties.list = wrapList(system.hall_bridge_duties.list);
     system.hall_bridge_cards.list = wrapList(system.hall_bridge_cards.list);
@@ -1821,7 +1874,11 @@ describe("mobile hall duties & maintenance parity", () => {
     );
 
     const mock = seedBase({ hall_bridge_duties: historicalDuties });
-    const listSpy = vi.spyOn((mock.db as { system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } } }).system.hall_bridge_duties, "list");
+    const listSpy = vi.spyOn(
+      (mock.db as { system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } } })
+        .system.hall_bridge_duties,
+      "list",
+    );
 
     const res = await getHallDuties(
       makeSignedRequest({
@@ -1870,7 +1927,11 @@ describe("mobile hall duties & maintenance parity", () => {
     // 1. Invalid weekStart returns 400 before querying hall_bridge_duties
     const mockInvalid = seedBase();
     const invalidDutiesSpy = vi.spyOn(
-      (mockInvalid.db as { system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } } }).system.hall_bridge_duties,
+      (
+        mockInvalid.db as {
+          system: { hall_bridge_duties: { list: (o?: ListOpts) => Promise<Row[]> } };
+        }
+      ).system.hall_bridge_duties,
       "list",
     );
     const badStartRes = await putHallDuties(
@@ -1946,15 +2007,17 @@ describe("mobile hall duties & maintenance parity", () => {
     );
 
     const mock = seedBase({ hall_bridge_duties: historicalRows });
-    const dutiesApi = (mock.db as {
-      system: {
-        hall_bridge_duties: {
-          list: (o?: ListOpts) => Promise<Row[]>;
-          update: (id: number, patch: Record<string, unknown>) => Promise<Row>;
-          create: (data: Record<string, unknown>) => Promise<Row>;
+    const dutiesApi = (
+      mock.db as {
+        system: {
+          hall_bridge_duties: {
+            list: (o?: ListOpts) => Promise<Row[]>;
+            update: (id: number, patch: Record<string, unknown>) => Promise<Row>;
+            create: (data: Record<string, unknown>) => Promise<Row>;
+          };
         };
-      };
-    }).system.hall_bridge_duties;
+      }
+    ).system.hall_bridge_duties;
     const listSpy = vi.spyOn(dutiesApi, "list");
     const updateSpy = vi.spyOn(dutiesApi, "update");
     const createSpy = vi.spyOn(dutiesApi, "create");
@@ -2105,14 +2168,17 @@ describe("mobile hall duties & maintenance parity", () => {
       });
     }
 
-    const rawSystem = (mock.db as { system: Record<string, Record<string, (...args: any[]) => Promise<any>>> }).system;
+    const rawSystem = (
+      mock.db as { system: Record<string, Record<string, (...args: any[]) => Promise<any>>> }
+    ).system;
     const waveSystem: Record<string, Record<string, (...args: any[]) => Promise<any>>> = {};
     for (const [tableName, api] of Object.entries(rawSystem)) {
       waveSystem[tableName] = {
         list: (o?: ListOpts) => wrapWave(tableName, "list", () => api.list!(o)),
         get: (id: number) => wrapWave(tableName, "get", () => api.get!(id)),
         create: (d: Record<string, unknown>) => wrapWave(tableName, "create", () => api.create!(d)),
-        update: (id: number, p: Record<string, unknown>) => wrapWave(tableName, "update", () => api.update!(id, p)),
+        update: (id: number, p: Record<string, unknown>) =>
+          wrapWave(tableName, "update", () => api.update!(id, p)),
         purge: (id: number) => wrapWave(tableName, "purge", () => api.purge!(id)),
       };
     }
@@ -2277,15 +2343,19 @@ describe("mobile hall duties & maintenance parity", () => {
       return { ok: true, status: 200 };
     });
 
-    const runPushJob = (hallBridgePushJob as unknown as {
-      handler: (ctx: { db: unknown }, input: HallBridgePushInput) => Promise<void>;
-    }).handler;
+    const runPushJob = (
+      hallBridgePushJob as unknown as {
+        handler: (ctx: { db: unknown }, input: HallBridgePushInput) => Promise<void>;
+      }
+    ).handler;
 
     // 1. Backward-compatible single dutyKey
     await runPushJob({ db: mock.system }, { hallUid: "hall_riverside", dutyKey: allDutyKeys[0] });
     expect(fetchCalls).toHaveLength(2); // 2 active peers
     expect(fetchCalls[0]?.body.hallDuties).toHaveLength(1);
-    expect(settingsSpy.mock.calls.length + dutiesSpy.mock.calls.length + peersSpy.mock.calls.length).toBe(3);
+    expect(
+      settingsSpy.mock.calls.length + dutiesSpy.mock.calls.length + peersSpy.mock.calls.length,
+    ).toBe(3);
 
     // 2. Batched 120 dutyKeys + duplicate dutyKey -> 3 worker DB reads total (down from 360) and P=2 HTTP POSTs (down from 240)
     settingsSpy.mockClear();
@@ -2311,8 +2381,12 @@ describe("mobile hall duties & maintenance parity", () => {
 
     await runPushJob({ db: mock.system }, { hallUid: "hall_riverside", dutyKeys: allDutyKeys });
     expect(dutiesSpy).toHaveBeenCalledTimes(2);
-    expect((dutiesSpy.mock.calls[0]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(250);
-    expect((dutiesSpy.mock.calls[1]?.[0]?.where?.dutyKey as { in: string[] }).in).toHaveLength(10);
+    expect(
+      (dutiesSpy.mock.calls[0]?.[0]?.where?.dutyKey as { in: string[] } | undefined)?.in,
+    ).toHaveLength(250);
+    expect(
+      (dutiesSpy.mock.calls[1]?.[0]?.where?.dutyKey as { in: string[] } | undefined)?.in,
+    ).toHaveLength(10);
     expect(fetchCalls).toHaveLength(2);
     expect(fetchCalls[0]?.body.hallDuties).toHaveLength(260);
   });

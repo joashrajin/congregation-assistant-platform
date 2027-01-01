@@ -136,10 +136,26 @@ describe("push notification status and subscribe endpoints", () => {
     const token = randomBytes(24).toString("hex");
     const db = createMockDb({
       workspace_settings: [
-        { id: 1, singletonKey: "default", congregationName: "Riverside", privacyNoticeEnabled: false, privacyNoticeRevision: 0, privacyNoticeText: "", privacyNoticeButtonLabel: "OK" },
+        {
+          id: 1,
+          singletonKey: "default",
+          congregationName: "Riverside",
+          privacyNoticeEnabled: false,
+          privacyNoticeRevision: 0,
+          privacyNoticeText: "",
+          privacyNoticeButtonLabel: "OK",
+        },
       ],
       participants: [
-        { id: 10, participantUid: "p_demo", displayName: "Alex Morgan", groupLabel: "Group 1", roleKind: "publisher", active: true, privacyNoticeRevisionAck: 0 },
+        {
+          id: 10,
+          participantUid: "p_demo",
+          displayName: "Alex Morgan",
+          groupLabel: "Group 1",
+          roleKind: "publisher",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
       ],
       mobile_devices: [
         {
@@ -150,8 +166,14 @@ describe("push notification status and subscribe endpoints", () => {
           platform: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           accessTokenHash: hashMobileSecret("mobile.access", token, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: keys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: "2030-01-01 00:00:00",
           refreshExpiresAt: "2030-01-01 00:00:00",
           revokedAt: null,
@@ -167,7 +189,13 @@ describe("push notification status and subscribe endpoints", () => {
     const ctx = { db } as never;
 
     const status = await getPushStatus(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/push/status", deviceId: "dev_demo", token, privateKey: keys.privateKey }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/push/status",
+        deviceId: "dev_demo",
+        token,
+        privateKey: keys.privateKey,
+      }) as never,
       ctx,
     );
     expect(status.status).toBe(200);
@@ -184,7 +212,10 @@ describe("push notification status and subscribe endpoints", () => {
         privateKey: keys.privateKey,
         body: JSON.stringify({
           endpoint: "https://push.example/send/demo",
-          keys: { p256dh: randomBytes(32).toString("base64url"), auth: randomBytes(16).toString("base64url") },
+          keys: {
+            p256dh: randomBytes(32).toString("base64url"),
+            auth: randomBytes(16).toString("base64url"),
+          },
         }),
       }) as never,
       ctx,
@@ -209,7 +240,10 @@ describe("push notification status and subscribe endpoints", () => {
         privateKey: keys.privateKey,
         body: JSON.stringify({
           endpoint: "https://push.example/send/demo",
-          keys: { p256dh: randomBytes(32).toString("base64url"), auth: randomBytes(16).toString("base64url") },
+          keys: {
+            p256dh: randomBytes(32).toString("base64url"),
+            auth: randomBytes(16).toString("base64url"),
+          },
           notifyMessages: true,
           notifyAssignments: false,
           notifyInbox: true,
@@ -224,14 +258,26 @@ describe("push notification status and subscribe endpoints", () => {
     expect(jsonBody(sub).reportRemindersAvailable).toBe(true);
 
     const status = await getPushStatus(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/push/status", deviceId: "dev_demo", token, privateKey: keys.privateKey }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/push/status",
+        deviceId: "dev_demo",
+        token,
+        privateKey: keys.privateKey,
+      }) as never,
       ctx,
     );
     expect(jsonBody(status).subscribed).toBe(true);
     expect(jsonBody(status).notifyReports).toBe(true);
 
     const del = await deletePushSubscribe(
-      signRequest({ method: "DELETE", routePath: "/clm-mobile/v1/push/subscribe", deviceId: "dev_demo", token, privateKey: keys.privateKey }) as never,
+      signRequest({
+        method: "DELETE",
+        routePath: "/clm-mobile/v1/push/subscribe",
+        deviceId: "dev_demo",
+        token,
+        privateKey: keys.privateKey,
+      }) as never,
       ctx,
     );
     expect(del.status).toBe(200);

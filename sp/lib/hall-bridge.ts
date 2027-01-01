@@ -12,11 +12,7 @@ export const BRIDGE_PAIRING_PURPOSE = "hall-bridge.pairing";
 export type BridgeDutyKind = "cleaning" | "gardening";
 export type BridgeChecklistStatus = "done" | "na" | "";
 export type BridgeAssignmentStatus =
-  | "assigned"
-  | "in_progress"
-  | "completed"
-  | "recorded"
-  | "cancelled";
+  "assigned" | "in_progress" | "completed" | "recorded" | "cancelled";
 
 export interface BridgeChecklistEntry {
   status: BridgeChecklistStatus;
@@ -210,11 +206,7 @@ export function isBridgeTimestampFresh(timestampStr: string, nowMs?: number): bo
   return diff <= BRIDGE_TIMESTAMP_SKEW_SEC;
 }
 
-export function hashBridgeNonce(
-  peerId: string,
-  nonce: string,
-  tokenKeyOverride?: Buffer,
-): string {
+export function hashBridgeNonce(peerId: string, nonce: string, tokenKeyOverride?: Buffer): string {
   return hashOpaqueToken(`hall-bridge.nonce\0${peerId}\0${nonce}`, tokenKeyOverride);
 }
 

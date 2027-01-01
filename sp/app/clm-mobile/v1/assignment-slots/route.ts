@@ -25,11 +25,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const device = auth.device!;
 
   if (device.mode !== "admin") {
-    return mobileError(
-      403,
-      "forbidden",
-      "Only administrator devices can update assignment slots.",
-    );
+    return mobileError(403, "forbidden", "Only administrator devices can update assignment slots.");
   }
 
   const body = parseJsonObject(request.body);
@@ -37,8 +33,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "Request body must be a JSON object.");
   }
 
-  const meetingPartId =
-    typeof body.meetingPartId === "string" ? body.meetingPartId.trim() : "";
+  const meetingPartId = typeof body.meetingPartId === "string" ? body.meetingPartId.trim() : "";
   const role = typeof body.role === "string" ? body.role.trim() : "";
   const rawParticipantId = body.participantId;
   const targetParticipantUid =

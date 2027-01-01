@@ -76,21 +76,31 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(400, "invalid_request", "Valid date (YYYY-MM-DD) is required.");
   }
   const talkUid = generateUid("talk");
-  const outlineNumber = typeof body.outlineNumber === "number" ? Math.floor(body.outlineNumber) : undefined;
+  const outlineNumber =
+    typeof body.outlineNumber === "number" ? Math.floor(body.outlineNumber) : undefined;
   const songNumber = typeof body.songNumber === "number" ? Math.floor(body.songNumber) : undefined;
   const title = typeof body.title === "string" ? body.title.trim().slice(0, 240) : "";
-  const speakerName = typeof body.speakerName === "string" ? body.speakerName.trim().slice(0, 120) : "";
+  const speakerName =
+    typeof body.speakerName === "string" ? body.speakerName.trim().slice(0, 120) : "";
   const speakerCongregation =
-    typeof body.speakerCongregation === "string" ? body.speakerCongregation.trim().slice(0, 120) : "";
+    typeof body.speakerCongregation === "string"
+      ? body.speakerCongregation.trim().slice(0, 120)
+      : "";
   const chairmanName =
-    (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "") !== "" ? (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "").slice(0, 120)
+    (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "") !== ""
+      ? (typeof body.chairmanName === "string" ? body.chairmanName.trim() : "").slice(0, 120)
       : undefined;
   const watchtowerReaderName =
-    (typeof body.watchtowerReaderName === "string" ? body.watchtowerReaderName.trim() : "") !== "" ? (typeof body.watchtowerReaderName === "string" ? body.watchtowerReaderName.trim() : "").slice(0, 120)
+    (typeof body.watchtowerReaderName === "string" ? body.watchtowerReaderName.trim() : "") !== ""
+      ? (typeof body.watchtowerReaderName === "string"
+          ? body.watchtowerReaderName.trim()
+          : ""
+        ).slice(0, 120)
       : undefined;
   const isDraft = body.isDraft === true;
   const notes =
-    (typeof body.notes === "string" ? body.notes.trim() : "") !== "" ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 1000)
+    (typeof body.notes === "string" ? body.notes.trim() : "") !== ""
+      ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 1000)
       : undefined;
 
   await db.system.public_talks.create({

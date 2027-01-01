@@ -44,7 +44,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       ? rawHostName.slice(0, 120)
       : device.participantDisplayName;
   const hospitalityGroup =
-    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
+    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== ""
+      ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
       : row.hospitalityGroup;
 
   await db.system.public_talks.update(row.id, {

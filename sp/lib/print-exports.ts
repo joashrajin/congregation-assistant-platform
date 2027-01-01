@@ -1,7 +1,4 @@
-import {
-  lookupParticipantDisplayName,
-  type ParticipantIndex,
-} from "./participant-lookup";
+import { lookupParticipantDisplayName, type ParticipantIndex } from "./participant-lookup";
 
 export type CsvPrimitive = string | number | boolean | null | undefined;
 
@@ -176,10 +173,7 @@ function startsWithFormulaTrigger(text: string): boolean {
   if (trimmed.length === 0) return false;
   const trimmedFirst = trimmed.charAt(0);
   return (
-    trimmedFirst === "=" ||
-    trimmedFirst === "+" ||
-    trimmedFirst === "-" ||
-    trimmedFirst === "@"
+    trimmedFirst === "=" || trimmedFirst === "+" || trimmedFirst === "-" || trimmedFirst === "@"
   );
 }
 
@@ -190,12 +184,7 @@ export function escapeCsvCell(value: CsvPrimitive): string {
   if (value === null || value === undefined) return "";
   const raw = String(value);
   const safe = startsWithFormulaTrigger(raw) ? `'${raw}` : raw;
-  if (
-    safe.includes(",") ||
-    safe.includes('"') ||
-    safe.includes("\n") ||
-    safe.includes("\r")
-  ) {
+  if (safe.includes(",") || safe.includes('"') || safe.includes("\n") || safe.includes("\r")) {
     return `"${safe.replaceAll('"', '""')}"`;
   }
   return safe;
@@ -341,7 +330,12 @@ export function formatBranchReportPrintExport(
 ): PrintableTableData {
   const headers = ["Section", "Metric / Date", "Value", "Details"];
   const rows: string[][] = [
-    ["S-1 Summary", "Period", periodLabel, submission ? `Status: ${submission.state}` : "Status: running"],
+    [
+      "S-1 Summary",
+      "Period",
+      periodLabel,
+      submission ? `Status: ${submission.state}` : "Status: running",
+    ],
     ["S-1 Summary", "Total reports", String(totals.totalReports), ""],
     ["S-1 Summary", "Active publishers reporting", String(totals.publishersReporting), ""],
     ["S-1 Summary", "Auxiliary pioneers", String(totals.auxiliaryPioneers), ""],
@@ -409,17 +403,8 @@ export function formatHallRotaPrintExport(
       ? (peerNamesById[peerKey] ?? duty.holderPeerId)
       : duty.holderPeerId;
     const dutyLabel =
-      duty.duty === "cleaning"
-        ? "Cleaning"
-        : duty.duty === "gardening"
-          ? "Gardening"
-          : duty.duty;
-    rows.push([
-      duty.weekStart,
-      dutyLabel,
-      congName,
-      duty.localGroupLabel ?? "",
-    ]);
+      duty.duty === "cleaning" ? "Cleaning" : duty.duty === "gardening" ? "Gardening" : duty.duty;
+    rows.push([duty.weekStart, dutyLabel, congName, duty.localGroupLabel ?? ""]);
   }
 
   return {
@@ -495,7 +480,14 @@ export function formatFieldServicePrintExport(
   arrangements: readonly PrintableFieldServiceArrangementRow[],
   visits: readonly PrintableGroupVisitRow[],
 ): PrintableTableData {
-  const headers = ["Record type", "Day / Date", "Time / Status", "Group", "Location / Overseer", "Notes"];
+  const headers = [
+    "Record type",
+    "Day / Date",
+    "Time / Status",
+    "Group",
+    "Location / Overseer",
+    "Notes",
+  ];
   const rows: string[][] = [];
 
   for (let i = 0; i < arrangements.length; i += 1) {

@@ -1,13 +1,13 @@
 import type { SystemDb } from "spacepress/server";
 import { safeJsonParseStringArray } from "./hall-bridge";
-import {
-  type MigrationBundleV1,
-  type MigrationDeferredModule,
-  type MigrationMeetingPart,
-  type MigrationMeetingWeek,
-  type MigrationMobileDevice,
-  type MigrationParticipant,
-  type MigrationSourceSite,
+import type {
+  MigrationBundleV1,
+  MigrationDeferredModule,
+  MigrationMeetingPart,
+  MigrationMeetingWeek,
+  MigrationMobileDevice,
+  MigrationParticipant,
+  MigrationSourceSite,
 } from "./migration-bundle";
 import { hasAnyExtendedRows, serializeExtendedModulesFromRows } from "./migration-extended";
 
@@ -125,7 +125,7 @@ export async function buildMigrationBundleFromDb(
     const pt = partRows[i];
     if (!pt) continue;
     const weekUid = Object.hasOwn(weekUidById, String(pt.weekId))
-      ? weekUidById[String(pt.weekId)] ?? ""
+      ? (weekUidById[String(pt.weekId)] ?? "")
       : "";
     if (weekUid === "") continue;
     const assignedKey =
@@ -138,11 +138,11 @@ export async function buildMigrationBundleFromDb(
         : "";
     const assignedParticipantUid =
       assignedKey !== "" && Object.hasOwn(participantUidById, assignedKey)
-        ? participantUidById[assignedKey] ?? null
+        ? (participantUidById[assignedKey] ?? null)
         : null;
     const assistantParticipantUid =
       assistantKey !== "" && Object.hasOwn(participantUidById, assistantKey)
-        ? participantUidById[assistantKey] ?? null
+        ? (participantUidById[assistantKey] ?? null)
         : null;
 
     meetingParts.push({
@@ -170,7 +170,7 @@ export async function buildMigrationBundleFromDb(
     }
     const pKey = String(d.participantId);
     const participantUid = Object.hasOwn(participantUidById, pKey)
-      ? participantUidById[pKey] ?? ""
+      ? (participantUidById[pKey] ?? "")
       : "";
     if (participantUid === "") continue;
     const scopes = safeJsonParseStringArray(d.scopesJson);

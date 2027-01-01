@@ -151,20 +151,79 @@ describe("hall duties fill and maintenance v2", () => {
 
     const db = createMockDb({
       workspace_settings: [
-        { id: 1, singletonKey: "default", congregationName: "Riverside Congregation", privacyNoticeEnabled: false, privacyNoticeRevision: 0, privacyNoticeText: "", privacyNoticeButtonLabel: "OK" },
+        {
+          id: 1,
+          singletonKey: "default",
+          congregationName: "Riverside Congregation",
+          privacyNoticeEnabled: false,
+          privacyNoticeRevision: 0,
+          privacyNoticeText: "",
+          privacyNoticeButtonLabel: "OK",
+        },
       ],
       participants: [
-        { id: 10, participantUid: "p_admin", displayName: "Alex Morgan", groupLabel: "Group 1", roleKind: "coordinator", active: true, privacyNoticeRevisionAck: 0 },
-        { id: 11, participantUid: "p_pub", displayName: "Sam Taylor", groupLabel: "Group 2", roleKind: "publisher", active: true, privacyNoticeRevisionAck: 0 },
+        {
+          id: 10,
+          participantUid: "p_admin",
+          displayName: "Alex Morgan",
+          groupLabel: "Group 1",
+          roleKind: "coordinator",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
+        {
+          id: 11,
+          participantUid: "p_pub",
+          displayName: "Sam Taylor",
+          groupLabel: "Group 2",
+          roleKind: "publisher",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
       ],
       hall_bridge_peers: [
-        { id: 1, peerId: "lakeside", hallUid: "hall_riverside", displayName: "Lakeside Congregation", role: "partner", platform: "spacefast", revokedAt: null },
+        {
+          id: 1,
+          peerId: "lakeside",
+          hallUid: "hall_riverside",
+          displayName: "Lakeside Congregation",
+          role: "partner",
+          platform: "spacefast",
+          revokedAt: null,
+        },
       ],
       hall_bridge_duties: [
-        { id: 1, dutyKey: "2026-10-26:cleaning", hallUid: "hall_riverside", weekStart: "2026-10-26", duty: "cleaning", holderPeerId: "riverside-congregation", localGroupLabel: "Group 1", rowVersion: 1, updatedAtIso: "2026-10-01T00:00:00.000Z" },
+        {
+          id: 1,
+          dutyKey: "2026-10-26:cleaning",
+          hallUid: "hall_riverside",
+          weekStart: "2026-10-26",
+          duty: "cleaning",
+          holderPeerId: "riverside-congregation",
+          localGroupLabel: "Group 1",
+          rowVersion: 1,
+          updatedAtIso: "2026-10-01T00:00:00.000Z",
+        },
       ],
       hall_bridge_cards: [
-        { id: 1, bridgeCardId: "card_01", hallUid: "hall_riverside", code: "M-01", title: "Inspect Exit Lights", category: "electrical", frequencyMonths: 6, scheduledMonthsJson: "[4,10]", isHighRisk: false, defaultHolderPeerId: "riverside-congregation", remindersJson: "[]", checklistJson: "[]", active: true, sortOrder: 0, rowVersion: 1, updatedAtIso: "2026-10-01T00:00:00.000Z" },
+        {
+          id: 1,
+          bridgeCardId: "card_01",
+          hallUid: "hall_riverside",
+          code: "M-01",
+          title: "Inspect Exit Lights",
+          category: "electrical",
+          frequencyMonths: 6,
+          scheduledMonthsJson: "[4,10]",
+          isHighRisk: false,
+          defaultHolderPeerId: "riverside-congregation",
+          remindersJson: "[]",
+          checklistJson: "[]",
+          active: true,
+          sortOrder: 0,
+          rowVersion: 1,
+          updatedAtIso: "2026-10-01T00:00:00.000Z",
+        },
       ],
       mobile_devices: [
         {
@@ -175,8 +234,14 @@ describe("hall duties fill and maintenance v2", () => {
           platform: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           accessTokenHash: hashMobileSecret("mobile.access", adminToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: adminKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: adminKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -190,8 +255,14 @@ describe("hall duties fill and maintenance v2", () => {
           platform: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           accessTokenHash: hashMobileSecret("mobile.access", pubToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: pubKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: pubKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -214,7 +285,12 @@ describe("hall duties fill and maintenance v2", () => {
         deviceId: "dev_pub",
         token: pubToken,
         privateKey: pubKeys.privateKey,
-        body: JSON.stringify({ from: "2026-10-26", weeks: 4, duties: ["cleaning", "gardening"], pattern: [2, { congregationId: 1 }] }),
+        body: JSON.stringify({
+          from: "2026-10-26",
+          weeks: 4,
+          duties: ["cleaning", "gardening"],
+          pattern: [2, { congregationId: 1 }],
+        }),
       }) as never,
       ctx,
     );
@@ -227,7 +303,12 @@ describe("hall duties fill and maintenance v2", () => {
         deviceId: "dev_admin",
         token: adminToken,
         privateKey: adminKeys.privateKey,
-        body: JSON.stringify({ from: "2026-10-26", weeks: 4, duties: ["cleaning", "gardening"], pattern: [2, { congregationId: 1 }] }),
+        body: JSON.stringify({
+          from: "2026-10-26",
+          weeks: 4,
+          duties: ["cleaning", "gardening"],
+          pattern: [2, { congregationId: 1 }],
+        }),
       }) as never,
       ctx,
     );
@@ -243,7 +324,13 @@ describe("hall duties fill and maintenance v2", () => {
     const ctx = { db } as never;
 
     const candRes = await getCandidates(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/maintenance/candidates", deviceId: "dev_admin", token: adminToken, privateKey: adminKeys.privateKey }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/maintenance/candidates",
+        deviceId: "dev_admin",
+        token: adminToken,
+        privateKey: adminKeys.privateKey,
+      }) as never,
       ctx,
     );
     expect(candRes.status).toBe(200);
@@ -257,7 +344,11 @@ describe("hall duties fill and maintenance v2", () => {
         deviceId: "dev_admin",
         token: adminToken,
         privateKey: adminKeys.privateKey,
-        body: JSON.stringify({ bridgeCardId: "card_01", scheduledMonth: "2026-11", congregationId: 1 }),
+        body: JSON.stringify({
+          bridgeCardId: "card_01",
+          scheduledMonth: "2026-11",
+          congregationId: 1,
+        }),
       }) as never,
       ctx,
     );

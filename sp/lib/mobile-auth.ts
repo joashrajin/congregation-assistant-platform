@@ -1,9 +1,4 @@
-import {
-  createPublicKey,
-  createVerify,
-  randomBytes,
-  timingSafeEqual,
-} from "node:crypto";
+import { createPublicKey, createVerify, randomBytes, timingSafeEqual } from "node:crypto";
 import { generateOpaqueToken, hashOpaqueToken, sha256Hex } from "./crypto";
 export { sha256Hex } from "./crypto";
 import { safeJsonParseStringArray } from "./hall-bridge";
@@ -198,17 +193,11 @@ export function hashMobileSecret(
   return hashOpaqueToken(`${purpose}\0${rawSecret}`, tokenKeyOverride);
 }
 
-export function deriveInboxVersionToken(
-  deviceUid: string,
-  tokenKeyOverride?: Buffer,
-): string {
+export function deriveInboxVersionToken(deviceUid: string, tokenKeyOverride?: Buffer): string {
   return hashMobileSecret("mobile.inbox-check-token", deviceUid, tokenKeyOverride);
 }
 
-export function hashInboxVersionToken(
-  rawVersionToken: string,
-  tokenKeyOverride?: Buffer,
-): string {
+export function hashInboxVersionToken(rawVersionToken: string, tokenKeyOverride?: Buffer): string {
   return hashMobileSecret("mobile.inbox-check", rawVersionToken, tokenKeyOverride);
 }
 

@@ -85,14 +85,8 @@ export async function encryptWebPushPayload(
   );
   const sharedSecret = Buffer.from(sharedBits);
 
-  const keyInfo = Buffer.concat([
-    Buffer.from("WebPush: info\0", "utf8"),
-    uaPublic,
-    asPublic,
-  ]);
-  const ikm = Buffer.from(
-    hkdfSync("sha256", sharedSecret, authSecret, keyInfo, 32),
-  );
+  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0", "utf8"), uaPublic, asPublic]);
+  const ikm = Buffer.from(hkdfSync("sha256", sharedSecret, authSecret, keyInfo, 32));
   const cekInfo = Buffer.from("Content-Encoding: aes128gcm\0", "utf8");
   const nonceInfo = Buffer.from("Content-Encoding: nonce\0", "utf8");
   const cek = Buffer.from(hkdfSync("sha256", ikm, salt, cekInfo, 16));

@@ -3,9 +3,10 @@ import type { Db } from "spacepress/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PushSendResult, PushSubscriptionTarget } from "../sp/lib/web-push-sender";
 
-const mockSend = vi.fn<
-  (target: PushSubscriptionTarget, payload: Record<string, unknown>) => Promise<PushSendResult>
->();
+const mockSend =
+  vi.fn<
+    (target: PushSubscriptionTarget, payload: Record<string, unknown>) => Promise<PushSendResult>
+  >();
 
 vi.mock("../sp/lib/web-push-sender", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../sp/lib/web-push-sender")>();

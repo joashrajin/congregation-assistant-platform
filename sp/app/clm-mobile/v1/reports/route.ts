@@ -135,7 +135,13 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const today = new Date().toISOString().slice(0, 10);
   const month = typeof payload.month === "number" ? payload.month : 0;
   const year = typeof payload.year === "number" ? payload.year : 0;
-  if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000) {
+  if (
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12 ||
+    !Number.isInteger(year) ||
+    year < 2000
+  ) {
     return mobileError(400, "invalid_request", "Provide valid month and year.");
   }
   if (!isOpenReportMonth(year, month, today)) {
@@ -149,7 +155,11 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const sharedInMinistry = payload.sharedInMinistry === true;
   const auxiliaryPioneer = payload.auxiliaryPioneer === true;
   const bibleStudiesRaw = typeof payload.bibleStudies === "number" ? payload.bibleStudies : 0;
-  if (!Number.isInteger(bibleStudiesRaw) || bibleStudiesRaw < 0 || bibleStudiesRaw > MAX_BIBLE_STUDIES) {
+  if (
+    !Number.isInteger(bibleStudiesRaw) ||
+    bibleStudiesRaw < 0 ||
+    bibleStudiesRaw > MAX_BIBLE_STUDIES
+  ) {
     return mobileError(400, "invalid_request", "Bible studies must be a whole number.");
   }
 

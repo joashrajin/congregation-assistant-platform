@@ -172,17 +172,17 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
   if (!partakersOpt.ok) {
-    return mobileError(
-      400,
-      "memorial_partakers_too_many",
-      "Partakers count is invalid.",
-    );
+    return mobileError(400, "memorial_partakers_too_many", "Partakers count is invalid.");
   }
 
   const existingRows = await db.system.memorial_attendance.list({ where: { year }, limit: 1 });
   const existing = existingRows[0];
 
-  if (payload.expected && typeof payload.expected === "object" && !Array.isArray(payload.expected)) {
+  if (
+    payload.expected &&
+    typeof payload.expected === "object" &&
+    !Array.isArray(payload.expected)
+  ) {
     const exp = payload.expected as Record<string, unknown>;
     const curDate = existing ? existing.eventDate : null;
     const curInPerson = existing ? existing.inPersonAttendance : null;
@@ -220,9 +220,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const inPersonAttendance = inPersonOpt.value;
   const onlineAttendance = onlineOpt.value;
   const hasCounts = inPersonAttendance !== null || onlineAttendance !== null;
-  const attendance = hasCounts
-    ? (inPersonAttendance ?? 0) + (onlineAttendance ?? 0)
-    : null;
+  const attendance = hasCounts ? (inPersonAttendance ?? 0) + (onlineAttendance ?? 0) : null;
 
   if (attendance !== null && attendance > MAX_MEMORIAL_ATTENDANCE) {
     return mobileError(

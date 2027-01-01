@@ -5,10 +5,7 @@ import {
   sanitizeChecklistState,
   type BridgeAssignmentStatus,
 } from "./hall-bridge";
-import {
-  findCongregationByPeerId,
-  type HallCongregationIndex,
-} from "./mobile-hall-duties";
+import { findCongregationByPeerId, type HallCongregationIndex } from "./mobile-hall-duties";
 
 export interface MaintenanceCategoryItem {
   key: string;
@@ -92,9 +89,7 @@ export function normalizeChecklistSections(raw: unknown[]): MaintenanceChecklist
     if (typeof secRaw !== "object" || secRaw === null || Array.isArray(secRaw)) continue;
     const sec = secRaw as Record<string, unknown>;
     const heading =
-      typeof sec.heading === "string" && sec.heading.trim() !== ""
-        ? sec.heading.trim()
-        : "GENERAL";
+      typeof sec.heading === "string" && sec.heading.trim() !== "" ? sec.heading.trim() : "GENERAL";
 
     const items: MaintenanceChecklistItem[] = [];
     const itemsRaw: unknown[] = Array.isArray(sec.items) ? (sec.items as unknown[]) : [];
@@ -155,7 +150,8 @@ export function formatMaintenanceCard(
   const cong = isOwnDefault
     ? null
     : findCongregationByPeerId(congIndex, cardRow.defaultHolderPeerId);
-  const category = cardRow.category.trim() !== "" ? cardRow.category.trim().toLowerCase() : "general";
+  const category =
+    cardRow.category.trim() !== "" ? cardRow.category.trim().toLowerCase() : "general";
 
   return {
     id: cardRow.bridgeCardId,
@@ -167,7 +163,7 @@ export function formatMaintenanceCard(
     scheduledMonths: safeJsonParseNumberArray(cardRow.scheduledMonthsJson),
     isHighRisk: cardRow.isHighRisk,
     congregationId: cong ? cong.id : null,
-    congregationName: cong ? cong.name : (isOwnDefault ? null : cardRow.defaultHolderPeerId),
+    congregationName: cong ? cong.name : isOwnDefault ? null : cardRow.defaultHolderPeerId,
     reminders: safeJsonParseStringArray(cardRow.remindersJson),
     checklist: normalizeChecklistSections(safeJsonParseArray(cardRow.checklistJson)),
     hasSourcePdf: false,

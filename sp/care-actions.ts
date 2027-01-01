@@ -2,10 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
 import { isValidIsoDate } from "./lib/mobile-auth";
-import {
-  SHEPHERDING_NOTE_PURPOSE,
-  encryptProtectedText,
-} from "./lib/mobile-care-and-witnessing";
+import { SHEPHERDING_NOTE_PURPOSE, encryptProtectedText } from "./lib/mobile-care-and-witnessing";
 import { computeNoticeExpiresAt } from "./lib/mobile-notices";
 import {
   PROPOSAL_DECISION_NOTE_MAX_CHARS,

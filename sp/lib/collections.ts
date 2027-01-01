@@ -41,9 +41,7 @@ export function indexById(items: readonly IdRecord[]): IdIndex<IdRecord> {
   return out;
 }
 
-export function groupByWeekId(
-  items: readonly WeekKeyedRecord[],
-): GroupedRecords<WeekKeyedRecord> {
+export function groupByWeekId(items: readonly WeekKeyedRecord[]): GroupedRecords<WeekKeyedRecord> {
   const out: GroupedRecords<WeekKeyedRecord> = {};
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];

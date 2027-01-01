@@ -23,7 +23,11 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
   if (!canManageEmergency(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Emergency records are restricted to authorized coordinators.");
+    return mobileError(
+      403,
+      "forbidden",
+      "Emergency records are restricted to authorized coordinators.",
+    );
   }
   const rows = await db.system.emergency_families.list({ where: { familyUid: id }, limit: 1 });
   const fam = rows[0];

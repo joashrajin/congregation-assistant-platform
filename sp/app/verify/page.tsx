@@ -23,7 +23,11 @@ export default function VerifyPage({ search: query }: PageProps<"verify", { toke
   const queryToken = (query.token ?? "").trim();
   const prefilled = (state.values.token ?? query.token ?? "").trim();
   const errorFields = state.error ? state.error.fields : undefined;
-  const tokenField = bindFieldA11y("token", errorFields ? errorFields.token : undefined, "hint-token");
+  const tokenField = bindFieldA11y(
+    "token",
+    errorFields ? errorFields.token : undefined,
+    "hint-token",
+  );
 
   return (
     <>

@@ -126,9 +126,7 @@ export function splitDisplayName(displayName: string): SplitName {
 
 export function isPioneerCreditEligible(pioneerStatus: string): boolean {
   return (
-    pioneerStatus === "regular" ||
-    pioneerStatus === "special" ||
-    pioneerStatus === "missionary"
+    pioneerStatus === "regular" || pioneerStatus === "special" || pioneerStatus === "missionary"
   );
 }
 
@@ -177,7 +175,9 @@ export function buildBranchReportSummary(
   lateStudiesTotal: number,
 ): BranchReportSummary | null {
   if (submission && submission.state === "sent") {
-    const sentDateStr = submission.sentAt ? formatReadableDate(submission.sentAt.slice(0, 10)) : "earlier";
+    const sentDateStr = submission.sentAt
+      ? formatReadableDate(submission.sentAt.slice(0, 10))
+      : "earlier";
     const totalSent = submission.sentReportCount ?? 0;
     const latePart =
       submission.lateReportCount > 0

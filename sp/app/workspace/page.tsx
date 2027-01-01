@@ -113,8 +113,14 @@ export default async function WorkspacePage({ db }: PageProps) {
         </div>
         <div className="stat-card">
           <span className="stat-label">Privacy notice</span>
-          <span className={settings && settings.privacyNoticeEnabled ? "status-pill status-ok" : "status-pill"}>
-            {settings && settings.privacyNoticeEnabled ? `rev ${settings.privacyNoticeRevision}` : "off"}
+          <span
+            className={
+              settings && settings.privacyNoticeEnabled ? "status-pill status-ok" : "status-pill"
+            }
+          >
+            {settings && settings.privacyNoticeEnabled
+              ? `rev ${settings.privacyNoticeRevision}`
+              : "off"}
           </span>
         </div>
       </div>
@@ -188,6 +194,8 @@ export default async function WorkspacePage({ db }: PageProps) {
           Existing Android and iPhone/iPad Congregation Assistant apps connect directly to this
           address using one-time pairing codes.
         </p>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable mono-box must be keyboard focusable */}
+        {/* biome-ignore lint/a11y/useSemanticElements: mono-box uses region role for scrollable accessible name */}
         <div className="mono-box" tabIndex={0} role="region" aria-label="Mobile API endpoint">
           {mobileServerUrl}
         </div>
@@ -197,7 +205,9 @@ export default async function WorkspacePage({ db }: PageProps) {
         <h2>Add a person</h2>
         {addPersonState.result && (
           <div className="notice notice-ok" role="status">
-            <p>Added <strong>{addPersonState.result.displayName}</strong>.</p>
+            <p>
+              Added <strong>{addPersonState.result.displayName}</strong>.
+            </p>
           </div>
         )}
         {addPersonState.error && (
@@ -301,7 +311,9 @@ export default async function WorkspacePage({ db }: PageProps) {
         <h2>Congregation &amp; privacy notice settings</h2>
         {settingsState.result && (
           <div className="notice notice-ok" role="status">
-            <p>Saved settings for <strong>{settingsState.result.congregationName}</strong>.</p>
+            <p>
+              Saved settings for <strong>{settingsState.result.congregationName}</strong>.
+            </p>
           </div>
         )}
         {settingsState.error && (
@@ -421,10 +433,7 @@ export default async function WorkspacePage({ db }: PageProps) {
               automatically when text changes).
             </label>
           </div>
-          <FieldError
-            fieldName="privacyNoticeEnabled"
-            error={privacyNoticeEnabledField.error}
-          />
+          <FieldError fieldName="privacyNoticeEnabled" error={privacyNoticeEnabledField.error} />
 
           <div className="field">
             <label htmlFor="privacyNoticeText">Privacy notice text</label>

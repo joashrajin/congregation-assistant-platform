@@ -126,8 +126,7 @@ describe("mobile inbox version parity with feed", () => {
         mobile_request_nonces: {
           async list(opts: { where?: { deviceUid?: string; nonceHash?: string } }) {
             return seenNonces.filter(
-              (n) =>
-                n.deviceUid === opts.where?.deviceUid && n.nonceHash === opts.where?.nonceHash,
+              (n) => n.deviceUid === opts.where?.deviceUid && n.nonceHash === opts.where?.nonceHash,
             );
           },
           async create(row: { deviceUid: string; nonceHash: string; expiresAt: string }) {

@@ -34,7 +34,7 @@ describe("mobile-auth protocol helpers", () => {
     expect(
       canonicalJsonEncode({
         z: true,
-        a: "hi\n\"there\"",
+        a: 'hi\n"there"',
         b: [1, null, false],
       }),
     ).toBe('{"a":"hi\\n\\"there\\"","b":[1,null,false],"z":true}');
@@ -120,7 +120,9 @@ describe("mobile-auth protocol helpers", () => {
     const key = randomBytes(32);
     const raw = generateMobileToken();
     const a = hashMobileSecret("mobile.access", raw, key);
-    const expectedWp = createHmac("sha256", key).update(`mobile.access\0${raw}`, "utf8").digest("hex");
+    const expectedWp = createHmac("sha256", key)
+      .update(`mobile.access\0${raw}`, "utf8")
+      .digest("hex");
     expect(a).toBe(expectedWp);
 
     const r = hashMobileSecret("mobile.refresh", raw, key);
@@ -164,9 +166,10 @@ describe("mobile-auth protocol helpers", () => {
   });
 
   it("parses scopes JSON arrays while dropping empty strings, non-strings, and invalid JSON", () => {
-    expect(
-      parseScopesJson('["schedule:read", "", "assignments:self", 123, null, true]'),
-    ).toEqual(["schedule:read", "assignments:self"]);
+    expect(parseScopesJson('["schedule:read", "", "assignments:self", 123, null, true]')).toEqual([
+      "schedule:read",
+      "assignments:self",
+    ]);
     expect(parseScopesJson("[]")).toEqual([]);
     expect(parseScopesJson("{bad-json")).toEqual([]);
     expect(parseScopesJson('{"scope":"schedule:read"}')).toEqual([]);
@@ -186,9 +189,7 @@ function makeMockTable(initialRows: MockTableRow[] = []) {
     rows,
     async list(opts?: { where?: Record<string, unknown>; limit?: number }) {
       const where = opts?.where ?? {};
-      const filtered = rows.filter((row) =>
-        Object.entries(where).every(([k, v]) => row[k] === v),
-      );
+      const filtered = rows.filter((row) => Object.entries(where).every(([k, v]) => row[k] === v));
       return opts?.limit !== undefined ? filtered.slice(0, opts.limit) : filtered;
     },
     async get(id: number) {
@@ -457,7 +458,9 @@ describe("mobile device role limits defense-in-depth", () => {
           platform: "android",
           deviceName: "Pixel 8",
           appVersion: "1.0.0",
-          publicKeySpkiB64: coordKeys.publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+          publicKeySpkiB64: coordKeys.publicKey
+            .export({ format: "der", type: "spki" })
+            .toString("base64"),
           scopesJson: JSON.stringify(defaultPlanForParticipant("coordinator", "android").scopes),
           accessTokenHash: hashMobileSecret("mobile.access", coordToken, tokenKey),
           accessExpiresAt: futureIso,
@@ -493,7 +496,9 @@ describe("mobile device role limits defense-in-depth", () => {
           platform: "android",
           deviceName: "Galaxy S24",
           appVersion: "1.0.0",
-          publicKeySpkiB64: secKeys.publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+          publicKeySpkiB64: secKeys.publicKey
+            .export({ format: "der", type: "spki" })
+            .toString("base64"),
           scopesJson: JSON.stringify([
             "schedule:read",
             "schedule:candidates",

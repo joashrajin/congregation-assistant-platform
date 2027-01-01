@@ -47,7 +47,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const startDate = typeof body.start === "string" ? body.start.trim() : "";
   const endDateRaw = typeof body.end === "string" ? body.end.trim() : startDate;
   if (!isValidIsoDate(startDate) || !isValidIsoDate(endDateRaw) || endDateRaw < startDate) {
-    return mobileError(400, "invalid_request", "Valid start and end dates (YYYY-MM-DD) are required.");
+    return mobileError(
+      400,
+      "invalid_request",
+      "Valid start and end dates (YYYY-MM-DD) are required.",
+    );
   }
   const daysRaw = body.days;
   const days: string[] = [];

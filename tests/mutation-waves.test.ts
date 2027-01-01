@@ -22,10 +22,7 @@ import {
 import { GET as getInbox } from "../sp/app/clm-mobile/v1/inbox/route";
 import { POST as postInboxReadAll } from "../sp/app/clm-mobile/v1/inbox/read-all/route";
 import { PUT as putAssignmentSlots } from "../sp/app/clm-mobile/v1/assignment-slots/route";
-import {
-  assignMeetingPart,
-  createMeetingWeek,
-} from "../sp/workspace-actions";
+import { assignMeetingPart, createMeetingWeek } from "../sp/workspace-actions";
 
 type Row = Record<string, unknown> & { id: number };
 
@@ -346,8 +343,12 @@ describe("POST /clm-mobile/v1/inbox/read-all batching and parity", () => {
     ]);
     expect(readAllWaves[4]?.length).toBe(25);
     expect(readAllWaves[5]?.length).toBe(25);
-    expect(readAllWaves[4]?.every((o) => o.table === "mobile_notifications" && o.op === "update")).toBe(true);
-    expect(readAllWaves[5]?.every((o) => o.table === "mobile_notifications" && o.op === "update")).toBe(true);
+    expect(
+      readAllWaves[4]?.every((o) => o.table === "mobile_notifications" && o.op === "update"),
+    ).toBe(true);
+    expect(
+      readAllWaves[5]?.every((o) => o.table === "mobile_notifications" && o.op === "update"),
+    ).toBe(true);
 
     const readAllPayload = parseRouteJson(res);
     expect(readAllPayload.unreadCount).toBe(0);
@@ -420,7 +421,9 @@ describe("POST /clm-mobile/v1/inbox/read-all batching and parity", () => {
     const waves = harness.getWaves();
     // 3 auth waves (with null lastSeenAt) + 1 parallel read wave + 0 write waves = 4 waves
     expect(waves.length).toBe(4);
-    const updateOps = waves.flat().filter((o) => o.table === "mobile_notifications" && o.op === "update");
+    const updateOps = waves
+      .flat()
+      .filter((o) => o.table === "mobile_notifications" && o.op === "update");
     expect(updateOps).toHaveLength(0);
 
     const payload = parseRouteJson(res);
@@ -659,10 +662,12 @@ describe("PUT /clm-mobile/v1/assignment-slots parallel waves and guardrails", ()
 describe("workspace-actions createMeetingWeek and assignMeetingPart parallel waves", () => {
   it("createMeetingWeek with seedDefaults runs in 3 sequential DB waves", async () => {
     const harness = createWaveTrackingDb();
-    const res = await (createMeetingWeek as unknown as (
-      ctx: { db: unknown; user: { id: number } },
-      input: unknown,
-    ) => Promise<{ ok: boolean; weekId: number; weekDate: string }>)(
+    const res = await (
+      createMeetingWeek as unknown as (
+        ctx: { db: unknown; user: { id: number } },
+        input: unknown,
+      ) => Promise<{ ok: boolean; weekId: number; weekDate: string }>
+    )(
       { db: harness.db, user: { id: 1 } },
       {
         weekDate: "JUNE 1",
@@ -691,10 +696,12 @@ describe("workspace-actions createMeetingWeek and assignMeetingPart parallel wav
     harness.setFailOnOp("meeting_parts.create", new Error("part_insert_failed"));
 
     await expect(
-      (createMeetingWeek as unknown as (
-        ctx: { db: unknown; user: { id: number } },
-        input: unknown,
-      ) => Promise<unknown>)(
+      (
+        createMeetingWeek as unknown as (
+          ctx: { db: unknown; user: { id: number } },
+          input: unknown,
+        ) => Promise<unknown>
+      )(
         { db: harness.db, user: { id: 1 } },
         {
           weekDate: "JUNE 8",
@@ -796,10 +803,7 @@ describe("workspace-actions createMeetingWeek and assignMeetingPart parallel wav
     const prevVersion = harness.tables.meeting_weeks[0]?.rowVersion;
     harness.setFailOnOp("meeting_parts.update", new Error("update_boom"));
     await expect(
-      invoke(
-        { db: harness.db, user: { id: 99 } },
-        { partId: 60, assignedParticipantId: "1" },
-      ),
+      invoke({ db: harness.db, user: { id: 99 } }, { partId: 60, assignedParticipantId: "1" }),
     ).rejects.toThrow("update_boom");
     expect(harness.tables.meeting_weeks[0]?.rowVersion).toBe(prevVersion);
     expect(harness.tables.mobile_notifications).toHaveLength(prevNotifications);

@@ -23,10 +23,7 @@ interface MockTableRow {
   [key: string]: unknown;
 }
 
-type BridgeTableName =
-  | "hall_bridge_duties"
-  | "hall_bridge_cards"
-  | "hall_bridge_assignments";
+type BridgeTableName = "hall_bridge_duties" | "hall_bridge_cards" | "hall_bridge_assignments";
 
 interface MockListCall {
   table: BridgeTableName;
@@ -313,7 +310,9 @@ describe("sp/lib/hall-bridge-client", () => {
     });
 
     expect(parseHallRotaLink(`http://riverside.example.org/clm/hall-rota/#k=${key}`)).toBeNull();
-    expect(parseHallRotaLink("https://riverside.example.org/clm/hall-rota/#k=too-short")).toBeNull();
+    expect(
+      parseHallRotaLink("https://riverside.example.org/clm/hall-rota/#k=too-short"),
+    ).toBeNull();
   });
 
   it("extracts bridge paths and builds verifiable CLM-HALL-BRIDGE-V1 headers", () => {
@@ -352,9 +351,21 @@ describe("sp/lib/hall-bridge-client", () => {
     setOutboundDnsResolver(async () => ["93.184.216.34"]);
     const updatedPeers: { id: number; patch: Record<string, unknown> }[] = [];
     const mockDb = {
-      hall_bridge_duties: { list: async () => [], create: async () => ({ id: 1 }), update: async () => ({ id: 1 }) },
-      hall_bridge_cards: { list: async () => [], create: async () => ({ id: 1 }), update: async () => ({ id: 1 }) },
-      hall_bridge_assignments: { list: async () => [], create: async () => ({ id: 1 }), update: async () => ({ id: 1 }) },
+      hall_bridge_duties: {
+        list: async () => [],
+        create: async () => ({ id: 1 }),
+        update: async () => ({ id: 1 }),
+      },
+      hall_bridge_cards: {
+        list: async () => [],
+        create: async () => ({ id: 1 }),
+        update: async () => ({ id: 1 }),
+      },
+      hall_bridge_assignments: {
+        list: async () => [],
+        create: async () => ({ id: 1 }),
+        update: async () => ({ id: 1 }),
+      },
       hall_bridge_peers: {
         update: async (id: number, patch: Record<string, unknown>) => {
           updatedPeers.push({ id, patch });
@@ -410,7 +421,13 @@ describe("sp/lib/hall-bridge-client", () => {
     });
 
     await expect(
-      pullChangesFromHost(mockDb, hostPeer, randomBytes(32), "lakeside-south", () => "shared-secret"),
+      pullChangesFromHost(
+        mockDb,
+        hostPeer,
+        randomBytes(32),
+        "lakeside-south",
+        () => "shared-secret",
+      ),
     ).rejects.toThrow(/timed out/);
   });
 
@@ -484,9 +501,21 @@ describe("sp/lib/hall-bridge-client", () => {
       workspace_settings: {
         list: async () => [{ id: 1, singletonKey: "default", congregationName: "Lakeside South" }],
       },
-      hall_bridge_duties: { list: async () => [], create: async () => ({ id: 1 }), update: async () => ({ id: 1 }) },
-      hall_bridge_cards: { list: async () => [], create: async () => ({ id: 1 }), update: async () => ({ id: 1 }) },
-      hall_bridge_assignments: { list: async () => [], create: async () => ({ id: 1 }), update: async () => ({ id: 1 }) },
+      hall_bridge_duties: {
+        list: async () => [],
+        create: async () => ({ id: 1 }),
+        update: async () => ({ id: 1 }),
+      },
+      hall_bridge_cards: {
+        list: async () => [],
+        create: async () => ({ id: 1 }),
+        update: async () => ({ id: 1 }),
+      },
+      hall_bridge_assignments: {
+        list: async () => [],
+        create: async () => ({ id: 1 }),
+        update: async () => ({ id: 1 }),
+      },
     };
 
     let inFlight = 0;
@@ -549,9 +578,19 @@ describe("sp/lib/hall-bridge-client", () => {
   it("validates invalid items before querying DB and issues 0 queries when no valid rows exist", async () => {
     const mock = createBridgeMockDb();
     const res = await applyBridgeBatchToDb(mock.db, "hall_main_001", {
-      hallDuties: [null, "bad", { weekStart: "not-a-date", duty: "cleaning", holderPeerId: "peer-a" }],
-      maintenanceCards: [123, { bridgeCardId: "x", code: "", title: "", defaultHolderPeerId: "peer-a" }],
-      maintenanceAssignments: [[], { bridgeAssignmentId: "bad", bridgeCardId: "card_1", code: "A1" }],
+      hallDuties: [
+        null,
+        "bad",
+        { weekStart: "not-a-date", duty: "cleaning", holderPeerId: "peer-a" },
+      ],
+      maintenanceCards: [
+        123,
+        { bridgeCardId: "x", code: "", title: "", defaultHolderPeerId: "peer-a" },
+      ],
+      maintenanceAssignments: [
+        [],
+        { bridgeAssignmentId: "bad", bridgeCardId: "card_1", code: "A1" },
+      ],
     });
 
     expect(res).toEqual({ applied: 0, skipped: 7, conflicts: [] });

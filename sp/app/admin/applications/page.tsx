@@ -110,25 +110,43 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
         <div className="stat-grid">
           <div className="stat-card">
             <span className="stat-label">CLM_DATA_KEY</span>
-            <span className={cryptoHealth.dataKeyConfigured ? "status-pill status-ok" : "status-pill status-warn"}>
+            <span
+              className={
+                cryptoHealth.dataKeyConfigured ? "status-pill status-ok" : "status-pill status-warn"
+              }
+            >
               {cryptoHealth.dataKeyConfigured ? "ok" : "missing"}
             </span>
           </div>
           <div className="stat-card">
             <span className="stat-label">CLM_TOKEN_KEY</span>
-            <span className={cryptoHealth.tokenKeyConfigured ? "status-pill status-ok" : "status-pill status-warn"}>
+            <span
+              className={
+                cryptoHealth.tokenKeyConfigured
+                  ? "status-pill status-ok"
+                  : "status-pill status-warn"
+              }
+            >
               {cryptoHealth.tokenKeyConfigured ? "ok" : "missing"}
             </span>
           </div>
           <div className="stat-card">
             <span className="stat-label">Distinct keys</span>
-            <span className={cryptoHealth.keysDistinct ? "status-pill status-ok" : "status-pill status-warn"}>
+            <span
+              className={
+                cryptoHealth.keysDistinct ? "status-pill status-ok" : "status-pill status-warn"
+              }
+            >
               {cryptoHealth.keysDistinct ? "ok" : "not met"}
             </span>
           </div>
           <div className="stat-card">
             <span className="stat-label">Envelope test</span>
-            <span className={cryptoHealth.roundTripVerified ? "status-pill status-ok" : "status-pill status-err"}>
+            <span
+              className={
+                cryptoHealth.roundTripVerified ? "status-pill status-ok" : "status-pill status-err"
+              }
+            >
               {cryptoHealth.roundTripVerified ? "verified" : "failed"}
             </span>
           </div>
@@ -193,7 +211,12 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                     <input type="hidden" name="decision" value="approve" />
                     <div className="field">
                       <label htmlFor={`note-approve-${app.id}`}>Approval note (optional)</label>
-                      <input id={`note-approve-${app.id}`} name="decisionNote" type="text" maxLength={600} />
+                      <input
+                        id={`note-approve-${app.id}`}
+                        name="decisionNote"
+                        type="text"
+                        maxLength={600}
+                      />
                     </div>
                     <button className="button button-full" type="submit">
                       Approve and queue
@@ -205,7 +228,12 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
                     <input type="hidden" name="decision" value="decline" />
                     <div className="field">
                       <label htmlFor={`note-decline-${app.id}`}>Decline note (optional)</label>
-                      <input id={`note-decline-${app.id}`} name="decisionNote" type="text" maxLength={600} />
+                      <input
+                        id={`note-decline-${app.id}`}
+                        name="decisionNote"
+                        type="text"
+                        maxLength={600}
+                      />
                     </div>
                     <button className="button button-danger button-full" type="submit">
                       Decline
@@ -342,7 +370,9 @@ export default async function AdminApplicationsPage({ db }: PageProps) {
         <h2>Approved Space provisioning checklist</h2>
         <div className="card">
           <ol className="steps-list">
-            <li>Create a dedicated Space for the congregation and connect GitHub push-to-deploy.</li>
+            <li>
+              Create a dedicated Space for the congregation and connect GitHub push-to-deploy.
+            </li>
             <li>
               Generate two distinct 32-byte keys (<code>openssl rand -hex 32</code>) and set{" "}
               <code>CLM_DATA_KEY</code> and <code>CLM_TOKEN_KEY</code> in Environment Variables.

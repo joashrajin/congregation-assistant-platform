@@ -43,16 +43,28 @@ function matchesFieldCondition(value: unknown, condition: unknown): boolean {
   const ops = condition as Record<string, unknown>;
   if ("eq" in ops && value !== ops.eq) return false;
   if ("ne" in ops && value === ops.ne) return false;
-  if ("gt" in ops && !(typeof value === typeof ops.gt && (value as string | number) > (ops.gt as string | number))) {
+  if (
+    "gt" in ops &&
+    !(typeof value === typeof ops.gt && (value as string | number) > (ops.gt as string | number))
+  ) {
     return false;
   }
-  if ("gte" in ops && !(typeof value === typeof ops.gte && (value as string | number) >= (ops.gte as string | number))) {
+  if (
+    "gte" in ops &&
+    !(typeof value === typeof ops.gte && (value as string | number) >= (ops.gte as string | number))
+  ) {
     return false;
   }
-  if ("lt" in ops && !(typeof value === typeof ops.lt && (value as string | number) < (ops.lt as string | number))) {
+  if (
+    "lt" in ops &&
+    !(typeof value === typeof ops.lt && (value as string | number) < (ops.lt as string | number))
+  ) {
     return false;
   }
-  if ("lte" in ops && !(typeof value === typeof ops.lte && (value as string | number) <= (ops.lte as string | number))) {
+  if (
+    "lte" in ops &&
+    !(typeof value === typeof ops.lte && (value as string | number) <= (ops.lte as string | number))
+  ) {
     return false;
   }
   if ("in" in ops) {
@@ -64,7 +76,8 @@ function matchesFieldCondition(value: unknown, condition: unknown): boolean {
     if (Array.isArray(arr) && arr.includes(value)) return false;
   }
   if ("isNull" in ops && ops.isNull === true && value !== null && value !== undefined) return false;
-  if ("isNotNull" in ops && ops.isNotNull === true && (value === null || value === undefined)) return false;
+  if ("isNotNull" in ops && ops.isNotNull === true && (value === null || value === undefined))
+    return false;
   return true;
 }
 
@@ -167,7 +180,11 @@ class InstrumentedMockDb {
         return found;
       },
       create: async (data: Row) => {
-        const source = this.tables[tableName] ?? (this.tables[tableName] = []);
+        let source = this.tables[tableName];
+        if (!source) {
+          source = [];
+          this.tables[tableName] = source;
+        }
         const nextId = source.length + 1;
         const row = { id: nextId, ...data };
         source.push(row);
@@ -240,7 +257,9 @@ describe("indexed schedule where predicates", () => {
   const dataKeyBuf = randomBytes(32);
   const tokenKeyBuf = randomBytes(32);
   const keyPair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const pubKeySpkiB64 = keyPair.publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const pubKeySpkiB64 = keyPair.publicKey
+    .export({ format: "der", type: "spki" })
+    .toString("base64");
   const accessToken = "test-mobile-access-token-1234567890abcdef";
   const deviceUid = "dev-test-001";
   let nonceCounter = 0;
@@ -257,7 +276,11 @@ describe("indexed schedule where predicates", () => {
     else process.env.CLM_TOKEN_KEY = origTokenKey;
   });
 
-  function makeSignedRequest(routePath: string, queryRecord: Record<string, string> = {}, params: Record<string, string> = {}) {
+  function makeSignedRequest(
+    routePath: string,
+    queryRecord: Record<string, string> = {},
+    params: Record<string, string> = {},
+  ) {
     nonceCounter += 1;
     const timestamp = String(Math.floor(Date.now() / 1000));
     const nonce = `nonce-${String(nonceCounter).padStart(16, "0")}`;
@@ -510,7 +533,9 @@ describe("indexed schedule where predicates", () => {
     });
     expect(weeksQuery?.opts?.orderBy).toEqual({ meetingDate: "asc" });
 
-    const partsListQueries = mock.queries.filter((q) => q.table === "meeting_parts" && q.op === "list");
+    const partsListQueries = mock.queries.filter(
+      (q) => q.table === "meeting_parts" && q.op === "list",
+    );
     // First call looks up partUid, second call fetches parts for targetWeekIds ([92, 91])
     expect(partsListQueries).toHaveLength(2);
     expect(partsListQueries[1]?.opts?.where).toEqual({
@@ -597,7 +622,13 @@ describe("indexed schedule where predicates", () => {
       meeting_weeks: weeks,
       meeting_parts: parts,
       participants: [
-        { id: 1, participantUid: "p-1", displayName: "Alice", roleKind: "coordinator", active: true },
+        {
+          id: 1,
+          participantUid: "p-1",
+          displayName: "Alice",
+          roleKind: "coordinator",
+          active: true,
+        },
       ],
     });
 
@@ -620,7 +651,15 @@ describe("indexed schedule where predicates", () => {
     const emptyMock = new InstrumentedMockDb({
       meeting_weeks: [],
       meeting_parts: [],
-      participants: [{ id: 1, participantUid: "p-1", displayName: "Alice", roleKind: "coordinator", active: true }],
+      participants: [
+        {
+          id: 1,
+          participantUid: "p-1",
+          displayName: "Alice",
+          roleKind: "coordinator",
+          active: true,
+        },
+      ],
     });
     const emptyTree = await WorkspaceSchedulePage({ db: emptyMock.asDb() } as never);
     expect(collectJsxText(emptyTree).join(" ")).toContain("No meeting weeks created yet.");
@@ -657,7 +696,11 @@ describe("indexed schedule where predicates", () => {
     mock.resetMetrics();
     const candRoute = `/clm-mobile/v1/parts/${String(targetPart.partUid)}/candidates`;
     const candRes = await getCandidates(
-      makeSignedRequest(candRoute, { role: "chairman" }, { id: String(targetPart.partUid) }) as never,
+      makeSignedRequest(
+        candRoute,
+        { role: "chairman" },
+        { id: String(targetPart.partUid) },
+      ) as never,
       { db: mock.asDb() } as never,
     );
     expect(candRes.status).toBe(200);

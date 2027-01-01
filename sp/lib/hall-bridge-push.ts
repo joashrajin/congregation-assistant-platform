@@ -61,9 +61,7 @@ interface ActivePushPeer {
 }
 
 type PeerPushOutcome =
-  | { status: "pushed" }
-  | { status: "conflict" }
-  | { status: "failed"; error: string };
+  { status: "pushed" } | { status: "conflict" } | { status: "failed"; error: string };
 
 export async function pushBridgeChangesToPeers(
   db: SystemDb,

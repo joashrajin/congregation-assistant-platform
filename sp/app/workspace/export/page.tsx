@@ -6,7 +6,8 @@ export const access = "admin";
 
 export const metadata = {
   title: "Export congregation backup",
-  description: "Export an encrypted clm-migration-v1 backup envelope for WordPress or another Spacefast Space.",
+  description:
+    "Export an encrypted clm-migration-v1 backup envelope for WordPress or another Spacefast Space.",
   robots: { index: false, follow: false },
 };
 
@@ -60,9 +61,15 @@ export default function WorkspaceExportPage(_props: PageProps) {
             </p>
             <div className="field">
               <label htmlFor="exportKeyOut">
-                Transfer key {exportState.result.generatedKey ? "(freshly generated — save separately)" : ""}
+                Transfer key{" "}
+                {exportState.result.generatedKey ? "(freshly generated — save separately)" : ""}
               </label>
-              <input id="exportKeyOut" type="text" readOnly value={exportState.result.transferKey} />
+              <input
+                id="exportKeyOut"
+                type="text"
+                readOnly
+                value={exportState.result.transferKey}
+              />
             </div>
             <div className="field">
               <label htmlFor="exportEnvelopeOut">Encrypted clm-migration-v1 JSON envelope</label>

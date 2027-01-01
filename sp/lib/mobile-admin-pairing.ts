@@ -41,7 +41,7 @@ export const HALL_ROTA_WEEKS = 26;
 export const HALL_ROTA_HEADERS: Record<string, string> = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "private, no-store, no-cache, must-revalidate, max-age=0",
-  "pragma": "no-cache",
+  pragma: "no-cache",
   "x-robots-tag": "noindex, nofollow, noarchive, nosnippet",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
@@ -309,20 +309,16 @@ export function formatWaitingCodeRecord(
 ): Record<string, unknown> {
   const participant = participantsById[String(grant.participantId)] ?? null;
   const creator =
-    grant.createdByUserId < 0
-      ? (participantsById[String(-grant.createdByUserId)] ?? null)
-      : null;
+    grant.createdByUserId < 0 ? (participantsById[String(-grant.createdByUserId)] ?? null) : null;
   const isParticipantMode = grant.mode === "participant";
   const createdForOther =
-    grant.createdByUserId < 0
-      ? -grant.createdByUserId !== grant.participantId
-      : true;
+    grant.createdByUserId < 0 ? -grant.createdByUserId !== grant.participantId : true;
   return {
     id: grant.grantUid,
     mode: grant.mode,
     clientType: grant.clientType,
     participantName: isParticipantMode ? (participant ? participant.displayName : null) : null,
-    personName: isParticipantMode ? null : (participant ? participant.displayName : null),
+    personName: isParticipantMode ? null : participant ? participant.displayName : null,
     groupLabel: isParticipantMode ? (participant ? (participant.groupLabel ?? "") : "") : null,
     forOther: !isParticipantMode && createdForOther,
     createdByName: creator ? creator.displayName : null,
@@ -394,9 +390,7 @@ export function formatConnectLinkRow(
 ): Record<string, unknown> {
   const participant = participantsById[String(grant.participantId)] ?? null;
   const creator =
-    grant.createdByUserId < 0
-      ? (participantsById[String(-grant.createdByUserId)] ?? null)
-      : null;
+    grant.createdByUserId < 0 ? (participantsById[String(-grant.createdByUserId)] ?? null) : null;
   const isAdminGrant = grant.mode === "admin";
   const expMs = parseMobileDateTimeMs(grant.expiresAt);
   let status: "waiting" | "used" | "revoked" | "expired" = "waiting";
@@ -620,10 +614,18 @@ export async function handleCreateConnectLinkRequest(params: {
 
   const body = parseJsonObject(params.request.body);
   if (!body) {
-    return mobileError(400, "invalid_request", "Expected a JSON object with participantId and optional clientType.");
+    return mobileError(
+      400,
+      "invalid_request",
+      "Expected a JSON object with participantId and optional clientType.",
+    );
   }
   if (!hasOnlyAllowedKeys(body, ["participantId", "clientType"])) {
-    return mobileError(400, "invalid_request", "Expected a JSON object with participantId and optional clientType.");
+    return mobileError(
+      400,
+      "invalid_request",
+      "Expected a JSON object with participantId and optional clientType.",
+    );
   }
 
   const rawParticipantId =

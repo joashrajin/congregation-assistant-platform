@@ -26,11 +26,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const caller = auth.device;
 
   if (!isCoordinatorRole(caller.participantRoleKind)) {
-    return mobileError(
-      403,
-      "forbidden",
-      "Only a Coordinator can pair a phone for another person.",
-    );
+    return mobileError(403, "forbidden", "Only a Coordinator can pair a phone for another person.");
   }
 
   const rows = await db.system.participants.list({

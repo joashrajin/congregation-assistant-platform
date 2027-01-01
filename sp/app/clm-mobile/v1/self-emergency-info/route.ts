@@ -34,11 +34,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       record: null,
     });
   }
-  const dec = decryptProtectedText(
-    EMERGENCY_RECORD_PURPOSE,
-    mine.familyUid,
-    mine.recordEncrypted,
-  );
+  const dec = decryptProtectedText(EMERGENCY_RECORD_PURPOSE, mine.familyUid, mine.recordEncrypted);
   if (!dec.ok) {
     return mobileError(
       503,
@@ -81,7 +77,11 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     parseStringListJson(f.memberParticipantUidsJson).includes(device.participantUid),
   );
   if (!mine) {
-    return mobileError(404, "not_found", "No household emergency profile is linked to your account.");
+    return mobileError(
+      404,
+      "not_found",
+      "No household emergency profile is linked to your account.",
+    );
   }
   const serialized = JSON.stringify(body.payload) ?? "";
   if (serialized.length > 8000) {

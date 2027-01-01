@@ -1,0 +1,37 @@
+pre-commit:
+  parallel: false
+  commands:
+    biome:
+      glob: "*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,css,json}"
+      exclude:
+        - "sp/_generated/**"
+        - "sp/dist/**"
+        - "dist/**"
+        - "package-lock.json"
+        - "node_modules/**"
+        - ".spacefast/**"
+        - ".spacepress/**"
+        - ".sp/**"
+      run: npx biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+    typecheck:
+      run: npm run typecheck
+    test:
+      run: npm test
+
+pre-push:
+  piped: true
+  commands:
+    lint:
+      run: npm run lint
+    format-check:
+      run: npm run format:check
+    wp-build:
+      run: npm run wp:build
+    typecheck:
+      run: npm run typecheck
+    check:
+      run: npm run check
+    test:
+      run: npm test
+    sf-check:
+      run: npm run sf:check

@@ -57,8 +57,7 @@ export async function PATCH(request: RouteRequest, { db }: RouteCtx): Promise<Ro
     return mobileError(404, "not_found", "Notice not found.");
   }
 
-  const expectedRevision =
-    typeof payload.revision === "string" ? payload.revision.trim() : "";
+  const expectedRevision = typeof payload.revision === "string" ? payload.revision.trim() : "";
   if (expectedRevision !== "" && expectedRevision !== existing.revision) {
     return mobileError(
       409,
@@ -69,10 +68,8 @@ export async function PATCH(request: RouteRequest, { db }: RouteCtx): Promise<Ro
 
   const groups = buildLocalGroups(activeParticipants);
 
-  const nextTitle =
-    typeof payload.title === "string" ? payload.title.trim() : existing.title;
-  const nextBody =
-    typeof payload.body === "string" ? payload.body.trim() : existing.body;
+  const nextTitle = typeof payload.title === "string" ? payload.title.trim() : existing.title;
+  const nextBody = typeof payload.body === "string" ? payload.body.trim() : existing.body;
   if (nextTitle.length > NOTICE_MAX_TITLE_CHARS) {
     return mobileError(400, "invalid_request", "Title is too long.");
   }
@@ -98,8 +95,7 @@ export async function PATCH(request: RouteRequest, { db }: RouteCtx): Promise<Ro
     nextAudience = parseNoticeAudienceType(rawAud);
   }
 
-  let nextGroupLabel: string | null =
-    nextAudience === "group" ? existing.audienceGroupLabel : null;
+  let nextGroupLabel: string | null = nextAudience === "group" ? existing.audienceGroupLabel : null;
   if (nextAudience === "group" && Object.hasOwn(payload, "audienceGroupId")) {
     const gid = payload.audienceGroupId;
     if (typeof gid !== "number" || !Number.isInteger(gid) || gid < 1) {
@@ -119,8 +115,7 @@ export async function PATCH(request: RouteRequest, { db }: RouteCtx): Promise<Ro
     nextGroupLabel = foundLabel;
   }
 
-  const nextPinned =
-    typeof payload.isPinned === "boolean" ? payload.isPinned : existing.isPinned;
+  const nextPinned = typeof payload.isPinned === "boolean" ? payload.isPinned : existing.isPinned;
   const nextStanding =
     typeof payload.isStanding === "boolean" ? payload.isStanding : existing.isStanding;
 

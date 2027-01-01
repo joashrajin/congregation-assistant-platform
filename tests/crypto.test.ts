@@ -75,18 +75,22 @@ describe("crypto envelope and token helpers", () => {
     const badTag = Buffer.from(parts[3], "base64");
     badTag[0] ^= 0xff;
     expect(() =>
-      decryptEnvelope(`${parts[0]}:${parts[1]}:${parts[2]}:${badTag.toString("base64")}:${parts[4]}`, ctx),
+      decryptEnvelope(
+        `${parts[0]}:${parts[1]}:${parts[2]}:${badTag.toString("base64")}:${parts[4]}`,
+        ctx,
+      ),
     ).toThrow();
 
     const badCt = Buffer.from(parts[4], "base64");
     badCt[0] ^= 0x01;
     expect(() =>
-      decryptEnvelope(`${parts[0]}:${parts[1]}:${parts[2]}:${parts[3]}:${badCt.toString("base64")}`, ctx),
+      decryptEnvelope(
+        `${parts[0]}:${parts[1]}:${parts[2]}:${parts[3]}:${badCt.toString("base64")}`,
+        ctx,
+      ),
     ).toThrow();
 
-    expect(() =>
-      decryptEnvelope(sealed, { purpose: "other-purpose", recordId: "42" }),
-    ).toThrow();
+    expect(() => decryptEnvelope(sealed, { purpose: "other-purpose", recordId: "42" })).toThrow();
 
     expect(() =>
       decryptEnvelope(sealed, { purpose: "application-note", recordId: "43" }),
@@ -193,9 +197,7 @@ describe("crypto envelope and token helpers", () => {
   });
 
   it("computes deterministic lowercase SHA-256 hex digests for UTF-8 inputs", () => {
-    expect(sha256Hex("")).toBe(
-      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    );
+    expect(sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     expect(sha256Hex("abc")).toBe(
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );

@@ -54,8 +54,8 @@ export default async function Home({ user, db }: PageProps) {
           <h2>Connected mobile apps</h2>
           <p>
             This workspace serves the canonical <code>CLM-MOBILE-V1</code> P-256 signed API at{" "}
-            <code>/clm-mobile/v1</code>, including pairing v2 with scannable QR codes, live
-            schedule slots, and personal inbox alerts.
+            <code>/clm-mobile/v1</code>, including pairing v2 with scannable QR codes, live schedule
+            slots, and personal inbox alerts.
           </p>
         </section>
       </>
@@ -69,8 +69,8 @@ export default async function Home({ user, db }: PageProps) {
         <h1>Phone-first tools, separate congregation databases.</h1>
         <p className="lead">
           Manage onboarding, people, meeting schedules, and paired devices directly from your phone
-          — keeping the familiar Congregation Assistant Android and iPhone/iPad apps while
-          upgrading the backend underneath.
+          — keeping the familiar Congregation Assistant Android and iPhone/iPad apps while upgrading
+          the backend underneath.
         </p>
         <div className="actions">
           {isAdmin ? (

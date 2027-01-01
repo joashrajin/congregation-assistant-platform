@@ -5,10 +5,7 @@ import {
   parseJsonObject,
   requireMobileAuth,
 } from "../../../../lib/mobile-http";
-import {
-  canManageMinistrySchedules,
-  parseGroupVisitStatus,
-} from "../../../../lib/mobile-ministry";
+import { canManageMinistrySchedules, parseGroupVisitStatus } from "../../../../lib/mobile-ministry";
 import { isValidIsoDate } from "../../../../lib/mobile-pioneers";
 import { generateUid, isValidRequestId } from "../../../../lib/mobile-requests";
 
@@ -56,18 +53,26 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const groupLabel = typeof body.groupLabel === "string" ? body.groupLabel.trim().slice(0, 60) : "";
   const visitDate = typeof body.visitDate === "string" ? body.visitDate.trim() : "";
   if (groupLabel === "" || !isValidIsoDate(visitDate)) {
-    return mobileError(400, "invalid_request", "groupLabel and valid visitDate (YYYY-MM-DD) are required.");
+    return mobileError(
+      400,
+      "invalid_request",
+      "groupLabel and valid visitDate (YYYY-MM-DD) are required.",
+    );
   }
   const rawId = typeof body.id === "string" ? body.id.trim() : "";
   const visitUid = rawId !== "" && isValidRequestId(rawId) ? rawId : generateUid("gv");
   const rawEnd = typeof body.endDate === "string" ? body.endDate.trim() : "";
   const endDate = rawEnd !== "" && isValidIsoDate(rawEnd) ? rawEnd : undefined;
   const overseerName =
-    (typeof body.overseerName === "string" ? body.overseerName.trim() : "") !== "" ? (typeof body.overseerName === "string" ? body.overseerName.trim() : "").slice(0, 120)
+    (typeof body.overseerName === "string" ? body.overseerName.trim() : "") !== ""
+      ? (typeof body.overseerName === "string" ? body.overseerName.trim() : "").slice(0, 120)
       : undefined;
-  const status = parseGroupVisitStatus(typeof body.status === "string" ? body.status.trim() : "scheduled");
+  const status = parseGroupVisitStatus(
+    typeof body.status === "string" ? body.status.trim() : "scheduled",
+  );
   const notes =
-    (typeof body.notes === "string" ? body.notes.trim() : "") !== "" ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 1000)
+    (typeof body.notes === "string" ? body.notes.trim() : "") !== ""
+      ? (typeof body.notes === "string" ? body.notes.trim() : "").slice(0, 1000)
       : undefined;
   const nowIso = new Date().toISOString();
 

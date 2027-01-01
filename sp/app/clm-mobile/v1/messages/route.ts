@@ -213,7 +213,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   if (readVapidConfig()) {
     try {
-      let participantIds: number[] | undefined = undefined;
+      let participantIds: number[] | undefined;
       if (audienceType !== "all") {
         const recipients = await db.system.participants.list({
           where: { active: true },

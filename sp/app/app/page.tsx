@@ -21,8 +21,8 @@ export default function MobileWebAppShellPage() {
       <section className="card" style={{ marginBottom: "1rem" }}>
         <h2 style={{ fontSize: "1.1rem", marginTop: 0 }}>Connect your phone or iPad</h2>
         <p>
-          Open <strong>Mobile devices</strong> in your congregation workspace to generate a
-          one-time pairing link or QR code. Paired devices authenticate directly with{" "}
+          Open <strong>Mobile devices</strong> in your congregation workspace to generate a one-time
+          pairing link or QR code. Paired devices authenticate directly with{" "}
           <code>/clm-mobile/v1</code> using per-device P-256 keys.
         </p>
         <p style={{ marginBottom: 0, display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
@@ -53,8 +53,8 @@ export default function MobileWebAppShellPage() {
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Field Service Reports</h3>
           <p className="eyebrow-note" style={{ marginBottom: 0 }}>
-            Monthly self-reports, pioneer credit hours, group overseer checks, and S-1 branch
-            status via <code>/reports</code> and <code>/field-service</code>.
+            Monthly self-reports, pioneer credit hours, group overseer checks, and S-1 branch status
+            via <code>/reports</code> and <code>/field-service</code>.
           </p>
         </div>
         <div className="card">

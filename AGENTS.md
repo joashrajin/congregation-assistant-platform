@@ -4,15 +4,22 @@ This repository holds **Congregation Assistant Platform**, built with **SpacePre
 
 ## Dual-target requirement
 
-Every change must pass all five local checks before commit, in the same dependency-safe order run by CI (`.github/workflows/ci.yml`):
+Every change must pass linting, formatting, and all five dual-target checks before pushing to `main`, in the dependency-safe order run by CI (`.github/workflows/ci.yml`):
 
-1. `npm run wp:build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/` and generates gitignored `sp/_generated/*.d.ts` and `sp/_generated/types/**/*.d.ts` required by TypeScript on clean checkouts)
-2. `npm run typecheck` (`tsc --noEmit` — run after `npm run wp:build` on clean checkouts)
-3. `npm run check` (`spacepress check`)
-4. `npm test` (Vitest unit tests)
-5. `npm run sf:check` (`sf check --api-url https://api.spacefast.com` — verifies Spacefast deployment readiness; requires outbound HTTPS access to `api.spacefast.com`)
+1. `npm run format` / `npm run format:check` (`biome format --write .` / `biome format .` — enforces 2-space indentation, double quotes, and semicolons across `.ts`, `.tsx`, `.css`, and non-generated `.json` files, excluding `sp/_generated/`, `sp/dist/`, and `package-lock.json`)
+2. `npm run lint` / `npm run lint:fix` (`biome lint .` / `biome lint --write .` — enforces strict Biome static lint rules)
+3. `npm run wp:build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/` and generates gitignored `sp/_generated/*.d.ts` and `sp/_generated/types/**/*.d.ts` required by TypeScript on clean checkouts)
+4. `npm run typecheck` (`tsc --noEmit` — run after `npm run wp:build` on clean checkouts)
+5. `npm run check` (`spacepress check`)
+6. `npm test` (Vitest unit tests)
+7. `npm run sf:check` (`sf check --api-url https://api.spacefast.com` — verifies Spacefast deployment readiness; requires outbound HTTPS access to `api.spacefast.com`)
 
-GitHub Actions runs this exact sequence in the `verify` job (`.github/workflows/ci.yml`) on every pull request and push to `main` using Node.js 22 and `npm ci`. Pull request runs cancel superseded in-progress runs for the same PR, while `main` push runs always finish. Keep `package-lock.json` in sync whenever `package.json` dependencies change so `npm ci` stays deterministic (and configure `main` branch protection in GitHub repository settings to require the `verify` check before merge).
+Local git hooks are managed by **Lefthook** (`lefthook.yml`) and installed automatically by `npm install` (via the `prepare` script: `lefthook install`):
+
+- `pre-commit` runs strict Biome checks on staged files (excluding `sp/_generated/`, `sp/dist/`, `package-lock.json`, `node_modules/`, `.spacefast/`, `.spacepress/`, and `.sp/`), followed by `npm run typecheck` and `npm test`.
+- `pre-push` runs full verification (`npm run lint`, `npm run format:check`, `npm run wp:build`, `npm run typecheck`, `npm run check`, `npm test`, and `npm run sf:check`) so unchecked commits do not deploy to Spacefast.
+
+GitHub Actions runs the dual-target sequence in `.github/workflows/ci.yml` on every pull request and push to `main` using Node.js 22 and `npm ci`. Pull request runs cancel superseded in-progress runs for the same PR, while `main` push runs always finish. Keep `package-lock.json` in sync whenever `package.json` dependencies change so `npm ci` stays deterministic (and configure `main` branch protection in GitHub repository settings to require the `verify` check before merge).
 
 Do not add a top-level `"build"` script to `package.json`: Spacefast's publish detector interprets `"build"` as a generic static-site Node build expecting a static output folder instead of deploying `spacepress.config.ts` + `sp/` directly as a managed SpacePress app.
 

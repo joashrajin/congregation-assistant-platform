@@ -237,7 +237,10 @@ export function buildHallDutyPlanResponse(params: {
         ? MAX_HALL_DUTY_WEEKS
         : Math.floor(params.weekCount);
 
-  const byWeek: Record<string, { cleaning: HallDutyAssigneePayload | null; gardening: HallDutyAssigneePayload | null }> = {};
+  const byWeek: Record<
+    string,
+    { cleaning: HallDutyAssigneePayload | null; gardening: HallDutyAssigneePayload | null }
+  > = {};
 
   for (let i = 0; i < params.dutyRows.length; i += 1) {
     const row = params.dutyRows[i];
@@ -245,10 +248,10 @@ export function buildHallDutyPlanResponse(params: {
     const weekStart = mondayOfDate(row.weekStart);
     const weekKey = `w:${weekStart}`;
     const existingBucket = Object.hasOwn(byWeek, weekKey) ? byWeek[weekKey] : undefined;
-    const bucket: { cleaning: HallDutyAssigneePayload | null; gardening: HallDutyAssigneePayload | null } =
-      existingBucket
-        ? existingBucket
-        : { cleaning: null, gardening: null };
+    const bucket: {
+      cleaning: HallDutyAssigneePayload | null;
+      gardening: HallDutyAssigneePayload | null;
+    } = existingBucket ? existingBucket : { cleaning: null, gardening: null };
     if (!existingBucket) {
       byWeek[weekKey] = bucket;
     }

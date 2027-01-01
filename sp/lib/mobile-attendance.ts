@@ -179,7 +179,7 @@ export function computeMeetingSlotsForMonth(params: {
         skipReason: manualSkip ? (rec ? rec.skipReason : null) : null,
         automaticSkip,
         automaticReason: automaticSkip ? autoSkipReason : null,
-        circuitVisit: rec ? (rec.circuitVisit || isCircuitVisit) : isCircuitVisit,
+        circuitVisit: rec ? rec.circuitVisit || isCircuitVisit : isCircuitVisit,
         onlineExpected: true,
       });
     }
@@ -189,7 +189,11 @@ export function computeMeetingSlotsForMonth(params: {
   return slots;
 }
 
-export function averageStat(values: number[]): { meetings: number; total: number; average: number | null } {
+export function averageStat(values: number[]): {
+  meetings: number;
+  total: number;
+  average: number | null;
+} {
   const count = values.length;
   if (count === 0) {
     return { meetings: 0, total: 0, average: null };

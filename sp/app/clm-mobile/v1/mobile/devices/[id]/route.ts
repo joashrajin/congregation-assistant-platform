@@ -29,11 +29,7 @@ export async function DELETE(request: RouteRequest, { db }: RouteCtx): Promise<R
     return mobileError(400, "invalid_request", "Device ID is required.");
   }
   if (targetDeviceUid === caller.deviceUid) {
-    return mobileError(
-      409,
-      "current_device",
-      "Use Sign out on this device to disconnect it.",
-    );
+    return mobileError(409, "current_device", "Use Sign out on this device to disconnect it.");
   }
 
   const rows = await db.system.mobile_devices.list({

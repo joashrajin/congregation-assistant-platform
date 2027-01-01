@@ -1,9 +1,6 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../../components/WorkspaceSubnav";
-import {
-  MAX_IMPORT_PARTS_PER_WEEK,
-  MAX_IMPORT_WEEKS,
-} from "../../../../lib/schedule-import";
+import { MAX_IMPORT_PARTS_PER_WEEK, MAX_IMPORT_WEEKS } from "../../../../lib/schedule-import";
 import {
   applyScheduleImport,
   previewScheduleImport,
@@ -44,12 +41,9 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
   const previewResult = previewState.result
     ? (previewState.result as PreviewScheduleImportResult)
     : null;
-  const applyResult = applyState.result
-    ? (applyState.result as ApplyScheduleImportResult)
-    : null;
+  const applyResult = applyState.result ? (applyState.result as ApplyScheduleImportResult) : null;
 
-  const applyJsonDefault =
-    applyState.values.scheduleJson ?? previewState.values.scheduleJson ?? "";
+  const applyJsonDefault = applyState.values.scheduleJson ?? previewState.values.scheduleJson ?? "";
 
   return (
     <>
@@ -197,13 +191,7 @@ export default function WorkspaceScheduleImportPage(_props: PageProps) {
             />
           </div>
           <div className="checkbox-row">
-            <input
-              id="confirmImport"
-              name="confirmImport"
-              type="checkbox"
-              value="on"
-              required
-            />
+            <input id="confirmImport" name="confirmImport" type="checkbox" value="on" required />
             <label htmlFor="confirmImport">
               I reviewed the dry-run preview and confirm I want to upsert these meeting weeks and
               parts into the schedule.

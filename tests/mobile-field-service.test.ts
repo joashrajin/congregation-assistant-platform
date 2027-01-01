@@ -196,10 +196,42 @@ describe("field service reports, group leader, and S-1 branch report", () => {
         },
       ],
       participants: [
-        { id: 10, participantUid: "p_sec", displayName: "Alex Morgan", groupLabel: "Group 1", roleKind: "secretary", active: true, privacyNoticeRevisionAck: 0 },
-        { id: 11, participantUid: "p_lead", displayName: "Jordan Lee", groupLabel: "Group 1", roleKind: "group_overseer", active: true, privacyNoticeRevisionAck: 0 },
-        { id: 12, participantUid: "p_pub1", displayName: "Sam Taylor", groupLabel: "Group 1", roleKind: "publisher", active: true, privacyNoticeRevisionAck: 0 },
-        { id: 13, participantUid: "p_pub2", displayName: "Chris Reed", groupLabel: "Group 2", roleKind: "publisher", active: true, privacyNoticeRevisionAck: 0 },
+        {
+          id: 10,
+          participantUid: "p_sec",
+          displayName: "Alex Morgan",
+          groupLabel: "Group 1",
+          roleKind: "secretary",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
+        {
+          id: 11,
+          participantUid: "p_lead",
+          displayName: "Jordan Lee",
+          groupLabel: "Group 1",
+          roleKind: "group_overseer",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
+        {
+          id: 12,
+          participantUid: "p_pub1",
+          displayName: "Sam Taylor",
+          groupLabel: "Group 1",
+          roleKind: "publisher",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
+        {
+          id: 13,
+          participantUid: "p_pub2",
+          displayName: "Chris Reed",
+          groupLabel: "Group 2",
+          roleKind: "publisher",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
       ],
       mobile_devices: [
         {
@@ -208,10 +240,21 @@ describe("field service reports, group leader, and S-1 branch report", () => {
           participantId: 10,
           mode: "admin",
           platform: "android",
-          scopesJson: JSON.stringify(["schedule:read", "assignments:self", "field-service:read", "field-service:write"]),
+          scopesJson: JSON.stringify([
+            "schedule:read",
+            "assignments:self",
+            "field-service:read",
+            "field-service:write",
+          ]),
           accessTokenHash: hashMobileSecret("mobile.access", secToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: secKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: secKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -225,8 +268,14 @@ describe("field service reports, group leader, and S-1 branch report", () => {
           platform: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           accessTokenHash: hashMobileSecret("mobile.access", leadToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: leadKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: leadKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -240,8 +289,14 @@ describe("field service reports, group leader, and S-1 branch report", () => {
           platform: "android",
           scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
           accessTokenHash: hashMobileSecret("mobile.access", pubToken, tokenKeyBuf),
-          refreshTokenHash: hashMobileSecret("mobile.refresh", randomBytes(24).toString("hex"), tokenKeyBuf),
-          publicKeySpkiB64: pubKeys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          refreshTokenHash: hashMobileSecret(
+            "mobile.refresh",
+            randomBytes(24).toString("hex"),
+            tokenKeyBuf,
+          ),
+          publicKeySpkiB64: pubKeys.publicKey
+            .export({ type: "spki", format: "der" })
+            .toString("base64"),
           accessExpiresAt: farFuture,
           refreshExpiresAt: farFuture,
           revokedAt: null,
@@ -261,7 +316,13 @@ describe("field service reports, group leader, and S-1 branch report", () => {
     const month = Number(today.slice(5, 7));
 
     const getRes = await getReports(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/reports", deviceId: "dev_pub", token: pubToken, privateKey: pubKeys.privateKey }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/reports",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+      }) as never,
       ctx,
     );
     expect(getRes.status).toBe(200);
@@ -275,7 +336,13 @@ describe("field service reports, group leader, and S-1 branch report", () => {
         deviceId: "dev_pub",
         token: pubToken,
         privateKey: pubKeys.privateKey,
-        body: JSON.stringify({ month, year, sharedInMinistry: true, auxiliaryPioneer: false, hours: 15 }),
+        body: JSON.stringify({
+          month,
+          year,
+          sharedInMinistry: true,
+          auxiliaryPioneer: false,
+          hours: 15,
+        }),
       }) as never,
       ctx,
     );
@@ -290,7 +357,16 @@ describe("field service reports, group leader, and S-1 branch report", () => {
         deviceId: "dev_pub",
         token: pubToken,
         privateKey: pubKeys.privateKey,
-        body: JSON.stringify({ month, year, sharedInMinistry: true, auxiliaryPioneer: true, bibleStudies: 2, hours: 30.5, creditHours: 4.5, remarks: "Great month" }),
+        body: JSON.stringify({
+          month,
+          year,
+          sharedInMinistry: true,
+          auxiliaryPioneer: true,
+          bibleStudies: 2,
+          hours: 30.5,
+          creditHours: 4.5,
+          remarks: "Great month",
+        }),
       }) as never,
       ctx,
     );
@@ -306,7 +382,14 @@ describe("field service reports, group leader, and S-1 branch report", () => {
         deviceId: "dev_pub",
         token: pubToken,
         privateKey: pubKeys.privateKey,
-        body: JSON.stringify({ month, year, sharedInMinistry: true, auxiliaryPioneer: true, bibleStudies: 3, hours: 32 }),
+        body: JSON.stringify({
+          month,
+          year,
+          sharedInMinistry: true,
+          auxiliaryPioneer: true,
+          bibleStudies: 3,
+          hours: 32,
+        }),
       }) as never,
       ctx,
     );
@@ -323,20 +406,38 @@ describe("field service reports, group leader, and S-1 branch report", () => {
 
     // /me includes groupLeader only for active participant-mode overseer
     const leadMe = await getMe(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/me", deviceId: "dev_lead", token: leadToken, privateKey: leadKeys.privateKey }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/me",
+        deviceId: "dev_lead",
+        token: leadToken,
+        privateKey: leadKeys.privateKey,
+      }) as never,
       ctx,
     );
     expect(jsonBody(leadMe).groupLeader).toBeTruthy();
 
     const pubMe = await getMe(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/me", deviceId: "dev_pub", token: pubToken, privateKey: pubKeys.privateKey }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/me",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+      }) as never,
       ctx,
     );
     expect("groupLeader" in jsonBody(pubMe)).toBe(false);
 
     // Regular publisher denied field-service
     const pubDenied = await getFieldService(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/field-service", deviceId: "dev_pub", token: pubToken, privateKey: pubKeys.privateKey }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+      }) as never,
       ctx,
     );
     expect(pubDenied.status).toBe(403);
@@ -344,7 +445,14 @@ describe("field service reports, group leader, and S-1 branch report", () => {
 
     // Leader sees only Group 1
     const leadList = await getFieldService(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/field-service", deviceId: "dev_lead", token: leadToken, privateKey: leadKeys.privateKey, query: { month: String(month), year: String(year) } }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_lead",
+        token: leadToken,
+        privateKey: leadKeys.privateKey,
+        query: { month: String(month), year: String(year) },
+      }) as never,
       ctx,
     );
     expect(leadList.status).toBe(200);
@@ -364,7 +472,16 @@ describe("field service reports, group leader, and S-1 branch report", () => {
         body: JSON.stringify({
           month,
           year,
-          reports: [{ participantId: "p_pub1", ministry: true, bibleStudies: 0, hours: null, pioneerAux: false, remarks: "No notes allowed" }],
+          reports: [
+            {
+              participantId: "p_pub1",
+              ministry: true,
+              bibleStudies: 0,
+              hours: null,
+              pioneerAux: false,
+              remarks: "No notes allowed",
+            },
+          ],
         }),
       }) as never,
       ctx,
@@ -383,7 +500,16 @@ describe("field service reports, group leader, and S-1 branch report", () => {
         body: JSON.stringify({
           month,
           year,
-          reports: [{ participantId: "p_pub1", ministry: true, bibleStudies: 1, hours: null, pioneerAux: false, remarks: "" }],
+          reports: [
+            {
+              participantId: "p_pub1",
+              ministry: true,
+              bibleStudies: 1,
+              hours: null,
+              pioneerAux: false,
+              remarks: "",
+            },
+          ],
         }),
       }) as never,
       ctx,
@@ -401,7 +527,16 @@ describe("field service reports, group leader, and S-1 branch report", () => {
         body: JSON.stringify({
           month,
           year,
-          reports: [{ participantId: "p_pub1", ministry: true, bibleStudies: 3, hours: null, pioneerAux: false, remarks: "" }],
+          reports: [
+            {
+              participantId: "p_pub1",
+              ministry: true,
+              bibleStudies: 3,
+              hours: null,
+              pioneerAux: false,
+              remarks: "",
+            },
+          ],
         }),
       }) as never,
       ctx,
@@ -421,7 +556,14 @@ describe("field service reports, group leader, and S-1 branch report", () => {
       lateReportCount: 1,
     });
     const secList = await getFieldService(
-      signRequest({ method: "GET", routePath: "/clm-mobile/v1/field-service", deviceId: "dev_sec", token: secToken, privateKey: secKeys.privateKey, query: { month: String(month), year: String(year) } }) as never,
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_sec",
+        token: secToken,
+        privateKey: secKeys.privateKey,
+        query: { month: String(month), year: String(year) },
+      }) as never,
       ctx,
     );
     expect(secList.status).toBe(200);

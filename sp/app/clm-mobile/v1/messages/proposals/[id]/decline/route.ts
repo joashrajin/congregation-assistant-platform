@@ -22,7 +22,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
   if (!canDecideNoticeProposals(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Only Coordinator or Secretary can decline notice proposals.");
+    return mobileError(
+      403,
+      "forbidden",
+      "Only Coordinator or Secretary can decline notice proposals.",
+    );
   }
   const rows = await db.system.notice_proposals.list({
     where: { proposalUid: id },
@@ -34,7 +38,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
   const body = parseJsonObject(request.body);
   const noteRaw = body && typeof body.note === "string" ? body.note.trim() : "";
-  const decisionNote = noteRaw !== "" ? noteRaw.slice(0, PROPOSAL_DECISION_NOTE_MAX_CHARS) : undefined;
+  const decisionNote =
+    noteRaw !== "" ? noteRaw.slice(0, PROPOSAL_DECISION_NOTE_MAX_CHARS) : undefined;
   if (prop.status === "waiting") {
     await db.system.notice_proposals.update(prop.id, {
       status: "declined",

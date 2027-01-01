@@ -303,10 +303,18 @@ describe("handler output equivalence regression tests", () => {
           if (!part || part.weekId !== week.id) continue;
           if (part.assignedParticipantId === participantRowId) {
             const role = part.partType === "chairman" ? "chairman" : "assignee";
-            out.push({ weekId: week.weekUid, partId: part.partUid, roleLabel: roleLabelForRole(role) });
+            out.push({
+              weekId: week.weekUid,
+              partId: part.partUid,
+              roleLabel: roleLabelForRole(role),
+            });
           }
           if (part.assistantParticipantId === participantRowId) {
-            out.push({ weekId: week.weekUid, partId: part.partUid, roleLabel: roleLabelForRole("assistant") });
+            out.push({
+              weekId: week.weekUid,
+              partId: part.partUid,
+              roleLabel: roleLabelForRole("assistant"),
+            });
           }
         }
       }
@@ -326,10 +334,18 @@ describe("handler output equivalence regression tests", () => {
           if (!part) continue;
           if (part.assignedParticipantId === participantRowId) {
             const role = part.partType === "chairman" ? "chairman" : "assignee";
-            out.push({ weekId: week.weekUid, partId: part.partUid, roleLabel: roleLabelForRole(role) });
+            out.push({
+              weekId: week.weekUid,
+              partId: part.partUid,
+              roleLabel: roleLabelForRole(role),
+            });
           }
           if (part.assistantParticipantId === participantRowId) {
-            out.push({ weekId: week.weekUid, partId: part.partUid, roleLabel: roleLabelForRole("assistant") });
+            out.push({
+              weekId: week.weekUid,
+              partId: part.partUid,
+              roleLabel: roleLabelForRole("assistant"),
+            });
           }
         }
       }
@@ -364,20 +380,34 @@ describe("handler output equivalence regression tests", () => {
             const p = parts[i];
             if (!p) continue;
             if (prevWeekIds.includes(p.weekId)) {
-              if (p.assignedParticipantId !== null && !workedPrevIds.includes(p.assignedParticipantId)) {
+              if (
+                p.assignedParticipantId !== null &&
+                !workedPrevIds.includes(p.assignedParticipantId)
+              ) {
                 workedPrevIds.push(p.assignedParticipantId);
               }
-              if (p.assistantParticipantId !== null && !workedPrevIds.includes(p.assistantParticipantId)) {
+              if (
+                p.assistantParticipantId !== null &&
+                !workedPrevIds.includes(p.assistantParticipantId)
+              ) {
                 workedPrevIds.push(p.assistantParticipantId);
               }
             }
             if (p.weekId === targetWeek.id) {
               const skipPrimary = p.id === targetPart.id && !editingAssistant;
               const skipAssistant = p.id === targetPart.id && editingAssistant;
-              if (!skipPrimary && p.assignedParticipantId !== null && !sameWeekConflictIds.includes(p.assignedParticipantId)) {
+              if (
+                !skipPrimary &&
+                p.assignedParticipantId !== null &&
+                !sameWeekConflictIds.includes(p.assignedParticipantId)
+              ) {
                 sameWeekConflictIds.push(p.assignedParticipantId);
               }
-              if (!skipAssistant && p.assistantParticipantId !== null && !sameWeekConflictIds.includes(p.assistantParticipantId)) {
+              if (
+                !skipAssistant &&
+                p.assistantParticipantId !== null &&
+                !sameWeekConflictIds.includes(p.assistantParticipantId)
+              ) {
                 sameWeekConflictIds.push(p.assistantParticipantId);
               }
             }

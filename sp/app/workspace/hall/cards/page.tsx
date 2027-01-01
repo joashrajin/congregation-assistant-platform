@@ -84,7 +84,14 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
           <div className="field-grid">
             <div className="field">
               <label htmlFor="cardCode">Code</label>
-              <input id="cardCode" name="code" type="text" required maxLength={32} placeholder="M-01" />
+              <input
+                id="cardCode"
+                name="code"
+                type="text"
+                required
+                maxLength={32}
+                placeholder="M-01"
+              />
             </div>
             <div className="field">
               <label htmlFor="cardCategory">Category</label>
@@ -99,7 +106,14 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
             </div>
             <div className="field">
               <label htmlFor="cardFreq">Frequency (months)</label>
-              <input id="cardFreq" name="frequencyMonths" type="number" min={1} max={120} defaultValue={12} />
+              <input
+                id="cardFreq"
+                name="frequencyMonths"
+                type="number"
+                min={1}
+                max={120}
+                defaultValue={12}
+              />
             </div>
           </div>
           <div className="field">
@@ -112,7 +126,8 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
           </div>
           <div className="field">
             <label>
-              <input type="checkbox" name="isHighRisk" value="1" /> High-risk task (working at height / electrical)
+              <input type="checkbox" name="isHighRisk" value="1" /> High-risk task (working at
+              height / electrical)
             </label>
           </div>
           <button type="submit" className="btn">
@@ -138,7 +153,13 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
               </div>
               <div className="field">
                 <label htmlFor="asgMonth">Month (YYYY-MM)</label>
-                <input id="asgMonth" name="scheduledMonth" type="month" required defaultValue={defaultMonth} />
+                <input
+                  id="asgMonth"
+                  name="scheduledMonth"
+                  type="month"
+                  required
+                  defaultValue={defaultMonth}
+                />
               </div>
               <div className="field">
                 <label htmlFor="asgDue">Due date (optional)</label>

@@ -9,10 +9,7 @@ import {
   readValidConfiguredKeys,
   runCryptoSelfTest,
 } from "./lib/crypto";
-import {
-  type ApplicationFieldErrors,
-  validateApplicationSubmission,
-} from "./lib/validation";
+import { type ApplicationFieldErrors, validateApplicationSubmission } from "./lib/validation";
 
 const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -218,7 +215,12 @@ export const verifyApplicationEmail = mutation(
     }
     const trimmed = token.trim();
     if (trimmed === "") {
-      throw new HttpError(400, "invalid_token", "Enter the verification token from your email.", "/token");
+      throw new HttpError(
+        400,
+        "invalid_token",
+        "Enter the verification token from your email.",
+        "/token",
+      );
     }
 
     const keys = readValidConfiguredKeys();
@@ -241,16 +243,31 @@ export const verifyApplicationEmail = mutation(
 
     const row = matches[0];
     if (!row || !row.verifyTokenHash || !row.verifyTokenExpiresAt) {
-      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.", "/token");
+      throw new HttpError(
+        400,
+        "invalid_token",
+        "This verification link is invalid or has expired.",
+        "/token",
+      );
     }
 
     if (!constantTimeEqualHex(row.verifyTokenHash, expectedHash)) {
-      throw new HttpError(400, "invalid_token", "This verification link is invalid or has expired.", "/token");
+      throw new HttpError(
+        400,
+        "invalid_token",
+        "This verification link is invalid or has expired.",
+        "/token",
+      );
     }
 
     const expiresMs = Date.parse(row.verifyTokenExpiresAt);
     if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
-      throw new HttpError(400, "expired_token", "This verification link has expired. Submit a new application.", "/token");
+      throw new HttpError(
+        400,
+        "expired_token",
+        "This verification link has expired. Submit a new application.",
+        "/token",
+      );
     }
 
     const existingCongregations = await db.system.congregations.list({
@@ -345,17 +362,18 @@ export const reviewApplication = mutation(
       application.status !== "pending_review" &&
       application.status !== "pending_verification"
     ) {
-      throw new HttpError(
-        409,
-        "invalid_state",
-        "Only pending applications can be declined.",
-      );
+      throw new HttpError(409, "invalid_state", "Only pending applications can be declined.");
     }
 
     const nowIso = new Date().toISOString();
     const note = (decisionNote ?? "").trim();
     if (note.length > 600) {
-      throw new HttpError(422, "invalid_input", "Keep the decision note under 600 characters.", "/decisionNote");
+      throw new HttpError(
+        422,
+        "invalid_input",
+        "Keep the decision note under 600 characters.",
+        "/decisionNote",
+      );
     }
 
     if (decision === "approve") {

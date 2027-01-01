@@ -16,7 +16,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
   if (!canDecideNoticeProposals(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Only Coordinator or Secretary can approve notice proposals.");
+    return mobileError(
+      403,
+      "forbidden",
+      "Only Coordinator or Secretary can approve notice proposals.",
+    );
   }
   const rows = await db.system.notice_proposals.list({
     where: { proposalUid: id },
@@ -45,7 +49,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       return mobileError(409, "proposal_outdated", "Target notice is no longer active.");
     }
     if (prop.baseRevision && prop.baseRevision !== current.revision) {
-      return mobileError(409, "proposal_outdated", "Target notice was modified after proposal was submitted.");
+      return mobileError(
+        409,
+        "proposal_outdated",
+        "Target notice was modified after proposal was submitted.",
+      );
     }
     await db.system.notices.update(current.id, {
       title: prop.title,

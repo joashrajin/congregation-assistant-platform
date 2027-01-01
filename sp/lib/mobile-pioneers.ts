@@ -57,11 +57,7 @@ export function isValidPeriod(raw: string): boolean {
 
 export function isValidCreditKind(raw: string): boolean {
   return (
-    raw === "ldc" ||
-    raw === "bethel" ||
-    raw === "assembly" ||
-    raw === "school" ||
-    raw === "other"
+    raw === "ldc" || raw === "bethel" || raw === "assembly" || raw === "school" || raw === "other"
   );
 }
 
@@ -107,10 +103,10 @@ export function computePioneerTotals(entries: PioneerEntryRowLike[]): {
     totalMinutes += mins;
     totalCreditMinutes += credit;
     const period = entry.entryDate.slice(0, 7);
-    const prevMins = Object.hasOwn(monthlyMinutes, period) ? monthlyMinutes[period] ?? 0 : 0;
+    const prevMins = Object.hasOwn(monthlyMinutes, period) ? (monthlyMinutes[period] ?? 0) : 0;
     monthlyMinutes[period] = prevMins + mins;
     const prevCred = Object.hasOwn(monthlyCreditMinutes, period)
-      ? monthlyCreditMinutes[period] ?? 0
+      ? (monthlyCreditMinutes[period] ?? 0)
       : 0;
     monthlyCreditMinutes[period] = prevCred + credit;
   }
@@ -118,10 +114,7 @@ export function computePioneerTotals(entries: PioneerEntryRowLike[]): {
   return { totalMinutes, totalCreditMinutes, monthlyMinutes, monthlyCreditMinutes };
 }
 
-export function canDecideAuxiliaryPioneer(
-  mode: string,
-  roleKind: string,
-): boolean {
+export function canDecideAuxiliaryPioneer(mode: string, roleKind: string): boolean {
   if (mode !== "admin") return false;
   return (
     roleKind === "coordinator" ||
@@ -147,11 +140,7 @@ export function auxiliaryOpenMonths(todayIso: string): { year: number; month: nu
   return out;
 }
 
-export function isAuxiliaryMonthPassed(
-  year: number,
-  month: number,
-  todayIso: string,
-): boolean {
+export function isAuxiliaryMonthPassed(year: number, month: number, todayIso: string): boolean {
   const todayYear = Number.parseInt(todayIso.slice(0, 4), 10);
   const todayMonth = Number.parseInt(todayIso.slice(5, 7), 10);
   if (year < todayYear) return true;
@@ -159,10 +148,10 @@ export function isAuxiliaryMonthPassed(
   return false;
 }
 
-export function checkAuxiliaryEligibility(params: {
-  active: boolean;
-  pioneerStatus: string;
-}): { eligible: boolean; reason: string | null } {
+export function checkAuxiliaryEligibility(params: { active: boolean; pioneerStatus: string }): {
+  eligible: boolean;
+  reason: string | null;
+} {
   if (!params.active) {
     return { eligible: false, reason: "not_active" };
   }

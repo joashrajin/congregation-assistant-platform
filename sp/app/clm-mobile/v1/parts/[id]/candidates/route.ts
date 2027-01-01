@@ -1,9 +1,6 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { hasId, type IdMembershipMap } from "../../../../../../lib/collections";
-import {
-  computeSameWeekConflictToken,
-  isValidIsoDate,
-} from "../../../../../../lib/mobile-auth";
+import { computeSameWeekConflictToken, isValidIsoDate } from "../../../../../../lib/mobile-auth";
 import {
   mobileError,
   mobileJson,
@@ -61,9 +58,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const targetDate = week.meetingDate;
-  const targetMs = isValidIsoDate(targetDate)
-    ? Date.parse(`${targetDate}T00:00:00.000Z`)
-    : NaN;
+  const targetMs = isValidIsoDate(targetDate) ? Date.parse(`${targetDate}T00:00:00.000Z`) : NaN;
   const prevWindowStartDate = Number.isFinite(targetMs)
     ? new Date(targetMs - 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
     : targetDate;

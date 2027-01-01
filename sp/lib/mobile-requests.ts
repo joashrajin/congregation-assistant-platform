@@ -10,11 +10,7 @@ export const ASSIGNMENT_NOTICE_OPEN_LIMIT = 500;
 export const ASSIGNMENT_NOTICE_HANDLED_LIMIT = 50;
 
 export type AssignmentNoticeKind =
-  | "midweek"
-  | "support"
-  | "service"
-  | "public_talk"
-  | "field_service";
+  "midweek" | "support" | "service" | "public_talk" | "field_service";
 
 export function isValidAssignmentNoticeKind(raw: string): boolean {
   return (

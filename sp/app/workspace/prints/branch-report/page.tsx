@@ -6,10 +6,7 @@ import {
   monthName,
   previousMonthPeriod,
 } from "../../../../lib/mobile-field-service";
-import {
-  csvDataUri,
-  formatBranchReportPrintExport,
-} from "../../../../lib/print-exports";
+import { csvDataUri, formatBranchReportPrintExport } from "../../../../lib/print-exports";
 
 export const access = "admin";
 
@@ -52,9 +49,7 @@ export default async function PrintBranchReportPage({
   const submission = submissionRows[0] ?? null;
   const memorialRow = memorialRows[0] ?? null;
 
-  const monthAttendance = attendanceRows.filter((row) =>
-    row.meetingDate.startsWith(periodKey),
-  );
+  const monthAttendance = attendanceRows.filter((row) => row.meetingDate.startsWith(periodKey));
 
   const tableData = formatBranchReportPrintExport(
     periodLabel,
@@ -76,10 +71,16 @@ export default async function PrintBranchReportPage({
         <Link className="pill-link" href="/workspace/prints">
           ← Printable sheets
         </Link>
-        <Link className="pill-link" href={`/workspace/prints/branch-report?year=${prevYear}&month=${prevMonth}`}>
+        <Link
+          className="pill-link"
+          href={`/workspace/prints/branch-report?year=${prevYear}&month=${prevMonth}`}
+        >
           Previous month
         </Link>
-        <Link className="pill-link" href={`/workspace/prints/branch-report?year=${nextYear}&month=${nextMonth}`}>
+        <Link
+          className="pill-link"
+          href={`/workspace/prints/branch-report?year=${nextYear}&month=${nextMonth}`}
+        >
           Next month
         </Link>
         <a

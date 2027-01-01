@@ -130,7 +130,9 @@ function extractToken(mailText: string): string {
   return decodeURIComponent(match[1]);
 }
 
-function makeApplicationInput(overrides: Partial<SubmitApplicationInput> = {}): SubmitApplicationInput {
+function makeApplicationInput(
+  overrides: Partial<SubmitApplicationInput> = {},
+): SubmitApplicationInput {
   return {
     congregationName: "Target Congregation",
     requestedSlug: "target-congregation",
@@ -292,10 +294,7 @@ describe("congregation application slug reservation and admin decline", () => {
     const secondToken = extractToken(sentMail[1].text);
 
     // First applicant verifies and moves to pending_review
-    const firstVerify = await (verifyApplicationEmail as Function)(
-      { db },
-      { token: firstToken },
-    );
+    const firstVerify = await (verifyApplicationEmail as Function)({ db }, { token: firstToken });
     expect(firstVerify).toEqual({
       ok: true,
       congregationName: "First Congregation",
@@ -337,9 +336,7 @@ describe("congregation application slug reservation and admin decline", () => {
       createdAt: new Date().toISOString(),
     });
 
-    await expect(
-      (verifyApplicationEmail as Function)({ db }, { token }),
-    ).rejects.toMatchObject({
+    await expect((verifyApplicationEmail as Function)({ db }, { token })).rejects.toMatchObject({
       status: 409,
       code: "slug_unavailable",
     });
@@ -367,9 +364,7 @@ describe("congregation application slug reservation and admin decline", () => {
     expect(congregation_applications.rows[0].verifyTokenHash).toBeNull();
     expect(congregation_applications.rows[0].verifyTokenExpiresAt).toBeNull();
 
-    await expect(
-      (verifyApplicationEmail as Function)({ db }, { token }),
-    ).rejects.toMatchObject({
+    await expect((verifyApplicationEmail as Function)({ db }, { token })).rejects.toMatchObject({
       status: 400,
       code: "invalid_token",
     });

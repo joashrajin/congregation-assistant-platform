@@ -23,7 +23,10 @@ export default async function WorkspaceTalksPage({ db }: PageProps) {
   const createAwayState = useFormState(createWorkspaceAwayTalk);
   const deleteAwayState = useFormState(deleteWorkspaceAwayTalk);
 
-  const publicTalks = await db.system.public_talks.list({ orderBy: { talkDate: "asc" }, limit: 80 });
+  const publicTalks = await db.system.public_talks.list({
+    orderBy: { talkDate: "asc" },
+    limit: 80,
+  });
   const awayTalks = await db.system.away_talks.list({ orderBy: { talkDate: "asc" }, limit: 80 });
 
   const errorMessage =
@@ -128,7 +131,14 @@ export default async function WorkspaceTalksPage({ db }: PageProps) {
           <div className="card-stack">
             {publicTalks.map((talk) => (
               <div key={talk.talkUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
                     <strong>{talk.talkDate}</strong>{" "}
                     {talk.isDraft ? (
@@ -219,7 +229,14 @@ export default async function WorkspaceTalksPage({ db }: PageProps) {
           <div className="card-stack">
             {awayTalks.map((away) => (
               <div key={away.awayTalkUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
                     <strong>{away.talkDate}</strong> · {away.speakerName}
                     <p className="eyebrow-note">

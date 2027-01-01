@@ -14,7 +14,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
   if (!canManageTerritories(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Returning territories requires territory servant access.");
+    return mobileError(
+      403,
+      "forbidden",
+      "Returning territories requires territory servant access.",
+    );
   }
   const rows = await db.system.territories.list({ where: { territoryUid: id }, limit: 1 });
   const card = rows[0];

@@ -5,7 +5,10 @@ import {
   markAssignmentNoticeHandled,
   removeAwayDate,
 } from "../../../care-actions";
-import { indexParticipantsById, lookupParticipantDisplayName } from "../../../lib/participant-lookup";
+import {
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../../../lib/participant-lookup";
 
 export const access = "admin";
 
@@ -29,17 +32,14 @@ export default async function WorkspaceRequestsPage({ db }: PageProps) {
 
   const participantIndex = indexParticipantsById(participants);
   const errorMessage =
-    proposalState.error?.message ??
-    noticeState.error?.message ??
-    awayState.error?.message ??
-    "";
+    proposalState.error?.message ?? noticeState.error?.message ?? awayState.error?.message ?? "";
 
   return (
     <>
       <h1>Requests &amp; Proposals</h1>
       <p className="lead">
-        Approve or decline notice proposals, clear open assignment notices, and manage upcoming
-        away dates submitted by publishers.
+        Approve or decline notice proposals, clear open assignment notices, and manage upcoming away
+        dates submitted by publishers.
       </p>
 
       <WorkspaceSubnav active="requests" />

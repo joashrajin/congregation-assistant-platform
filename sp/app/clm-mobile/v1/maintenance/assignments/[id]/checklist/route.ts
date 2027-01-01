@@ -64,10 +64,18 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const congIndex = buildHallCongregations(peerRows, ownPeerId);
 
   if (row.holderPeerId !== ownPeerId) {
-    return mobileError(403, "forbidden", "This assignment is currently held by another congregation.");
+    return mobileError(
+      403,
+      "forbidden",
+      "This assignment is currently held by another congregation.",
+    );
   }
   if (row.status !== "assigned" && row.status !== "in_progress") {
-    return mobileError(409, "invalid_status", "Checklist items can only be updated on open assignments.");
+    return mobileError(
+      409,
+      "invalid_status",
+      "Checklist items can only be updated on open assignments.",
+    );
   }
 
   const cardRows = await db.system.hall_bridge_cards.list({

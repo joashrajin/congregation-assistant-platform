@@ -1,5 +1,9 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { encryptEnvelope, generateOpaqueToken, readConfiguredKeys } from "../../../../../lib/crypto";
+import {
+  encryptEnvelope,
+  generateOpaqueToken,
+  readConfiguredKeys,
+} from "../../../../../lib/crypto";
 import {
   BRIDGE_PROTOCOL,
   BRIDGE_SECRET_PURPOSE,
@@ -29,10 +33,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const rawToken = typeof body.token === "string" ? body.token.trim() : "";
   const partnerPeerId = typeof body.partnerPeerId === "string" ? body.partnerPeerId.trim() : "";
   const partnerName = typeof body.partnerName === "string" ? body.partnerName.trim() : "";
-  const partnerPlatform =
-    body.partnerPlatform === "spacefast" ? "spacefast" : "wordpress";
-  const partnerBaseUrl =
-    typeof body.partnerBaseUrl === "string" ? body.partnerBaseUrl.trim() : "";
+  const partnerPlatform = body.partnerPlatform === "spacefast" ? "spacefast" : "wordpress";
+  const partnerBaseUrl = typeof body.partnerBaseUrl === "string" ? body.partnerBaseUrl.trim() : "";
 
   if (
     rawToken.length < 20 ||
@@ -40,7 +42,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     partnerName.length < 2 ||
     partnerName.length > 120
   ) {
-    return bridgeError(400, "invalid_request", "Valid pairing token, partnerPeerId, and partnerName are required.");
+    return bridgeError(
+      400,
+      "invalid_request",
+      "Valid pairing token, partnerPeerId, and partnerName are required.",
+    );
   }
 
   if (partnerBaseUrl !== "" && !isValidOutboundHttpsUrl(partnerBaseUrl)) {
@@ -58,7 +64,11 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   });
   const tokenRow = rows[0];
   if (!tokenRow || tokenRow.consumedAt || tokenRow.revokedAt) {
-    return bridgeError(401, "clm_bridge_pairing_invalid", "Pairing token is invalid or already used.");
+    return bridgeError(
+      401,
+      "clm_bridge_pairing_invalid",
+      "Pairing token is invalid or already used.",
+    );
   }
 
   const expiresMs = Date.parse(tokenRow.expiresAt);

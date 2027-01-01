@@ -33,8 +33,7 @@ export interface ParsedScheduleImport {
 }
 
 export type ParseScheduleResult =
-  | { ok: true; data: ParsedScheduleImport }
-  | { ok: false; error: string };
+  { ok: true; data: ParsedScheduleImport } | { ok: false; error: string };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SCHEDULE_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -47,9 +46,7 @@ export function isStrictIsoDate(raw: string): boolean {
 }
 
 export function buildScheduleWeekUid(meetingDate: string): string {
-  const digest = createHash("sha256")
-    .update(`clm-week-v1:${meetingDate}`)
-    .digest("hex") as string;
+  const digest = createHash("sha256").update(`clm-week-v1:${meetingDate}`).digest("hex") as string;
   return `wk_${digest.slice(0, 20)}`;
 }
 
@@ -78,7 +75,11 @@ function parseSection(raw: unknown): ScheduleSection | null {
   return null;
 }
 
-function readOptionalTrimmedString(value: unknown, maxLen: number, label: string): { ok: true; value: string | null } | { ok: false; error: string } {
+function readOptionalTrimmedString(
+  value: unknown,
+  maxLen: number,
+  label: string,
+): { ok: true; value: string | null } | { ok: false; error: string } {
   if (value === undefined || value === null || value === "") {
     return { ok: true, value: null };
   }
@@ -114,16 +115,16 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
 
   const parsedObj = asPlainObject(parsed);
   if (!parsedObj) {
-    return { ok: false, error: "Schedule JSON must be an object with a \"weeks\" array." };
+    return { ok: false, error: 'Schedule JSON must be an object with a "weeks" array.' };
   }
 
   const weeksProp = parsedObj.weeks;
   if (!Array.isArray(weeksProp)) {
-    return { ok: false, error: "Schedule JSON must include a \"weeks\" array." };
+    return { ok: false, error: 'Schedule JSON must include a "weeks" array.' };
   }
   const rawWeeks = weeksProp as unknown[];
   if (rawWeeks.length === 0) {
-    return { ok: false, error: "Include at least one meeting week in \"weeks\"." };
+    return { ok: false, error: 'Include at least one meeting week in "weeks".' };
   }
   if (rawWeeks.length > MAX_IMPORT_WEEKS) {
     return {
@@ -158,7 +159,10 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
     }
     const meetingDate = meetingDateProp.trim();
     if (!isStrictIsoDate(meetingDate)) {
-      return { ok: false, error: `${weekCtx}: "meetingDate" (${meetingDate}) is not a valid ISO date.` };
+      return {
+        ok: false,
+        error: `${weekCtx}: "meetingDate" (${meetingDate}) is not a valid ISO date.`,
+      };
     }
 
     const dateKey = `d:${meetingDate}`;
@@ -195,7 +199,11 @@ export function parseScheduleImportJson(rawJson: string): ParseScheduleResult {
       return { ok: false, error: `${weekCtx}: "scheduleMonth" must be a YYYY-MM string.` };
     }
 
-    const bibleReadingRes = readOptionalTrimmedString(weekObj.bibleReading, 120, `${weekCtx}: "bibleReading"`);
+    const bibleReadingRes = readOptionalTrimmedString(
+      weekObj.bibleReading,
+      120,
+      `${weekCtx}: "bibleReading"`,
+    );
     if (!bibleReadingRes.ok) {
       return { ok: false, error: bibleReadingRes.error ?? `${weekCtx}: invalid "bibleReading".` };
     }

@@ -4,7 +4,10 @@ import {
   decideWorkspaceAuxiliaryApplication,
   setWorkspacePioneerStatus,
 } from "../../../ministry-actions";
-import { indexParticipantsById, lookupParticipantDisplayName } from "../../../lib/participant-lookup";
+import {
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../../../lib/participant-lookup";
 
 export const access = "admin";
 
@@ -26,11 +29,24 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
   const statusState = useFormState(setWorkspacePioneerStatus);
   const appState = useFormState(decideWorkspaceAuxiliaryApplication);
 
-  const participants = await db.system.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 });
+  const participants = await db.system.participants.list({
+    where: { active: true },
+    orderBy: { displayName: "asc" },
+    limit: 200,
+  });
   const profiles = await db.system.pioneer_profiles.list({ limit: 200 });
-  const applications = await db.system.auxiliary_pioneer_applications.list({ orderBy: { createdAt: "desc" }, limit: 100 });
-  const hourEntries = await db.system.pioneer_hour_entries.list({ orderBy: { entryDate: "desc" }, limit: 200 });
-  const hourGoals = await db.system.pioneer_hour_goals.list({ orderBy: { period: "desc" }, limit: 200 });
+  const applications = await db.system.auxiliary_pioneer_applications.list({
+    orderBy: { createdAt: "desc" },
+    limit: 100,
+  });
+  const hourEntries = await db.system.pioneer_hour_entries.list({
+    orderBy: { entryDate: "desc" },
+    limit: 200,
+  });
+  const hourGoals = await db.system.pioneer_hour_goals.list({
+    orderBy: { period: "desc" },
+    limit: 200,
+  });
 
   const participantsById = indexParticipantsById(participants);
   const minutesByParticipant: Record<string, number> = {};
@@ -39,7 +55,8 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
     if (!entry) continue;
     const key = String(entry.participantId);
     const prev = Object.hasOwn(minutesByParticipant, key) ? (minutesByParticipant[key] ?? 0) : 0;
-    minutesByParticipant[key] = prev + Math.max(0, entry.minutes) + Math.max(0, entry.creditMinutes);
+    minutesByParticipant[key] =
+      prev + Math.max(0, entry.minutes) + Math.max(0, entry.creditMinutes);
   }
   const goalByParticipant: Record<string, string> = {};
   for (let i = 0; i < hourGoals.length; i += 1) {
@@ -92,10 +109,16 @@ export default async function WorkspacePioneersPage({ db }: PageProps) {
                 `Participant #${String(app.participantId)}`;
               return (
                 <div key={app.applicationUid} className="card">
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: "0.75rem",
+                      flexWrap: "wrap",
+                    }}
+                  >
                     <div>
-                      <strong>{name}</strong>{" "}
-                      <span className="status-pill">Open</span>
+                      <strong>{name}</strong> <span className="status-pill">Open</span>
                       <p className="eyebrow-note">
                         {String(app.year)}-{String(app.month).padStart(2, "0")}
                         {app.continuous ? " · Continuous" : " · Single month"}

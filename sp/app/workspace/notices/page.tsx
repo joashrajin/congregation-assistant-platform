@@ -35,13 +35,17 @@ export default async function WorkspaceNoticesPage({ db }: PageProps) {
     <>
       <h1>Notices &amp; Special Events</h1>
       <p className="lead">
-        Announcements and upcoming events publish directly to connected Android and iPhone/iPad apps.
-        Notes on special events remain private to administrators.
+        Announcements and upcoming events publish directly to connected Android and iPhone/iPad
+        apps. Notes on special events remain private to administrators.
       </p>
 
       <WorkspaceSubnav active="notices" />
 
-      {(noticeState.error || pinState.error || offState.error || eventState.error || deleteEventState.error) && (
+      {(noticeState.error ||
+        pinState.error ||
+        offState.error ||
+        eventState.error ||
+        deleteEventState.error) && (
         <div className="notice notice-error" role="alert">
           <p>
             {noticeState.error?.message ??
@@ -106,7 +110,14 @@ export default async function WorkspaceNoticesPage({ db }: PageProps) {
           <div className="field-grid">
             <div className="field">
               <label htmlFor="noticeExpiry">Expiry (days)</label>
-              <input id="noticeExpiry" name="expiryDays" type="number" min={1} max={365} defaultValue={30} />
+              <input
+                id="noticeExpiry"
+                name="expiryDays"
+                type="number"
+                min={1}
+                max={365}
+                defaultValue={30}
+              />
             </div>
             <div className="field">
               <label>
@@ -131,7 +142,14 @@ export default async function WorkspaceNoticesPage({ db }: PageProps) {
           <div className="card-stack">
             {activeNotices.map((n) => (
               <div key={n.noticeUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                  }}
+                >
                   <div>
                     <strong>{n.title !== "" ? n.title : n.category}</strong>{" "}
                     {n.isPinned && <span className="status-pill status-ok">Pinned</span>}{" "}
@@ -154,7 +172,8 @@ export default async function WorkspaceNoticesPage({ db }: PageProps) {
                 </div>
                 <p style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>{n.body}</p>
                 <p className="eyebrow-note">
-                  By {n.authorName} · expires {n.isStanding ? "never (standing)" : n.expiresAt.slice(0, 10)}
+                  By {n.authorName} · expires{" "}
+                  {n.isStanding ? "never (standing)" : n.expiresAt.slice(0, 10)}
                 </p>
               </div>
             ))}

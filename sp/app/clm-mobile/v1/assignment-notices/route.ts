@@ -29,7 +29,11 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
   if (!canManageAssignmentNotices(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Viewing publisher requests requires an administrator device.");
+    return mobileError(
+      403,
+      "forbidden",
+      "Viewing publisher requests requires an administrator device.",
+    );
   }
 
   const [openRows, handledRows] = await Promise.all([

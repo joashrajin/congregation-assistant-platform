@@ -151,7 +151,11 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
     expect(manifestRes.status).toBe(200);
     expect(parseBody(manifestRes).start_url).toBe("/app");
 
-    const htmlRes = (await getClientHtml()) as { status: number; headers: Record<string, string>; body: string };
+    const htmlRes = (await getClientHtml()) as {
+      status: number;
+      headers: Record<string, string>;
+      body: string;
+    };
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers["content-security-policy"]).toContain("script-src 'self'");
     expect(htmlRes.body).toContain("/app/client.js");
@@ -162,7 +166,11 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
     expect(jsRes.body).toContain("CLM-MOBILE-V1");
     expect(jsRes.body).not.toContain("innerHTML");
 
-    const swRes = (await getSwJs()) as { status: number; headers: Record<string, string>; body: string };
+    const swRes = (await getSwJs()) as {
+      status: number;
+      headers: Record<string, string>;
+      body: string;
+    };
     expect(swRes.status).toBe(200);
     expect(swRes.headers["service-worker-allowed"]).toBe("/app");
     expect(swRes.body).toContain("/clm-mobile/");
@@ -170,7 +178,9 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
 
   it("verifies IEEE P1363 -> ASN.1 DER conversion matches verifyMobileSignature", () => {
     const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-    const spkiB64 = (publicKey.export({ type: "spki", format: "der" }) as Buffer).toString("base64");
+    const spkiB64 = (publicKey.export({ type: "spki", format: "der" }) as Buffer).toString(
+      "base64",
+    );
     const canonical = buildCanonicalRequest({
       method: "GET",
       route: "/clm-mobile/v1/me",
@@ -218,8 +228,22 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
     const db = createMockDb({
       workspace_settings: [{ id: 1, singletonKey: "default", congregationName: "Riverside" }],
       participants: [
-        { id: 1, participantUid: "part-coord", displayName: "Alex Example", roleKind: "coordinator", active: true, privacyNoticeRevisionAck: 0 },
-        { id: 2, participantUid: "part-pub", displayName: "Sam Example", roleKind: "publisher", active: true, privacyNoticeRevisionAck: 0 },
+        {
+          id: 1,
+          participantUid: "part-coord",
+          displayName: "Alex Example",
+          roleKind: "coordinator",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
+        {
+          id: 2,
+          participantUid: "part-pub",
+          displayName: "Sam Example",
+          roleKind: "publisher",
+          active: true,
+          privacyNoticeRevisionAck: 0,
+        },
       ],
       mobile_devices: [
         {
@@ -250,7 +274,14 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
         },
       ],
       public_talks: [
-        { id: 50, talkUid: "talk-draft-1", talkDate: "2027-02-07", speakerName: "Guest One", speakerCongregation: "Lakeside", isDraft: true },
+        {
+          id: 50,
+          talkUid: "talk-draft-1",
+          talkDate: "2027-02-07",
+          speakerName: "Guest One",
+          speakerCongregation: "Lakeside",
+          isDraft: true,
+        },
       ],
     });
     const ctx = { db } as never;
@@ -258,31 +289,61 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
     const pub = { deviceId: "dev-pub", token: pubToken, privateKey: pubKeys.privateKey };
 
     // Participants directory restricted to admin
-    expect((await getParticipants(signRequest({ method: "GET", routePath: "/clm-mobile/v1/participants", ...pub }) as never, ctx)).status).toBe(403);
-    const pList = await getParticipants(signRequest({ method: "GET", routePath: "/clm-mobile/v1/participants", ...coord }) as never, ctx);
+    expect(
+      (
+        await getParticipants(
+          signRequest({ method: "GET", routePath: "/clm-mobile/v1/participants", ...pub }) as never,
+          ctx,
+        )
+      ).status,
+    ).toBe(403);
+    const pList = await getParticipants(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/participants", ...coord }) as never,
+      ctx,
+    );
     expect(pList.status).toBe(200);
     expect(parseBody(pList).participants).toHaveLength(2);
 
     // Public talk speakers
-    const spRes = await getSpeakers(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks/speakers", ...pub }) as never, ctx);
+    const spRes = await getSpeakers(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/public-talks/speakers",
+        ...pub,
+      }) as never,
+      ctx,
+    );
     expect(spRes.status).toBe(200);
     expect(parseBody(spRes).localSpeakers).toHaveLength(1);
     expect(parseBody(spRes).visitingSpeakers[0].name).toBe("Guest One");
 
     // Drafts GET + stale token conflict + publish
-    const dRes = await getDrafts(signRequest({ method: "GET", routePath: "/clm-mobile/v1/schedule-drafts", ...coord }) as never, ctx);
+    const dRes = await getDrafts(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/schedule-drafts",
+        ...coord,
+      }) as never,
+      ctx,
+    );
     expect(dRes.status).toBe(200);
     const token = parseBody(dRes).drafts[0].stateToken;
     expect(
-      (await postPublishDraft(
-        signRequest({
-          method: "POST",
-          routePath: "/clm-mobile/v1/schedule-drafts/publish",
-          body: JSON.stringify({ kind: "publicTalks", month: "2027-02", expectedToken: "stale-token" }),
-          ...coord,
-        }) as never,
-        ctx,
-      )).status,
+      (
+        await postPublishDraft(
+          signRequest({
+            method: "POST",
+            routePath: "/clm-mobile/v1/schedule-drafts/publish",
+            body: JSON.stringify({
+              kind: "publicTalks",
+              month: "2027-02",
+              expectedToken: "stale-token",
+            }),
+            ...coord,
+          }) as never,
+          ctx,
+        )
+      ).status,
     ).toBe(409);
     const pubRes = await postPublishDraft(
       signRequest({
@@ -313,33 +374,49 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
       revokedAt: null,
     });
     expect(
-      (await postPublishDraft(
-        signRequest({
-          method: "POST",
-          routePath: "/clm-mobile/v1/schedule-drafts/publish",
-          body: JSON.stringify({ kind: "midweek", month: "2027-02" }),
-          deviceId: "dev-coord-part",
-          token: coordPubToken,
-          privateKey: coordPubDeviceKeys.privateKey,
-        }) as never,
-        ctx,
-      )).status,
+      (
+        await postPublishDraft(
+          signRequest({
+            method: "POST",
+            routePath: "/clm-mobile/v1/schedule-drafts/publish",
+            body: JSON.stringify({ kind: "midweek", month: "2027-02" }),
+            deviceId: "dev-coord-part",
+            token: coordPubToken,
+            privateKey: coordPubDeviceKeys.privateKey,
+          }) as never,
+          ctx,
+        )
+      ).status,
     ).toBe(403);
 
     // Web Push aliases fail closed without VAPID keys
     expect(
-      (await putWpSub(
-        signRequest({
-          method: "PUT",
-          routePath: "/clm-mobile/v1/web-push/subscription",
-          body: JSON.stringify({ endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "a".repeat(32), auth: "b".repeat(16) } }),
-          ...pub,
-        }) as never,
-        ctx,
-      )).status,
+      (
+        await putWpSub(
+          signRequest({
+            method: "PUT",
+            routePath: "/clm-mobile/v1/web-push/subscription",
+            body: JSON.stringify({
+              endpoint: "https://fcm.googleapis.com/fcm/send/x",
+              keys: { p256dh: "a".repeat(32), auth: "b".repeat(16) },
+            }),
+            ...pub,
+          }) as never,
+          ctx,
+        )
+      ).status,
     ).toBe(503);
     expect(
-      (await postWpTest(signRequest({ method: "POST", routePath: "/clm-mobile/v1/web-push/test", ...pub }) as never, ctx)).status,
+      (
+        await postWpTest(
+          signRequest({
+            method: "POST",
+            routePath: "/clm-mobile/v1/web-push/test",
+            ...pub,
+          }) as never,
+          ctx,
+        )
+      ).status,
     ).toBe(503);
 
     // With VAPID keys set, PUT -> GET -> DELETE succeeds
@@ -351,7 +428,10 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
         routePath: "/clm-mobile/v1/web-push/subscription",
         body: JSON.stringify({
           endpoint: "https://fcm.googleapis.com/fcm/send/test-endpoint",
-          keys: { p256dh: Buffer.alloc(65, 4).toString("base64url"), auth: randomBytes(16).toString("base64url") },
+          keys: {
+            p256dh: Buffer.alloc(65, 4).toString("base64url"),
+            auth: randomBytes(16).toString("base64url"),
+          },
           notifyReports: true,
         }),
         ...pub,
@@ -359,10 +439,24 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
       ctx,
     );
     expect(putRes.status).toBe(200);
-    const getSub = await getWpSub(signRequest({ method: "GET", routePath: "/clm-mobile/v1/web-push/subscription", ...pub }) as never, ctx);
+    const getSub = await getWpSub(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/web-push/subscription",
+        ...pub,
+      }) as never,
+      ctx,
+    );
     expect(parseBody(getSub).subscribed).toBe(true);
     expect(parseBody(getSub).notifyReports).toBe(true);
-    const delSub = await deleteWpSub(signRequest({ method: "DELETE", routePath: "/clm-mobile/v1/web-push/subscription", ...pub }) as never, ctx);
+    const delSub = await deleteWpSub(
+      signRequest({
+        method: "DELETE",
+        routePath: "/clm-mobile/v1/web-push/subscription",
+        ...pub,
+      }) as never,
+      ctx,
+    );
     expect(parseBody(delSub).subscribed).toBe(false);
   });
 });

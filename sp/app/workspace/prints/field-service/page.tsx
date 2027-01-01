@@ -1,8 +1,5 @@
 import { Link, type PageProps } from "spacepress/app";
-import {
-  csvDataUri,
-  formatFieldServicePrintExport,
-} from "../../../../lib/print-exports";
+import { csvDataUri, formatFieldServicePrintExport } from "../../../../lib/print-exports";
 
 export const access = "admin";
 
@@ -53,7 +50,9 @@ export default async function PrintFieldServicePage({ db }: PageProps) {
         </p>
 
         {tableData.rows.length === 0 ? (
-          <p className="eyebrow-note">No field service arrangements or group visits recorded yet.</p>
+          <p className="eyebrow-note">
+            No field service arrangements or group visits recorded yet.
+          </p>
         ) : (
           <div className="print-table-wrap">
             <table className="print-table">

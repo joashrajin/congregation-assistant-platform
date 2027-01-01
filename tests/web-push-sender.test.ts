@@ -52,8 +52,12 @@ describe("web-push-sender (RFC 8291 aes128gcm & RFC 8292 VAPID)", () => {
     const sharedSecret = subscriber.computeSecret(asPublic);
     const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0", "utf8"), uaPublic, asPublic]);
     const ikm = Buffer.from(hkdfSync("sha256", sharedSecret, authSecret, keyInfo, 32));
-    const cek = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0"), 16));
-    const nonce = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0"), 12));
+    const cek = Buffer.from(
+      hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0"), 16),
+    );
+    const nonce = Buffer.from(
+      hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0"), 12),
+    );
 
     const decipher = createDecipheriv("aes-128-gcm", cek, nonce);
     decipher.setAuthTag(tag);
