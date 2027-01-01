@@ -1413,4 +1413,129 @@ describe("Cluster 1 mobile parity modules", () => {
       db.tables.public_witnessing_bookings.filter((b) => b.shiftUid === "shift-legacy"),
     ).toHaveLength(0);
   });
+
+  it("handles mobile notice proposal updates and 409 conflict responses without audit_events or decisionNote", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    db.tables.notices.push(
+      {
+        id: 201,
+        noticeUid: "notice_mob_live",
+        title: "Before",
+        body: "Before body",
+        category: "general",
+        audienceType: "all",
+        isPinned: false,
+        isStanding: false,
+        revision: "rev_mob_11111111",
+      },
+      {
+        id: 202,
+        noticeUid: "notice_mob_off",
+        title: "Off",
+        body: "Off body",
+        category: "general",
+        audienceType: "all",
+        isPinned: false,
+        isStanding: false,
+        revision: "rev_mob_off_1111",
+        turnedOffAt: "2027-01-02T00:00:00.000Z",
+      },
+    );
+    db.tables.notice_proposals.push(
+      {
+        id: 301,
+        proposalUid: "prop_mob_edit_ok",
+        authorParticipantId: 1,
+        authorName: "Coord",
+        noticeUid: "notice_mob_live",
+        baseRevision: "rev_mob_11111111",
+        title: "After mobile edit",
+        body: "After body",
+        category: "schedules",
+        audienceType: "all",
+        isStanding: false,
+        expiryDays: 14,
+        status: "waiting",
+      },
+      {
+        id: 302,
+        proposalUid: "prop_mob_edit_stale",
+        authorParticipantId: 1,
+        authorName: "Coord",
+        noticeUid: "notice_mob_live",
+        baseRevision: "rev_mob_stale_00",
+        title: "Stale",
+        body: "Stale",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        expiryDays: 14,
+        status: "waiting",
+      },
+      {
+        id: 303,
+        proposalUid: "prop_mob_edit_off",
+        authorParticipantId: 1,
+        authorName: "Coord",
+        noticeUid: "notice_mob_off",
+        baseRevision: "rev_mob_off_1111",
+        title: "Inactive",
+        body: "Inactive",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        expiryDays: 14,
+        status: "waiting",
+      },
+    );
+
+    const okRes = await postProposalApprove(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/messages/proposals/prop_mob_edit_ok/approve",
+        params: { id: "prop_mob_edit_ok" },
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(okRes.status).toBe(200);
+    expect(parseBody(okRes)).toEqual({ id: "prop_mob_edit_ok", status: "approved" });
+    expect(db.tables.notices.find((n) => n.id === 201)?.title).toBe("After mobile edit");
+    expect(db.tables.notice_proposals.find((p) => p.id === 301)?.decisionNote).toBeUndefined();
+    expect(db.tables.audit_events ?? []).toHaveLength(0);
+
+    const inactiveRes = await postProposalApprove(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/messages/proposals/prop_mob_edit_off/approve",
+        params: { id: "prop_mob_edit_off" },
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(inactiveRes.status).toBe(409);
+    expect(parseBody(inactiveRes)).toEqual({
+      code: "clm_proposal_outdated",
+      message: "Target notice is no longer active.",
+      data: { status: 409 },
+    });
+
+    const staleRes = await postProposalApprove(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/messages/proposals/prop_mob_edit_stale/approve",
+        params: { id: "prop_mob_edit_stale" },
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(staleRes.status).toBe(409);
+    expect(parseBody(staleRes)).toEqual({
+      code: "clm_proposal_outdated",
+      message: "Target notice was modified after proposal was submitted.",
+      data: { status: 409 },
+    });
+  });
 });

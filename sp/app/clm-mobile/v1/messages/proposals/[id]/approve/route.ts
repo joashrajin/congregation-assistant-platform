@@ -1,8 +1,7 @@
-import { randomBytes } from "node:crypto";
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { mobileError, mobileJson, requireMobileAuth } from "../../../../../../../lib/mobile-http";
-import { computeNoticeExpiresAt } from "../../../../../../../lib/mobile-notices";
-import { canDecideNoticeProposals, generateUid } from "../../../../../../../lib/mobile-requests";
+import { canDecideNoticeProposals } from "../../../../../../../lib/mobile-requests";
+import { approveNoticeProposal } from "../../../../../../../lib/notice-proposal-approval";
 
 export const access = "anyone";
 
@@ -31,57 +30,21 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const nowIso = new Date().toISOString();
-  const nextRevision = randomBytes(16).toString("hex");
-  const expiresAt = computeNoticeExpiresAt(prop.isStanding, prop.expiryDays ?? 14);
-  const existingNoticeUid = prop.noticeUid ?? "";
-
-  if (existingNoticeUid !== "") {
-    const noticeRows = await db.system.notices.list({
-      where: { noticeUid: existingNoticeUid },
-      limit: 1,
-    });
-    const current = noticeRows[0];
-    if (!current || current.turnedOffAt) {
+  const approval = await approveNoticeProposal(db.system, {
+    proposal: prop,
+    decidedByName: device.participantDisplayName,
+    nowIso,
+  });
+  if (!approval.ok) {
+    if (approval.reason === "notice_inactive") {
       return mobileError(409, "proposal_outdated", "Target notice is no longer active.");
     }
-    if (prop.baseRevision && prop.baseRevision !== current.revision) {
-      return mobileError(409, "proposal_outdated", "Target notice was modified after proposal was submitted.");
-    }
-    await db.system.notices.update(current.id, {
-      title: prop.title,
-      body: prop.body,
-      category: prop.category,
-      audienceType: prop.audienceType,
-      audienceGroupLabel: prop.audienceGroupLabel,
-      isStanding: prop.isStanding,
-      expiresAt,
-      revision: nextRevision,
-      updatedAt: nowIso,
-    });
-  } else {
-    await db.system.notices.create({
-      noticeUid: generateUid("notice"),
-      title: prop.title,
-      body: prop.body,
-      category: prop.category,
-      audienceType: prop.audienceType,
-      audienceGroupLabel: prop.audienceGroupLabel,
-      authorParticipantId: prop.authorParticipantId,
-      authorName: prop.authorName,
-      isPinned: false,
-      isStanding: prop.isStanding,
-      expiresAt,
-      revision: nextRevision,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
+    return mobileError(
+      409,
+      "proposal_outdated",
+      "Target notice was modified after proposal was submitted.",
+    );
   }
-
-  await db.system.notice_proposals.update(prop.id, {
-    status: "approved",
-    decidedByName: device.participantDisplayName,
-    decidedAt: nowIso,
-  });
 
   return mobileJson(200, { id: prop.proposalUid, status: "approved" });
 }
