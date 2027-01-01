@@ -1,4 +1,5 @@
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
+import { scopedFieldId } from "../../../lib/form-fields";
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
@@ -142,70 +143,76 @@ export default async function WorkspaceAttendancePage({
         </div>
 
         <div className="card-stack" style={{ marginTop: "1rem" }}>
-          {slots.map((slot) => (
-            <form key={`${slot.weekStart}:${slot.kind}`} className="card" action={saveWorkspaceAttendance}>
-              <input type="hidden" name="weekStart" value={slot.weekStart} />
-              <input type="hidden" name="kind" value={slot.kind} />
-              <input type="hidden" name="meetingDate" value={slot.date} />
-              <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-                <strong>
-                  {slot.date} · {slot.kind === "midweek" ? "Midweek" : "Weekend"}
-                </strong>
-                <div>
-                  {slot.circuitVisit && <span className="status-pill status-ok">CO visit</span>}{" "}
-                  {slot.automaticSkip && (
-                    <span className="status-pill">Auto skip: {slot.automaticReason}</span>
-                  )}
-                  {slot.manualSkip && (
-                    <span className="status-pill">Skipped: {slot.skipReason ?? "manual"}</span>
-                  )}
-                  {!slot.skipped && slot.attendance !== null && (
-                    <span className="status-pill status-ok">Total: {slot.attendance}</span>
-                  )}
+          {slots.map((slot) => {
+            const slotScope = `${slot.weekStart}:${slot.kind}`;
+            return (
+              <form key={slotScope} className="card" action={saveWorkspaceAttendance}>
+                <input type="hidden" name="weekStart" value={slot.weekStart} />
+                <input type="hidden" name="kind" value={slot.kind} />
+                <input type="hidden" name="meetingDate" value={slot.date} />
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+                  <strong>
+                    {slot.date} · {slot.kind === "midweek" ? "Midweek" : "Weekend"}
+                  </strong>
+                  <div>
+                    {slot.circuitVisit && <span className="status-pill status-ok">CO visit</span>}{" "}
+                    {slot.automaticSkip && (
+                      <span className="status-pill">Auto skip: {slot.automaticReason}</span>
+                    )}
+                    {slot.manualSkip && (
+                      <span className="status-pill">Skipped: {slot.skipReason ?? "manual"}</span>
+                    )}
+                    {!slot.skipped && slot.attendance !== null && (
+                      <span className="status-pill status-ok">Total: {slot.attendance}</span>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <div className="field-grid">
-                <div className="field">
-                  <label>In person</label>
-                  <input
-                    name="inPersonAttendance"
-                    type="number"
-                    min={0}
-                    max={2000}
-                    defaultValue={slot.inPersonAttendance !== null ? String(slot.inPersonAttendance) : ""}
-                  />
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor={scopedFieldId(slotScope, "inPersonAttendance")}>In person</label>
+                    <input
+                      id={scopedFieldId(slotScope, "inPersonAttendance")}
+                      name="inPersonAttendance"
+                      type="number"
+                      min={0}
+                      max={2000}
+                      defaultValue={slot.inPersonAttendance !== null ? String(slot.inPersonAttendance) : ""}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={scopedFieldId(slotScope, "onlineAttendance")}>Online</label>
+                    <input
+                      id={scopedFieldId(slotScope, "onlineAttendance")}
+                      name="onlineAttendance"
+                      type="number"
+                      min={0}
+                      max={2000}
+                      defaultValue={slot.onlineAttendance !== null ? String(slot.onlineAttendance) : ""}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={scopedFieldId(slotScope, "skipReason")}>Skip reason (if cancelled)</label>
+                    <input
+                      id={scopedFieldId(slotScope, "skipReason")}
+                      name="skipReason"
+                      type="text"
+                      maxLength={240}
+                      defaultValue={slot.skipReason ?? ""}
+                    />
+                  </div>
                 </div>
-                <div className="field">
-                  <label>Online</label>
-                  <input
-                    name="onlineAttendance"
-                    type="number"
-                    min={0}
-                    max={2000}
-                    defaultValue={slot.onlineAttendance !== null ? String(slot.onlineAttendance) : ""}
-                  />
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
+                  <label>
+                    <input type="checkbox" name="skipped" value="1" defaultChecked={slot.manualSkip} />{" "}
+                    Mark meeting skipped
+                  </label>
+                  <button type="submit" className="btn">
+                    Save
+                  </button>
                 </div>
-                <div className="field">
-                  <label>Skip reason (if cancelled)</label>
-                  <input
-                    name="skipReason"
-                    type="text"
-                    maxLength={240}
-                    defaultValue={slot.skipReason ?? ""}
-                  />
-                </div>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
-                <label>
-                  <input type="checkbox" name="skipped" value="1" defaultChecked={slot.manualSkip} />{" "}
-                  Mark meeting skipped
-                </label>
-                <button type="submit" className="btn">
-                  Save
-                </button>
-              </div>
-            </form>
-          ))}
+              </form>
+            );
+          })}
         </div>
       </section>
 
