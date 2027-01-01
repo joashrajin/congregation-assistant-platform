@@ -16,6 +16,13 @@ GitHub Actions runs this exact sequence in the `verify` job (`.github/workflows/
 
 Do not add a top-level `"build"` script to `package.json`: Spacefast's publish detector interprets `"build"` as a generic static-site Node build expecting a static output folder instead of deploying `spacepress.config.ts` + `sp/` directly as a managed SpacePress app.
 
+## WordPress release pipeline
+
+- Tag pushes matching `v*.*.*` trigger `.github/workflows/release-wordpress.yml` to build, verify, checksum, attest, and publish the four standalone WordPress plugin ZIPs (`spacepress-app-congregation-assistant.zip`, `spacepress-runtime.zip`, `spacepress-admin.zip`, and `spacepress-identity.zip`) plus `SHA256SUMS.txt` to GitHub Releases.
+- The workflow keeps `contents: read` at the workflow level and splits work into a read-only `build` job (`npm ci`, `npm run wp:build`, `npm run typecheck`, `npm run check`, `npm test`, archive verification, deterministic `SHA256SUMS.txt` generation, and run-unique artifact upload) followed by a `publish` job (`contents: write`, `id-token: write`, `attestations: write`) that verifies checksums, generates `actions/attest-build-provenance` attestations for all five files, and creates the GitHub Release (automatically marking tags containing a hyphen such as `v0.2.0-rc.1` as prereleases).
+- Always pass `github.ref_name` through `env:` mappings in workflow shell steps (never interpolate `${{ github.ref_name }}` directly inside `run:`) and validate tags against the strict semver regex before building or publishing.
+- To cut a release after `main` is green: `git tag vX.Y.Z && git push origin vX.Y.Z` (or `vX.Y.Z-rc.1` for a prerelease). Local verification parity commands before tagging: `npm run wp:build`, `npm run typecheck`, `npm run check`, `npm test`, and `npm run sf:check`; operators verify published bundles with `sha256sum -c SHA256SUMS.txt` and `gh attestation verify <file> --repo joashrajin/congregation-assistant-platform`.
+
 ## SpacePress compiler rules
 
 - Read runtime secrets in handlers and server libs ONLY via static `process.env.NAME` (never `env("...")`, never dynamic `process.env[key]`, never WordPress salts like `AUTH_KEY`).
