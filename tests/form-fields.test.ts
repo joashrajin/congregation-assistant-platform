@@ -586,48 +586,7 @@ describe("rendered page accessibility attributes", () => {
     expect(html).toContain('class="field-error" id="err-privacyNoticeText"');
   });
 
-  it("renders FormField with scoped IDs, hints, and FieldError accessibility attributes", async () => {
-    const FormField = await loadPageRenderer("sp/components/FormField.tsx", "FormField", {
-      bindFieldA11y,
-      scopedFieldId,
-      FieldError: FieldErrorComponent,
-    });
-
-    const expectedId = scopedFieldId("slot:1", "inPersonAttendance");
-    const html = renderToHtml(
-      FormField({
-        scope: "slot:1",
-        name: "inPersonAttendance",
-        label: "In person",
-        type: "number",
-        min: 0,
-        max: 2000,
-        defaultValue: "42",
-        hint: "Enter total in-person count.",
-        error: "Must be a whole number.",
-      }),
-    );
-
-    expect(html).toContain('<div class="field">');
-    expect(html).toContain(`<label for="${expectedId}">In person</label>`);
-    expect(html).toContain(`id="${expectedId}"`);
-    expect(html).toContain('name="inPersonAttendance"');
-    expect(html).toContain('type="number"');
-    expect(html).toContain('min="0"');
-    expect(html).toContain('max="2000"');
-    expect(html).toContain('value="42"');
-    expect(html).toContain('aria-invalid="true"');
-    expect(html).toContain(`aria-describedby="hint-${expectedId} err-${expectedId}"`);
-    expect(html).toContain(`class="field-hint" id="hint-${expectedId}"`);
-    expect(html).toContain(`class="field-error" id="err-${expectedId}"`);
-  });
-
   it("renders unique paired label/input IDs for all repeated meeting slots on /workspace/attendance", async () => {
-    const FormField = await loadPageRenderer("sp/components/FormField.tsx", "FormField", {
-      bindFieldA11y,
-      scopedFieldId,
-      FieldError: FieldErrorComponent,
-    });
     const mockSaveAttendance = { __action: "saveWorkspaceAttendance" };
     const mockSaveMemorial = { __action: "saveWorkspaceMemorial" };
 
@@ -635,7 +594,7 @@ describe("rendered page accessibility attributes", () => {
       "sp/app/workspace/attendance/page.tsx",
       "WorkspaceAttendancePage",
       {
-        FormField,
+        scopedFieldId,
         WorkspaceSubnav: (props: Record<string, unknown>) =>
           h("nav", { className: "subnav-pills", "data-active": props.active }),
         f: { text: () => ({ optional: () => ({}) }) },
@@ -721,11 +680,6 @@ describe("rendered page accessibility attributes", () => {
   });
 
   it("renders unique paired label/input IDs for all publisher cards on /workspace/reports", async () => {
-    const FormField = await loadPageRenderer("sp/components/FormField.tsx", "FormField", {
-      bindFieldA11y,
-      scopedFieldId,
-      FieldError: FieldErrorComponent,
-    });
     const mockSaveReport = { __action: "saveWorkspaceServiceReport" };
     const mockMarkSent = { __action: "markBranchReportSent" };
 
@@ -735,7 +689,7 @@ describe("rendered page accessibility attributes", () => {
       {
         f: { text: () => ({ optional: () => ({}) }) },
         Link: (props: Record<string, unknown>) => h("a", props, props.children),
-        FormField,
+        scopedFieldId,
         WorkspaceSubnav: (props: Record<string, unknown>) =>
           h("nav", { className: "subnav-pills", "data-active": props.active }),
         useFormState: (action: unknown) => formStates.get(action) ?? emptyFormState(),

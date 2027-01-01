@@ -1,5 +1,5 @@
-import { FormField } from "../../../components/FormField";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
+import { scopedFieldId } from "../../../lib/form-fields";
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
@@ -168,32 +168,38 @@ export default async function WorkspaceAttendancePage({
                   </div>
                 </div>
                 <div className="field-grid">
-                  <FormField
-                    scope={slotScope}
-                    name="inPersonAttendance"
-                    label="In person"
-                    type="number"
-                    min={0}
-                    max={2000}
-                    defaultValue={slot.inPersonAttendance !== null ? String(slot.inPersonAttendance) : ""}
-                  />
-                  <FormField
-                    scope={slotScope}
-                    name="onlineAttendance"
-                    label="Online"
-                    type="number"
-                    min={0}
-                    max={2000}
-                    defaultValue={slot.onlineAttendance !== null ? String(slot.onlineAttendance) : ""}
-                  />
-                  <FormField
-                    scope={slotScope}
-                    name="skipReason"
-                    label="Skip reason (if cancelled)"
-                    type="text"
-                    maxLength={240}
-                    defaultValue={slot.skipReason ?? ""}
-                  />
+                  <div className="field">
+                    <label htmlFor={scopedFieldId(slotScope, "inPersonAttendance")}>In person</label>
+                    <input
+                      id={scopedFieldId(slotScope, "inPersonAttendance")}
+                      name="inPersonAttendance"
+                      type="number"
+                      min={0}
+                      max={2000}
+                      defaultValue={slot.inPersonAttendance !== null ? String(slot.inPersonAttendance) : ""}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={scopedFieldId(slotScope, "onlineAttendance")}>Online</label>
+                    <input
+                      id={scopedFieldId(slotScope, "onlineAttendance")}
+                      name="onlineAttendance"
+                      type="number"
+                      min={0}
+                      max={2000}
+                      defaultValue={slot.onlineAttendance !== null ? String(slot.onlineAttendance) : ""}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={scopedFieldId(slotScope, "skipReason")}>Skip reason (if cancelled)</label>
+                    <input
+                      id={scopedFieldId(slotScope, "skipReason")}
+                      name="skipReason"
+                      type="text"
+                      maxLength={240}
+                      defaultValue={slot.skipReason ?? ""}
+                    />
+                  </div>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
                   <label>

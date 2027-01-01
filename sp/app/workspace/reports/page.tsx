@@ -1,7 +1,7 @@
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
-import { FormField } from "../../../components/FormField";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
+import { scopedFieldId } from "../../../lib/form-fields";
 import {
   buildBranchReportSummary,
   buildPeriodKey,
@@ -211,44 +211,52 @@ export default async function WorkspaceReportsPage({
                         Aux pioneer
                       </label>
                     </div>
-                    <FormField
-                      scope={p.participantUid}
-                      name="bibleStudies"
-                      label="Bible studies"
-                      type="number"
-                      min={0}
-                      max={200}
-                      defaultValue={rep ? String(rep.bibleStudies) : "0"}
-                    />
-                    <FormField
-                      scope={p.participantUid}
-                      name="hours"
-                      label="Hours"
-                      type="number"
-                      step="0.5"
-                      min={0}
-                      max={744}
-                      defaultValue={hoursVal !== null ? String(hoursVal) : ""}
-                    />
-                    <FormField
-                      scope={p.participantUid}
-                      name="creditHours"
-                      label="Credit hours"
-                      type="number"
-                      step="0.5"
-                      min={0}
-                      max={744}
-                      defaultValue={creditVal !== null ? String(creditVal) : ""}
+                    <div className="field">
+                      <label htmlFor={scopedFieldId(p.participantUid, "bibleStudies")}>Bible studies</label>
+                      <input
+                        id={scopedFieldId(p.participantUid, "bibleStudies")}
+                        name="bibleStudies"
+                        type="number"
+                        min={0}
+                        max={200}
+                        defaultValue={rep ? String(rep.bibleStudies) : "0"}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={scopedFieldId(p.participantUid, "hours")}>Hours</label>
+                      <input
+                        id={scopedFieldId(p.participantUid, "hours")}
+                        name="hours"
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={744}
+                        defaultValue={hoursVal !== null ? String(hoursVal) : ""}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={scopedFieldId(p.participantUid, "creditHours")}>Credit hours</label>
+                      <input
+                        id={scopedFieldId(p.participantUid, "creditHours")}
+                        name="creditHours"
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={744}
+                        defaultValue={creditVal !== null ? String(creditVal) : ""}
+                      />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={scopedFieldId(p.participantUid, "remarks")}>Secretary remarks (optional)</label>
+                    <input
+                      id={scopedFieldId(p.participantUid, "remarks")}
+                      name="remarks"
+                      type="text"
+                      maxLength={1000}
+                      defaultValue={rep && rep.remarks ? rep.remarks : ""}
                     />
                   </div>
-                  <FormField
-                    scope={p.participantUid}
-                    name="remarks"
-                    label="Secretary remarks (optional)"
-                    type="text"
-                    maxLength={1000}
-                    defaultValue={rep && rep.remarks ? rep.remarks : ""}
-                  />
                   <button type="submit" className="btn">
                     Save report
                   </button>
