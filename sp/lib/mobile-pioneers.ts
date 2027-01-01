@@ -88,6 +88,22 @@ export function serviceYearBounds(serviceYear: number): { from: string; to: stri
   };
 }
 
+export function monthDateBounds(year: number, month: number): { from: string; to: string } {
+  const yyyy = String(year).padStart(4, "0");
+  const mm = String(month).padStart(2, "0");
+  let lastDay = 31;
+  if (month === 4 || month === 6 || month === 9 || month === 11) {
+    lastDay = 30;
+  } else if (month === 2) {
+    const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    lastDay = isLeap ? 29 : 28;
+  }
+  return {
+    from: `${yyyy}-${mm}-01`,
+    to: `${yyyy}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
 export function computePioneerTotals(entries: PioneerEntryRowLike[]): {
   totalMinutes: number;
   totalCreditMinutes: number;
