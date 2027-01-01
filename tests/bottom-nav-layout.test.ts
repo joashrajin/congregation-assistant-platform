@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -271,53 +272,103 @@ const CHROME_BIN = findChromiumBinary();
 describe.skipIf(!CHROME_BIN)("bottom-nav browser layout regression (WCAG 2.2 SC 1.4.12)", () => {
   let chromeProc: ChildProcess | null = null;
   let cdp: CdpSession | null = null;
+  let userDataDir: string | null = null;
 
   beforeAll(async () => {
     const port = await getFreePort();
+    userDataDir = mkdtempSync(join(tmpdir(), "clm-chrome-cdp-"));
+    let stderr = "";
     chromeProc = spawn(
       CHROME_BIN!,
       [
         "--headless=new",
         "--no-sandbox",
-        "--disable-gpu",
+        "--disable-setuid-sandbox",
         "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        `--user-data-dir=${userDataDir}`,
+        "--remote-debugging-address=127.0.0.1",
         `--remote-debugging-port=${port}`,
         "about:blank",
       ],
-      { stdio: "ignore" },
+      { stdio: ["ignore", "ignore", "pipe"] },
     );
+    chromeProc.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < 4000) {
+        stderr += chunk.toString("utf8");
+      }
+    });
 
-    let wsUrl = "";
-    for (let attempt = 0; attempt < 50; attempt++) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/json/list`);
-        const targets = (await res.json()) as Array<{
+    const findOrCreatePageTarget = async (): Promise<string> => {
+      const listRes = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (listRes.ok) {
+        const targets = (await listRes.json()) as Array<{
           type: string;
           webSocketDebuggerUrl?: string;
         }>;
         const pageTarget = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
         if (pageTarget?.webSocketDebuggerUrl) {
-          wsUrl = pageTarget.webSocketDebuggerUrl;
+          return pageTarget.webSocketDebuggerUrl;
+        }
+      }
+
+      // Newer headless Chrome builds can expose the CDP HTTP endpoint before
+      // creating a page target; explicitly open about:blank via PUT then GET.
+      for (const method of ["PUT", "GET"] as const) {
+        const newRes = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method });
+        if (newRes.ok) {
+          const target = (await newRes.json()) as { webSocketDebuggerUrl?: string };
+          if (target.webSocketDebuggerUrl) {
+            return target.webSocketDebuggerUrl;
+          }
+        }
+      }
+      return "";
+    };
+
+    let wsUrl = "";
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      if (chromeProc.exitCode !== null || chromeProc.signalCode !== null) {
+        break;
+      }
+      try {
+        wsUrl = await findOrCreatePageTarget();
+        if (wsUrl) {
           break;
         }
       } catch {
         // Wait for Chrome to finish booting
       }
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, 150));
     }
 
     if (!wsUrl) {
-      throw new Error("Chrome headless failed to expose a CDP page target");
+      const exitInfo =
+        chromeProc.exitCode !== null || chromeProc.signalCode !== null
+          ? ` (exited code=${chromeProc.exitCode}, signal=${chromeProc.signalCode})`
+          : "";
+      const detail = stderr.trim() ? `\nstderr: ${stderr.trim()}` : "";
+      throw new Error(`Chrome headless failed to expose a CDP page target${exitInfo}${detail}`);
     }
 
     cdp = await CdpSession.connect(wsUrl);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
-  }, 20_000);
+  }, 30_000);
 
   afterAll(() => {
     cdp?.close();
     chromeProc?.kill("SIGKILL");
+    if (userDataDir) {
+      try {
+        rmSync(userDataDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup races while Chrome exits
+      }
+    }
   });
 
   async function measureBottomNav(options: {
