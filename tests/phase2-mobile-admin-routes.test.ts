@@ -31,6 +31,7 @@ interface ListOpts {
   where?: Record<string, unknown>;
   orderBy?: Record<string, "asc" | "desc">;
   limit?: number;
+  columns?: Record<string, boolean>;
 }
 
 function readJson(res: unknown): Record<string, unknown> {
@@ -64,6 +65,9 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
           return Object.entries(opts.where).every(([k, v]) => {
             if (v !== null && typeof v === "object" && !Array.isArray(v)) {
               const ops = v as Record<string, unknown>;
+              if ("in" in ops && Array.isArray(ops.in)) {
+                if (!ops.in.includes(r[k])) return false;
+              }
               const val = String(r[k] ?? "");
               if ("gte" in ops && typeof ops.gte === "string" && val < ops.gte) return false;
               if ("lte" in ops && typeof ops.lte === "string" && val > ops.lte) return false;
@@ -85,7 +89,22 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
             return 0;
           });
         }
-        return rows.slice(0, opts?.limit ?? rows.length);
+        const sliced = rows.slice(0, opts?.limit ?? rows.length);
+        if (opts?.columns) {
+          const selectedKeys = Object.entries(opts.columns)
+            .filter(([, include]) => include)
+            .map(([key]) => key);
+          return sliced.map((r) => {
+            const projected: Record<string, unknown> = {};
+            for (const key of selectedKeys) {
+              if (key in r) {
+                projected[key] = r[key];
+              }
+            }
+            return projected as Row;
+          });
+        }
+        return sliced;
       },
       get: async (id: number) => (tables[name] ?? []).find((r) => r.id === id) ?? null,
       create: async (data: Record<string, unknown>) => {
@@ -778,6 +797,279 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       expect(revokePub.status).toBe(200);
       expect(readJson(revokePub).success).toBe(true);
       expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_pub_android")).toBe(false);
+    });
+
+    it("batches child lookups and purges for 50 clearable devices while preserving active and unauthorized devices", async () => {
+      const nowIso = new Date().toISOString();
+      const expiredIso = new Date(Date.now() - 60_000).toISOString();
+      const neverRefreshIso = "9999-12-31T23:59:59.000Z";
+
+      const extraDevices: Row[] = [];
+      const extraNonces: Row[] = [];
+      const extraSubs: Row[] = [];
+      const clearableIds: number[] = [];
+
+      // 50 clearable participant devices (25 revoked, 25 expired), each with 3 nonces and 1 push subscription
+      for (let i = 0; i < 50; i += 1) {
+        const id = 700 + i;
+        const deviceUid = `dev_clearable_${String(i).padStart(2, "0")}`;
+        const isRevoked = i % 2 === 0;
+        clearableIds.push(id);
+        extraDevices.push({
+          id,
+          deviceUid,
+          participantId: 3,
+          mode: "participant",
+          platform: "android",
+          deviceName: `Old Phone ${i}`,
+          appVersion: "1.0.0",
+          scopesJson: JSON.stringify(["schedule:read", "session:self"]),
+          accessTokenHash: hashMobileSecret("mobile.access", `tok_clear_${i}`, tokenKeyBuf),
+          refreshTokenHash: hashMobileSecret("mobile.refresh", `ref_clear_${i}`, tokenKeyBuf),
+          publicKeySpkiB64: pubKey.spkiB64,
+          accessExpiresAt: expiredIso,
+          refreshExpiresAt: isRevoked ? neverRefreshIso : expiredIso,
+          revokedAt: isRevoked ? nowIso : null,
+          lastSeenAt: null,
+          createdAt: nowIso,
+        });
+        for (let n = 0; n < 3; n += 1) {
+          extraNonces.push({
+            id: 2000 + i * 10 + n,
+            deviceUid,
+            nonceHash: `nonce_hash_${i}_${n}`,
+            expiresAt: expiredIso,
+            createdAt: nowIso,
+          });
+        }
+        extraSubs.push({
+          id: 3000 + i,
+          deviceId: id,
+          deviceUid,
+          participantId: 3,
+          endpoint: `https://push.example.test/clearable/${i}`,
+          p256dh: "p256dh_clearable_key_value",
+          authSecret: "auth_secret_val",
+          updatedAt: nowIso,
+        });
+      }
+
+      // Unauthorized disconnected coordinator device (secretary cannot clear coordinator devices)
+      extraDevices.push({
+        id: 799,
+        deviceUid: "dev_coord_old_revoked",
+        participantId: 1,
+        mode: "admin",
+        platform: "android",
+        deviceName: "Old Coord Phone",
+        appVersion: "1.0.0",
+        scopesJson: JSON.stringify(["schedule:read", "session:self"]),
+        accessTokenHash: hashMobileSecret("mobile.access", "tok_coord_old", tokenKeyBuf),
+        refreshTokenHash: hashMobileSecret("mobile.refresh", "ref_coord_old", tokenKeyBuf),
+        publicKeySpkiB64: coordKey.spkiB64,
+        accessExpiresAt: expiredIso,
+        refreshExpiresAt: neverRefreshIso,
+        revokedAt: nowIso,
+        lastSeenAt: null,
+        createdAt: nowIso,
+      });
+      extraNonces.push({
+        id: 2999,
+        deviceUid: "dev_coord_old_revoked",
+        nonceHash: "nonce_coord_old",
+        expiresAt: expiredIso,
+        createdAt: nowIso,
+      });
+      extraSubs.push({
+        id: 3999,
+        deviceId: 799,
+        deviceUid: "dev_coord_old_revoked",
+        participantId: 1,
+        endpoint: "https://push.example.test/coord-old",
+        p256dh: "p256dh_coord_old_value",
+        authSecret: "auth_secret_val",
+        updatedAt: nowIso,
+      });
+
+      // Active publisher device child records should remain intact
+      extraNonces.push({
+        id: 2998,
+        deviceUid: "dev_pub_android",
+        nonceHash: "nonce_pub_active",
+        expiresAt: neverRefreshIso,
+        createdAt: nowIso,
+      });
+      extraSubs.push({
+        id: 3998,
+        deviceId: 103,
+        deviceUid: "dev_pub_android",
+        participantId: 3,
+        endpoint: "https://push.example.test/pub-active",
+        p256dh: "p256dh_pub_active_value",
+        authSecret: "auth_secret_val",
+        updatedAt: nowIso,
+      });
+
+      const mock = seedBase({
+        mobile_devices: extraDevices,
+        mobile_request_nonces: extraNonces,
+        push_subscriptions: extraSubs,
+      });
+
+      let deviceListCalls = 0;
+      let deviceScanUsedColumns = false;
+      let nonceListCalls = 0;
+      let nonceCleanupUsedInAndColumns = false;
+      let subListCalls = 0;
+      let subCleanupUsedInAndColumns = false;
+
+      const origDeviceList = mock.db.system.mobile_devices.list;
+      mock.db.system.mobile_devices.list = async (opts?: ListOpts) => {
+        deviceListCalls += 1;
+        if (opts?.orderBy?.createdAt === "asc" && opts?.columns) {
+          deviceScanUsedColumns = true;
+        }
+        return origDeviceList(opts);
+      };
+
+      const origNonceList = mock.db.system.mobile_request_nonces.list;
+      mock.db.system.mobile_request_nonces.list = async (opts?: ListOpts) => {
+        nonceListCalls += 1;
+        const deviceUidWhere = opts?.where?.deviceUid as Record<string, unknown> | undefined;
+        if (deviceUidWhere && Array.isArray(deviceUidWhere.in) && opts?.columns?.id === true) {
+          nonceCleanupUsedInAndColumns = true;
+        }
+        return origNonceList(opts);
+      };
+
+      const origSubList = mock.db.system.push_subscriptions.list;
+      mock.db.system.push_subscriptions.list = async (opts?: ListOpts) => {
+        subListCalls += 1;
+        const deviceUidWhere = opts?.where?.deviceUid as Record<string, unknown> | undefined;
+        if (deviceUidWhere && Array.isArray(deviceUidWhere.in) && opts?.columns?.id === true) {
+          subCleanupUsedInAndColumns = true;
+        }
+        return origSubList(opts);
+      };
+
+      const clearRes = await postClearDisconnected(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/mobile/devices/clear-disconnected",
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+
+      expect(clearRes.status).toBe(200);
+      expect(readJson(clearRes).cleared).toBe(50);
+
+      // Auth lookup + 1 narrowed device scan
+      expect(deviceListCalls).toBe(2);
+      expect(deviceScanUsedColumns).toBe(true);
+      // 1 batched chunk `in` lookup for all 150 nonces
+      expect(nonceListCalls).toBe(1);
+      expect(nonceCleanupUsedInAndColumns).toBe(true);
+      // 1 batched chunk `in` lookup for all 50 push subscriptions
+      expect(subListCalls).toBe(1);
+      expect(subCleanupUsedInAndColumns).toBe(true);
+
+      // All 50 clearable devices, their 150 nonces, and their 50 push subscriptions are removed
+      for (let i = 0; i < 50; i += 1) {
+        const uid = `dev_clearable_${String(i).padStart(2, "0")}`;
+        expect(mock.tables.mobile_devices.some((d) => d.deviceUid === uid)).toBe(false);
+        expect(mock.tables.mobile_request_nonces.some((n) => n.deviceUid === uid)).toBe(false);
+        expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === uid)).toBe(false);
+      }
+
+      // 50 matching audit events recorded
+      const clearAudits = mock.tables.audit_events.filter((a) => a.action === "mobile.device.clear");
+      expect(clearAudits).toHaveLength(50);
+      const auditedTargetIds = clearAudits.map((a) => a.targetId).sort((a, b) => Number(a) - Number(b));
+      expect(auditedTargetIds).toEqual(clearableIds);
+
+      // Active devices and unauthorized disconnected coordinator device remain intact
+      expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_coord_android")).toBe(true);
+      expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_sec_android")).toBe(true);
+      expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_pub_android")).toBe(true);
+      expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_coord_old_revoked")).toBe(true);
+      expect(mock.tables.mobile_request_nonces.some((n) => n.deviceUid === "dev_coord_old_revoked")).toBe(true);
+      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_coord_old_revoked")).toBe(true);
+      expect(mock.tables.push_subscriptions.some((s) => s.deviceUid === "dev_pub_android")).toBe(true);
+
+      // Calling again with no clearable devices returns { cleared: 0 } without querying child tables
+      const prevSubCalls = subListCalls;
+      const prevNonceCalls = nonceListCalls;
+      const emptyRes = await postClearDisconnected(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/mobile/devices/clear-disconnected",
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(emptyRes.status).toBe(200);
+      expect(readJson(emptyRes).cleared).toBe(0);
+      expect(subListCalls).toBe(prevSubCalls);
+      expect(nonceListCalls).toBe(prevNonceCalls);
+    });
+
+    it("still clears disconnected devices when child cleanup lookups fail", async () => {
+      const nowIso = new Date().toISOString();
+      const expiredIso = new Date(Date.now() - 60_000).toISOString();
+      const mock = seedBase({
+        mobile_devices: [
+          {
+            id: 801,
+            deviceUid: "dev_fail_child_cleanup",
+            participantId: 3,
+            mode: "participant",
+            platform: "android",
+            deviceName: "Old Phone",
+            appVersion: "1.0.0",
+            scopesJson: JSON.stringify(["schedule:read", "session:self"]),
+            accessTokenHash: hashMobileSecret("mobile.access", "tok_fail_child", tokenKeyBuf),
+            refreshTokenHash: hashMobileSecret("mobile.refresh", "ref_fail_child", tokenKeyBuf),
+            publicKeySpkiB64: pubKey.spkiB64,
+            accessExpiresAt: expiredIso,
+            refreshExpiresAt: expiredIso,
+            revokedAt: nowIso,
+            lastSeenAt: null,
+            createdAt: nowIso,
+          },
+        ],
+      });
+
+      const origNonceList = mock.db.system.mobile_request_nonces.list;
+      mock.db.system.mobile_request_nonces.list = async (opts?: ListOpts) => {
+        const deviceUidWhere = opts?.where?.deviceUid as Record<string, unknown> | undefined;
+        if (deviceUidWhere && Array.isArray(deviceUidWhere.in)) {
+          throw new Error("Simulated nonce list failure");
+        }
+        return origNonceList(opts);
+      };
+      mock.db.system.push_subscriptions.list = async () => {
+        throw new Error("Simulated push subscription list failure");
+      };
+
+      const clearRes = await postClearDisconnected(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/mobile/devices/clear-disconnected",
+          deviceUid: "dev_sec_android",
+          accessToken: secToken,
+          privateKey: secKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+
+      expect(clearRes.status).toBe(200);
+      expect(readJson(clearRes).cleared).toBe(1);
+      expect(mock.tables.mobile_devices.some((d) => d.deviceUid === "dev_fail_child_cleanup")).toBe(false);
     });
   });
 
