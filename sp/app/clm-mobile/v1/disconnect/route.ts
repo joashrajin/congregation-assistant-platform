@@ -1,5 +1,6 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { mobileJson, requireMobileAuth } from "../../../../lib/mobile-http";
+import { purgePushSubscriptions } from "../../../../lib/web-push-fanout";
 
 export const access = "anyone";
 
@@ -29,6 +30,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     summary: "Connected mobile device disconnected itself.",
     createdAt: nowIso,
   });
+
+  await purgePushSubscriptions(db, { deviceUid: device.deviceUid });
 
   return mobileJson(200, { success: true });
 }

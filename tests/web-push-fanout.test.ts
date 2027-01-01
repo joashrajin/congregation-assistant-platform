@@ -16,7 +16,7 @@ vi.mock("../sp/lib/web-push-sender", async (importOriginal) => {
   };
 });
 
-import { fanOutWebPush } from "../sp/lib/web-push-fanout";
+import { fanOutWebPush, purgePushSubscriptions } from "../sp/lib/web-push-fanout";
 
 interface SubRow {
   id: number;
@@ -29,6 +29,16 @@ interface SubRow {
   notifyAssignments: boolean;
   notifyInbox: boolean;
   notifyReports: boolean;
+}
+
+interface DeviceRow {
+  deviceUid: string;
+  revokedAt?: string | null;
+}
+
+interface ParticipantRow {
+  id: number;
+  active: boolean;
 }
 
 function makeSub(overrides: Partial<SubRow> & { id: number }): SubRow {
@@ -46,22 +56,71 @@ function makeSub(overrides: Partial<SubRow> & { id: number }): SubRow {
   };
 }
 
-function makeDb(initial: SubRow[]) {
+function makeDb(
+  initial: SubRow[],
+  overrides?: {
+    devices?: DeviceRow[];
+    participants?: ParticipantRow[];
+  },
+) {
   const rows = [...initial];
-  const list = vi.fn(async (opts: { limit: number }) => rows.slice(0, opts.limit));
+  const devices: DeviceRow[] =
+    overrides?.devices ??
+    initial.map((s) => ({
+      deviceUid: s.deviceUid,
+      revokedAt: null,
+    }));
+  const participants: ParticipantRow[] =
+    overrides?.participants ??
+    Array.from(new Set(initial.map((s) => s.participantId))).map((id) => ({
+      id,
+      active: true,
+    }));
+
+  const list = vi.fn(
+    async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
+      const filtered = rows.filter((r) => {
+        if (!opts?.where) return true;
+        return Object.entries(opts.where).every(
+          ([k, v]) => (r as unknown as Record<string, unknown>)[k] === v,
+        );
+      });
+      return filtered.slice(0, opts?.limit ?? filtered.length);
+    },
+  );
   const purge = vi.fn(async (id: number) => {
     const idx = rows.findIndex((r) => r.id === id);
     if (idx >= 0) rows.splice(idx, 1);
   });
+  const listDevices = vi.fn(async (opts?: { limit?: number }) =>
+    devices.slice(0, opts?.limit ?? devices.length),
+  );
+  const listParticipants = vi.fn(
+    async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
+      const filtered = participants.filter((p) => {
+        if (!opts?.where) return true;
+        return Object.entries(opts.where).every(
+          ([k, v]) => (p as unknown as Record<string, unknown>)[k] === v,
+        );
+      });
+      return filtered.slice(0, opts?.limit ?? filtered.length);
+    },
+  );
   const db = {
     system: {
       push_subscriptions: {
         list,
         purge,
       },
+      mobile_devices: {
+        list: listDevices,
+      },
+      participants: {
+        list: listParticipants,
+      },
     },
   } as unknown as Db;
-  return { db, rows, list, purge };
+  return { db, rows, list, purge, listDevices, listParticipants };
 }
 
 describe("fanOutWebPush", () => {
@@ -287,5 +346,129 @@ describe("fanOutWebPush", () => {
       payload: { type: "messages" },
     });
     expect(dbErrRes).toEqual({ sent: 0, skipped: false, purged: 0, failed: 0 });
+  });
+
+  it("skips and auto-purges subscriptions for revoked or missing devices", async () => {
+    const { db, rows, purge } = makeDb(
+      [
+        makeSub({ id: 1, deviceUid: "dev_active_null", participantId: 10 }),
+        makeSub({ id: 2, deviceUid: "dev_active_empty", participantId: 11 }),
+        makeSub({ id: 3, deviceUid: "dev_revoked", participantId: 12 }),
+        makeSub({ id: 4, deviceUid: "dev_missing", participantId: 13 }),
+      ],
+      {
+        devices: [
+          { deviceUid: "dev_active_null", revokedAt: null },
+          { deviceUid: "dev_active_empty", revokedAt: "" },
+          { deviceUid: "dev_revoked", revokedAt: "2026-12-31T00:00:00.000Z" },
+        ],
+        participants: [
+          { id: 10, active: true },
+          { id: 11, active: true },
+          { id: 12, active: true },
+          { id: 13, active: true },
+        ],
+      },
+    );
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 2, skipped: false, purged: 2, failed: 0 });
+    expect(mockSend.mock.calls.map((c) => c[0].endpoint)).toEqual([
+      "https://push.example.invalid/send/1",
+      "https://push.example.invalid/send/2",
+    ]);
+    expect(purge).toHaveBeenCalledTimes(2);
+    expect(rows.map((r) => r.id)).toEqual([1, 2]);
+  });
+
+  it("skips subscriptions for inactive or missing participants", async () => {
+    const { db, rows, purge } = makeDb(
+      [
+        makeSub({ id: 1, deviceUid: "dev_active", participantId: 10 }),
+        makeSub({ id: 2, deviceUid: "dev_inactive_p", participantId: 20 }),
+        makeSub({ id: 3, deviceUid: "dev_missing_p", participantId: 30 }),
+      ],
+      {
+        devices: [
+          { deviceUid: "dev_active", revokedAt: null },
+          { deviceUid: "dev_inactive_p", revokedAt: null },
+          { deviceUid: "dev_missing_p", revokedAt: null },
+        ],
+        participants: [
+          { id: 10, active: true },
+          { id: 20, active: false },
+        ],
+      },
+    );
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 1, skipped: false, purged: 0, failed: 0 });
+    expect(mockSend.mock.calls.map((c) => c[0].endpoint)).toEqual([
+      "https://push.example.invalid/send/1",
+    ]);
+    expect(purge).not.toHaveBeenCalled();
+    expect(rows.map((r) => r.id)).toEqual([1, 2, 3]);
+  });
+
+  it("fails closed when loading mobile_devices or participants throws", async () => {
+    const { db: devErrDb, listDevices } = makeDb([makeSub({ id: 1 })]);
+    listDevices.mockRejectedValueOnce(new Error("devices_db_error"));
+
+    const res1 = await fanOutWebPush(devErrDb, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+    expect(res1).toEqual({ sent: 0, skipped: false, purged: 0, failed: 0 });
+    expect(mockSend).not.toHaveBeenCalled();
+
+    const { db: partErrDb, listParticipants } = makeDb([makeSub({ id: 2 })]);
+    listParticipants.mockRejectedValueOnce(new Error("participants_db_error"));
+
+    const res2 = await fanOutWebPush(partErrDb, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+    expect(res2).toEqual({ sent: 0, skipped: false, purged: 0, failed: 0 });
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("purgePushSubscriptions", () => {
+  it("purges subscriptions by deviceUid or participantId and never throws on DB error", async () => {
+    const { db, rows } = makeDb([
+      makeSub({ id: 1, deviceUid: "dev_a", participantId: 10 }),
+      makeSub({ id: 2, deviceUid: "dev_b", participantId: 20 }),
+      makeSub({ id: 3, deviceUid: "dev_c", participantId: 20 }),
+      makeSub({ id: 4, deviceUid: "dev_d", participantId: 30 }),
+    ]);
+
+    const purgedDevice = await purgePushSubscriptions(db, { deviceUid: "dev_a" });
+    expect(purgedDevice).toBe(1);
+    expect(rows.map((r) => r.id)).toEqual([2, 3, 4]);
+
+    const purgedParticipant = await purgePushSubscriptions(db, { participantId: 20 });
+    expect(purgedParticipant).toBe(2);
+    expect(rows.map((r) => r.id)).toEqual([4]);
+
+    const brokenDb = {
+      system: {
+        push_subscriptions: {
+          list: async () => {
+            throw new Error("db_down");
+          },
+          purge: async () => {},
+        },
+      },
+    } as unknown as Db;
+    const purgedBroken = await purgePushSubscriptions(brokenDb, { deviceUid: "dev_d" });
+    expect(purgedBroken).toBe(0);
   });
 });
