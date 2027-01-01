@@ -1277,6 +1277,27 @@ function validateExtendedModules(
 }
 
 export const MIGRATION_UID_QUERY_CHUNK_SIZE = 250;
+export const MIGRATION_UPSERT_CHUNK_SIZE = 25;
+
+export async function runMigrationWriteChunks(
+  tasks: (() => Promise<void>)[],
+  chunkSize: number = MIGRATION_UPSERT_CHUNK_SIZE,
+): Promise<void> {
+  const step = chunkSize > 0 ? Math.floor(chunkSize) : 1;
+  for (let i = 0; i < tasks.length; i += step) {
+    const end = i + step < tasks.length ? i + step : tasks.length;
+    const batch: Promise<void>[] = [];
+    for (let j = i; j < end; j += 1) {
+      const task = tasks[j];
+      if (task) {
+        batch.push(task());
+      }
+    }
+    if (batch.length > 0) {
+      await Promise.all(batch);
+    }
+  }
+}
 
 export function chunkUids(
   uids: string[],

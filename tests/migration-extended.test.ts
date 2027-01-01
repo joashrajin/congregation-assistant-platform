@@ -2,9 +2,12 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { SystemDb } from "spacepress/server";
 import {
+  MIGRATION_UID_QUERY_CHUNK_SIZE,
+  MIGRATION_UPSERT_CHUNK_SIZE,
   decryptAndValidateMigrationBundle,
   encryptMigrationBundle,
   type MigrationBundleV1,
+  type MigrationExtendedModules,
 } from "../sp/lib/migration-bundle";
 import { buildMigrationBundleFromDb } from "../sp/lib/migration-export";
 import {
@@ -437,5 +440,590 @@ describe("clm-migration-v1 extended modules", () => {
     expect(() =>
       decryptAndValidateMigrationBundle(encryptMigrationBundle(overCapBundle, key), key),
     ).toThrow(/exceeds maximum of 200/);
+  });
+});
+
+interface ListCallRecord {
+  table: string;
+  where?: Record<string, unknown>;
+  limit?: number;
+  columns?: Record<string, boolean>;
+}
+
+interface ExtendedDbMetrics {
+  totalWaves: number;
+  readWaves: number;
+  writeWaves: number;
+  maxInFlightReads: number;
+  maxInFlightWrites: number;
+  listCalls: ListCallRecord[];
+  writeCalls: { table: string; op: "create" | "update"; wave: number }[];
+}
+
+function makeInstrumentedExtendedDb(seed: Record<string, Row[]> = {}) {
+  const store: Record<string, Row[]> = {};
+  const nextId: Record<string, number> = {};
+  for (const [table, rows] of Object.entries(seed)) {
+    store[table] = rows.map((r) => ({ ...r }));
+    let max = 0;
+    for (const r of rows) {
+      if (r.id > max) max = r.id;
+    }
+    nextId[table] = max + 1;
+  }
+
+  let inFlight = 0;
+  let inFlightReads = 0;
+  let inFlightWrites = 0;
+
+  const metrics: ExtendedDbMetrics = {
+    totalWaves: 0,
+    readWaves: 0,
+    writeWaves: 0,
+    maxInFlightReads: 0,
+    maxInFlightWrites: 0,
+    listCalls: [],
+    writeCalls: [],
+  };
+
+  async function runOp<T>(
+    kind: "read" | "write",
+    table: string,
+    op: "list" | "create" | "update",
+    fn: () => T,
+  ): Promise<T> {
+    if (inFlight === 0) {
+      metrics.totalWaves += 1;
+      if (kind === "read") {
+        metrics.readWaves += 1;
+      } else {
+        metrics.writeWaves += 1;
+      }
+    }
+    const currentWave = metrics.totalWaves;
+    inFlight += 1;
+    if (kind === "read") {
+      inFlightReads += 1;
+      if (inFlightReads > metrics.maxInFlightReads) {
+        metrics.maxInFlightReads = inFlightReads;
+      }
+    } else {
+      inFlightWrites += 1;
+      if (inFlightWrites > metrics.maxInFlightWrites) {
+        metrics.maxInFlightWrites = inFlightWrites;
+      }
+      metrics.writeCalls.push({ table, op: op as "create" | "update", wave: currentWave });
+    }
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    try {
+      return fn();
+    } finally {
+      if (kind === "read") {
+        inFlightReads -= 1;
+      } else {
+        inFlightWrites -= 1;
+      }
+      inFlight -= 1;
+    }
+  }
+
+  const db = new Proxy(
+    {},
+    {
+      get: (_t, table: string) => ({
+        list: async (opts?: {
+          where?: Record<string, unknown>;
+          limit?: number;
+          columns?: Record<string, boolean>;
+        }) =>
+          runOp("read", table, "list", () => {
+            metrics.listCalls.push({
+              table,
+              where: opts?.where,
+              limit: opts?.limit,
+              columns: opts?.columns,
+            });
+            const rows = (store[table] ?? []).filter((r) => {
+              if (!opts?.where) return true;
+              return Object.entries(opts.where).every(([k, v]) => {
+                if (v !== null && typeof v === "object" && "in" in v) {
+                  const list = (v as { in: unknown[] }).in;
+                  return list.includes(r[k]);
+                }
+                return r[k] === v;
+              });
+            });
+            return rows.slice(0, opts?.limit ?? rows.length).map((r) => {
+              if (!opts?.columns) return { ...r };
+              const projected: Record<string, unknown> = {};
+              for (const [col, enabled] of Object.entries(opts.columns)) {
+                if (enabled && Object.hasOwn(r, col)) {
+                  projected[col] = r[col];
+                }
+              }
+              return projected;
+            });
+          }),
+        create: async (data: Record<string, unknown>) =>
+          runOp("write", table, "create", () => {
+            const list = store[table] ?? [];
+            const id = nextId[table] ?? 1;
+            nextId[table] = id + 1;
+            const row: Row = { ...data, id };
+            list.push(row);
+            store[table] = list;
+            return { ...row };
+          }),
+        update: async (id: number, data: Record<string, unknown>) =>
+          runOp("write", table, "update", () => {
+            const list = store[table] ?? [];
+            const idx = list.findIndex((r) => r.id === id);
+            if (idx === -1) throw new Error(`Row ${String(id)} not found in ${table}`);
+            const merged: Row = { ...list[idx], ...data, id };
+            list[idx] = merged;
+            return { ...merged };
+          }),
+      }),
+    },
+  ) as unknown as SystemDb;
+
+  return {
+    db,
+    store,
+    metrics,
+    resetMetrics() {
+      metrics.totalWaves = 0;
+      metrics.readWaves = 0;
+      metrics.writeWaves = 0;
+      metrics.maxInFlightReads = 0;
+      metrics.maxInFlightWrites = 0;
+      metrics.listCalls = [];
+      metrics.writeCalls = [];
+    },
+  };
+}
+
+function buildExtendedFixture(sizes: {
+  reports: number;
+  attendance: number;
+  notices: number;
+  events: number;
+  talks: number;
+  territories: number;
+  arrangements: number;
+  visits: number;
+}): MigrationExtendedModules {
+  const pad = (n: number) => String(n).padStart(4, "0");
+  return {
+    fieldServiceReports: Array.from({ length: sizes.reports }, (_v, i) => ({
+      reportKey: `rep_${pad(i)}`,
+      participantUid: i % 2 === 0 ? "part_alpha_01" : "part_beta_002",
+      month: (i % 12) + 1,
+      year: 2026,
+      sharedInMinistry: true,
+      bibleStudies: i % 3,
+      auxiliaryPioneer: false,
+      hoursTenths: null,
+      creditHoursTenths: null,
+      remarks: null,
+      submittedBy: "self" as const,
+      submittedByParticipantUid: "part_beta_002",
+      locked: false,
+    })),
+    meetingAttendance: Array.from({ length: sizes.attendance }, (_v, i) => ({
+      recordKey: `att_${pad(i)}`,
+      weekStart: "2026-12-21",
+      kind: i % 2 === 0 ? ("midweek" as const) : ("weekend" as const),
+      meetingDate: "2026-12-24",
+      attendance: 80 + (i % 20),
+      inPersonAttendance: 65,
+      onlineAttendance: 15,
+      skipped: false,
+      skipReason: null,
+      circuitVisit: false,
+    })),
+    notices: Array.from({ length: sizes.notices }, (_v, i) => ({
+      noticeUid: `not_${pad(i)}`,
+      title: `Notice ${i}`,
+      body: `Body ${i}`,
+      category: "general" as const,
+      isPinned: false,
+      isStanding: false,
+      audienceType: "all" as const,
+      audienceGroupLabel: null,
+      authorParticipantUid: "part_beta_002",
+      authorName: "Sam Example",
+      expiresAt: "2027-12-31 23:59:59",
+      turnedOffAt: null,
+      revision: `rev_${pad(i)}`,
+    })),
+    specialEvents: Array.from({ length: sizes.events }, (_v, i) => ({
+      eventUid: `evt_${pad(i)}`,
+      eventType: "assembly" as const,
+      label: `Event ${i}`,
+      startDate: "2027-02-01",
+      endDate: "2027-02-02",
+      notes: null,
+      circuitOverseerName: null,
+      serviceTalkTitle: null,
+      closingSongNumber: null,
+      publicTalkTitle: null,
+      concludingTalkTitle: null,
+      weekendClosingSongNumber: null,
+      cancelsMidweek: false,
+      cancelsWeekend: false,
+    })),
+    publicTalks: Array.from({ length: sizes.talks }, (_v, i) => ({
+      talkUid: `talk_${pad(i)}`,
+      talkDate: "2027-01-10",
+      outlineNumber: (i % 190) + 1,
+      title: `Talk ${i}`,
+      songNumber: 10,
+      speakerName: `Speaker ${i}`,
+      speakerCongregation: "Valley Example",
+      chairmanParticipantUid: "part_beta_002",
+      chairmanName: "Sam Example",
+      watchtowerReaderParticipantUid: "part_alpha_01",
+      watchtowerReaderName: "Alex Example",
+      hospitalityGroup: null,
+      hospitalityHostName: null,
+      hospitalityHostParticipantUid: null,
+      notes: null,
+      isDraft: false,
+    })),
+    territories: Array.from({ length: sizes.territories }, (_v, i) => ({
+      territoryUid: `terr_${pad(i)}`,
+      code: `T-${pad(i)}`,
+      label: `Territory ${i}`,
+      category: "residential",
+      assigneeParticipantUid: "part_alpha_01",
+      assigneeName: "Alex Example",
+      checkedOutDate: "2026-11-01",
+      dueDate: "2027-03-01",
+      lastWorkedDate: null,
+      notes: null,
+    })),
+    fieldServiceArrangements: Array.from({ length: sizes.arrangements }, (_v, i) => ({
+      arrangementUid: `fsm_${pad(i)}`,
+      groupLabel: "Group 1",
+      weekday: i % 7,
+      startTime: "09:00",
+      locationLabel: `Location ${i}`,
+      locationNotes: null,
+      zoomUrl: null,
+      meetingType: "midweek" as const,
+      active: true,
+    })),
+    groupVisits: Array.from({ length: sizes.visits }, (_v, i) => ({
+      visitUid: `gvis_${pad(i)}`,
+      groupLabel: "Group 1",
+      visitDate: "2027-01-15",
+      endDate: null,
+      overseerParticipantUid: "part_beta_002",
+      overseerName: "Sam Example",
+      status: "scheduled" as const,
+      notes: null,
+    })),
+  };
+}
+
+describe("applyMigrationExtendedModules batched lookup & upsert waves", () => {
+  const idMap: Record<string, number> = {
+    part_alpha_01: 101,
+    part_beta_002: 202,
+  };
+
+  it("runs all extended lookup chunks in 1 parallel wave with minimal columns projections and bounds writes to 25", async () => {
+    const fixture = buildExtendedFixture({
+      reports: 300,
+      attendance: 80,
+      notices: 40,
+      events: 30,
+      talks: 50,
+      territories: 40,
+      arrangements: 30,
+      visits: 30,
+    });
+    const totalRows = 600;
+    const mock = makeInstrumentedExtendedDb();
+
+    const counts = await applyMigrationExtendedModules(
+      mock.db,
+      fixture,
+      idMap,
+      "2026-12-31T15:00:00.000Z",
+    );
+
+    expect(counts.fieldServiceReports).toEqual({ created: 300, updated: 0, skipped: 0 });
+    expect(counts.meetingAttendance).toEqual({ created: 80, updated: 0, skipped: 0 });
+    expect(counts.notices).toEqual({ created: 40, updated: 0, skipped: 0 });
+    expect(counts.specialEvents).toEqual({ created: 30, updated: 0, skipped: 0 });
+    expect(counts.publicTalks).toEqual({ created: 50, updated: 0, skipped: 0 });
+    expect(counts.territories).toEqual({ created: 40, updated: 0, skipped: 0 });
+    expect(counts.fieldServiceArrangements).toEqual({ created: 30, updated: 0, skipped: 0 });
+    expect(counts.groupVisits).toEqual({ created: 30, updated: 0, skipped: 0 });
+
+    // 2 chunks for reports (250 + 50) + 1 chunk each for the other 7 tables = 9 list calls in 1 parallel read wave
+    expect(mock.metrics.listCalls).toHaveLength(9);
+    expect(mock.metrics.readWaves).toBe(1);
+    expect(mock.metrics.maxInFlightReads).toBe(9);
+
+    const expectedColumnsByTable: Record<string, Record<string, boolean>> = {
+      service_reports: { id: true, reportKey: true },
+      attendance_records: { id: true, recordKey: true },
+      notices: { id: true, noticeUid: true },
+      special_events: { id: true, eventUid: true },
+      public_talks: { id: true, talkUid: true },
+      territories: { id: true, territoryUid: true },
+      field_service_arrangements: { id: true, arrangementUid: true },
+      group_visits: { id: true, visitUid: true },
+    };
+
+    for (const call of mock.metrics.listCalls) {
+      expect(call.columns).toEqual(expectedColumnsByTable[call.table]);
+      expect(call.limit).toBeLessThanOrEqual(MIGRATION_UID_QUERY_CHUNK_SIZE);
+    }
+
+    // 600 writes / 25 per wave = 24 write waves; total = 1 read + 24 writes = 25 waves (vs 609 serial)
+    expect(mock.metrics.maxInFlightWrites).toBe(MIGRATION_UPSERT_CHUNK_SIZE);
+    expect(mock.metrics.writeWaves).toBe(Math.ceil(totalRows / MIGRATION_UPSERT_CHUNK_SIZE));
+    expect(mock.metrics.totalWaves).toBe(1 + Math.ceil(totalRows / MIGRATION_UPSERT_CHUNK_SIZE));
+  });
+
+  it("deduplicates duplicate natural keys before querying or writing and preserves missing-participant skips", async () => {
+    const fixture = buildExtendedFixture({
+      reports: 2,
+      attendance: 2,
+      notices: 1,
+      events: 0,
+      talks: 0,
+      territories: 0,
+      arrangements: 0,
+      visits: 0,
+    });
+
+    // Duplicate keys: first occurrence must win and duplicates must not be queried or written twice
+    fixture.fieldServiceReports.push({
+      ...fixture.fieldServiceReports[0]!,
+      remarks: "duplicate-should-be-ignored",
+    });
+    fixture.fieldServiceReports.push({
+      reportKey: "rep_missing_participant",
+      participantUid: "part_unknown_999",
+      month: 12,
+      year: 2026,
+      sharedInMinistry: true,
+      bibleStudies: 0,
+      auxiliaryPioneer: false,
+      hoursTenths: null,
+      creditHoursTenths: null,
+      remarks: null,
+      submittedBy: "self",
+      submittedByParticipantUid: null,
+      locked: false,
+    });
+    fixture.meetingAttendance.push({
+      ...fixture.meetingAttendance[0]!,
+      attendance: 999,
+    });
+    fixture.notices.push({
+      ...fixture.notices[0]!,
+      title: "Duplicate Notice",
+    });
+
+    const mock = makeInstrumentedExtendedDb();
+    const counts = await applyMigrationExtendedModules(
+      mock.db,
+      fixture,
+      idMap,
+      "2026-12-31T15:30:00.000Z",
+    );
+
+    expect(counts.fieldServiceReports).toEqual({ created: 2, updated: 0, skipped: 1 });
+    expect(counts.meetingAttendance).toEqual({ created: 2, updated: 0, skipped: 0 });
+    expect(counts.notices).toEqual({ created: 1, updated: 0, skipped: 0 });
+
+    // Only the 3 populated tables should be queried, with deduplicated key arrays
+    expect(mock.metrics.listCalls).toHaveLength(3);
+    const reportLookup = mock.metrics.listCalls.find((c) => c.table === "service_reports");
+    expect((reportLookup?.where?.reportKey as { in: string[] }).in).toEqual([
+      "rep_0000",
+      "rep_0001",
+      "rep_missing_participant",
+    ]);
+    const attLookup = mock.metrics.listCalls.find((c) => c.table === "attendance_records");
+    expect((attLookup?.where?.recordKey as { in: string[] }).in).toEqual(["att_0000", "att_0001"]);
+    const noticeLookup = mock.metrics.listCalls.find((c) => c.table === "notices");
+    expect((noticeLookup?.where?.noticeUid as { in: string[] }).in).toEqual(["not_0000"]);
+
+    // First-occurrence values preserved and no duplicate rows written
+    expect(mock.store.service_reports).toHaveLength(2);
+    expect(mock.store.service_reports?.find((r) => r.reportKey === "rep_0000")?.remarks).toBeUndefined();
+    expect(mock.store.attendance_records).toHaveLength(2);
+    expect(mock.store.attendance_records?.find((r) => r.recordKey === "att_0000")?.attendance).toBe(80);
+    expect(mock.store.notices).toHaveLength(1);
+    expect(mock.store.notices?.[0]?.title).toBe("Notice 0");
+    expect(mock.metrics.writeCalls).toHaveLength(5);
+  });
+
+  it("preserves exact idempotent re-import counts and bounded waves on repeated runs", async () => {
+    const fixture = buildExtendedFixture({
+      reports: 20,
+      attendance: 10,
+      notices: 10,
+      events: 8,
+      talks: 8,
+      territories: 7,
+      arrangements: 5,
+      visits: 5,
+    });
+    // Add 2 reports with missing participants
+    fixture.fieldServiceReports.push(
+      {
+        reportKey: "rep_skip_01",
+        participantUid: "part_missing_1",
+        month: 11,
+        year: 2026,
+        sharedInMinistry: true,
+        bibleStudies: 0,
+        auxiliaryPioneer: false,
+        hoursTenths: null,
+        creditHoursTenths: null,
+        remarks: null,
+        submittedBy: "self",
+        submittedByParticipantUid: null,
+        locked: false,
+      },
+      {
+        reportKey: "rep_skip_02",
+        participantUid: "part_missing_2",
+        month: 12,
+        year: 2026,
+        sharedInMinistry: true,
+        bibleStudies: 0,
+        auxiliaryPioneer: false,
+        hoursTenths: null,
+        creditHoursTenths: null,
+        remarks: null,
+        submittedBy: "self",
+        submittedByParticipantUid: null,
+        locked: false,
+      },
+    );
+
+    const mock = makeInstrumentedExtendedDb();
+    const first = await applyMigrationExtendedModules(
+      mock.db,
+      fixture,
+      idMap,
+      "2026-12-31T16:00:00.000Z",
+    );
+
+    expect(first.fieldServiceReports).toEqual({ created: 20, updated: 0, skipped: 2 });
+    expect(first.meetingAttendance).toEqual({ created: 10, updated: 0, skipped: 0 });
+    expect(first.notices).toEqual({ created: 10, updated: 0, skipped: 0 });
+    expect(first.specialEvents).toEqual({ created: 8, updated: 0, skipped: 0 });
+    expect(first.publicTalks).toEqual({ created: 8, updated: 0, skipped: 0 });
+    expect(first.territories).toEqual({ created: 7, updated: 0, skipped: 0 });
+    expect(first.fieldServiceArrangements).toEqual({ created: 5, updated: 0, skipped: 0 });
+    expect(first.groupVisits).toEqual({ created: 5, updated: 0, skipped: 0 });
+    expect(mock.metrics.readWaves).toBe(1);
+    expect(mock.metrics.writeWaves).toBe(Math.ceil(73 / MIGRATION_UPSERT_CHUNK_SIZE));
+    expect(mock.metrics.maxInFlightWrites).toBe(MIGRATION_UPSERT_CHUNK_SIZE);
+
+    mock.resetMetrics();
+
+    const second = await applyMigrationExtendedModules(
+      mock.db,
+      fixture,
+      idMap,
+      "2026-12-31T17:00:00.000Z",
+    );
+
+    expect(second.fieldServiceReports).toEqual({ created: 0, updated: 20, skipped: 2 });
+    expect(second.meetingAttendance).toEqual({ created: 0, updated: 10, skipped: 0 });
+    expect(second.notices).toEqual({ created: 0, updated: 10, skipped: 0 });
+    expect(second.specialEvents).toEqual({ created: 0, updated: 8, skipped: 0 });
+    expect(second.publicTalks).toEqual({ created: 0, updated: 8, skipped: 0 });
+    expect(second.territories).toEqual({ created: 0, updated: 7, skipped: 0 });
+    expect(second.fieldServiceArrangements).toEqual({ created: 0, updated: 5, skipped: 0 });
+    expect(second.groupVisits).toEqual({ created: 0, updated: 5, skipped: 0 });
+    expect(mock.metrics.readWaves).toBe(1);
+    expect(mock.metrics.writeWaves).toBe(Math.ceil(73 / MIGRATION_UPSERT_CHUNK_SIZE));
+    expect(mock.metrics.maxInFlightWrites).toBe(MIGRATION_UPSERT_CHUNK_SIZE);
+    expect(mock.store.service_reports).toHaveLength(20);
+    expect(mock.store.attendance_records).toHaveLength(10);
+  });
+
+  it("reduces a realistic 3,470-row extended backup from 3,489 serial round-trips to 140 waves", async () => {
+    const fixture = buildExtendedFixture({
+      reports: 2000,
+      attendance: 800,
+      notices: 150,
+      events: 120,
+      talks: 150,
+      territories: 150,
+      arrangements: 50,
+      visits: 50,
+    });
+    const totalRows = 3470;
+    const expectedLookupChunks =
+      Math.ceil(2000 / MIGRATION_UID_QUERY_CHUNK_SIZE) +
+      Math.ceil(800 / MIGRATION_UID_QUERY_CHUNK_SIZE) +
+      Math.ceil(150 / MIGRATION_UID_QUERY_CHUNK_SIZE) +
+      Math.ceil(120 / MIGRATION_UID_QUERY_CHUNK_SIZE) +
+      Math.ceil(150 / MIGRATION_UID_QUERY_CHUNK_SIZE) +
+      Math.ceil(150 / MIGRATION_UID_QUERY_CHUNK_SIZE) +
+      Math.ceil(50 / MIGRATION_UID_QUERY_CHUNK_SIZE) +
+      Math.ceil(50 / MIGRATION_UID_QUERY_CHUNK_SIZE);
+    const serialBaselineRoundTrips = expectedLookupChunks + totalRows;
+
+    const mock = makeInstrumentedExtendedDb();
+    const counts = await applyMigrationExtendedModules(
+      mock.db,
+      fixture,
+      idMap,
+      "2026-12-31T18:00:00.000Z",
+    );
+
+    expect(expectedLookupChunks).toBe(18);
+    expect(serialBaselineRoundTrips).toBe(3488);
+    expect(counts.fieldServiceReports.created).toBe(2000);
+    expect(counts.meetingAttendance.created).toBe(800);
+    expect(counts.notices.created).toBe(150);
+    expect(counts.specialEvents.created).toBe(120);
+    expect(counts.publicTalks.created).toBe(150);
+    expect(counts.territories.created).toBe(150);
+    expect(counts.fieldServiceArrangements.created).toBe(50);
+    expect(counts.groupVisits.created).toBe(50);
+
+    expect(mock.metrics.listCalls).toHaveLength(expectedLookupChunks);
+    expect(mock.metrics.readWaves).toBe(1);
+    expect(mock.metrics.writeWaves).toBe(139);
+    expect(mock.metrics.totalWaves).toBe(140);
+    expect(mock.metrics.maxInFlightWrites).toBe(MIGRATION_UPSERT_CHUNK_SIZE);
+    expect(mock.metrics.totalWaves).toBeLessThan(serialBaselineRoundTrips / 20);
+  });
+
+  it("executes zero DB calls when all extended modules are empty", async () => {
+    const emptyFixture = buildExtendedFixture({
+      reports: 0,
+      attendance: 0,
+      notices: 0,
+      events: 0,
+      talks: 0,
+      territories: 0,
+      arrangements: 0,
+      visits: 0,
+    });
+    const mock = makeInstrumentedExtendedDb();
+    const counts = await applyMigrationExtendedModules(mock.db, emptyFixture, idMap);
+
+    expect(mock.metrics.totalWaves).toBe(0);
+    expect(mock.metrics.listCalls).toHaveLength(0);
+    expect(mock.metrics.writeCalls).toHaveLength(0);
+    expect(counts.fieldServiceReports).toEqual({ created: 0, updated: 0, skipped: 0 });
   });
 });

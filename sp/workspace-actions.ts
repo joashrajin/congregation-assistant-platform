@@ -38,6 +38,7 @@ import {
   isValidIsoDate,
 } from "./lib/mobile-auth";
 import {
+  MIGRATION_UPSERT_CHUNK_SIZE,
   chunkUids,
   decryptAndValidateMigrationBundle,
   encryptMigrationBundle,
@@ -966,7 +967,7 @@ export const previewMigrationBundle = mutation(
   },
 );
 
-export const MIGRATION_UPSERT_CHUNK_SIZE = 25;
+export { MIGRATION_UPSERT_CHUNK_SIZE };
 
 interface MigrationCreatedRowRef {
   kind: "participant" | "week" | "none";
