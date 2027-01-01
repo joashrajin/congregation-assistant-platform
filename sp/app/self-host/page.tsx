@@ -3,7 +3,7 @@ import { Link } from "spacepress/app";
 export const metadata = {
   title: "Self-hosting on WordPress",
   description:
-    "How a single congregation can compile and self-host Congregation Assistant Platform on WordPress.",
+    "How a single congregation can download, verify, and self-host Congregation Assistant Platform on WordPress.",
 };
 
 export default function SelfHostPage() {
@@ -32,17 +32,51 @@ export default function SelfHostPage() {
       </section>
 
       <section className="section">
-        <h2>Build the compiled plugins</h2>
-        <p>Clone the repository, install dependencies, and compile the standalone plugin bundle:</p>
+        <h2>Download and verify the release bundle</h2>
+        <p>
+          Download the latest prebuilt WordPress plugin bundle from{" "}
+          <a
+            href="https://github.com/joashrajin/congregation-assistant-platform/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub Releases
+          </a>
+          . Each release includes all four standalone plugin archives (
+          <code>spacepress-app-congregation-assistant.zip</code>,{" "}
+          <code>spacepress-runtime.zip</code>, <code>spacepress-admin.zip</code>, and{" "}
+          <code>spacepress-identity.zip</code>) along with <code>SHA256SUMS.txt</code>.
+        </p>
+        <p>Verify the SHA-256 checksums and GitHub build provenance attestations before installing:</p>
+        <pre tabIndex={0} role="region" aria-label="Release verification commands">
+          <code>{`sha256sum -c SHA256SUMS.txt
+for file in spacepress-*.zip SHA256SUMS.txt; do
+  gh attestation verify "$file" --repo joashrajin/congregation-assistant-platform
+done`}</code>
+        </pre>
+        <p>
+          Install the four verified plugin ZIP archives into your WordPress site’s{" "}
+          <code>wp-content/plugins/</code> directory and activate them via{" "}
+          <code>wp plugin activate</code> with <code>--context=cli</code>.
+        </p>
+      </section>
+
+      <section className="section">
+        <h2>Optional: build from source</h2>
+        <p>
+          If you prefer to compile the plugins locally instead of downloading a GitHub Release,
+          clone the repository, install dependencies, and run the SpacePress build:
+        </p>
         <pre tabIndex={0} role="region" aria-label="Build commands">
           <code>{`npm install
 npm run check
 npm run wp:build`}</code>
         </pre>
         <p>
-          Deploy the generated plugin directories from <code>sp/dist/wp-content/plugins/</code>{" "}
-          into your WordPress site’s <code>wp-content/plugins/</code> directory and activate them
-          via <code>wp plugin activate</code> with <code>--context=cli</code>.
+          Deploy the generated plugin archives or directories from{" "}
+          <code>sp/dist/wp-content/plugins/</code> into your WordPress site’s{" "}
+          <code>wp-content/plugins/</code> directory and activate them via{" "}
+          <code>wp plugin activate</code> with <code>--context=cli</code>.
         </p>
       </section>
 
