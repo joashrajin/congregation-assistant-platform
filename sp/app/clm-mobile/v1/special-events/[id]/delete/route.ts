@@ -1,5 +1,6 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { mobileError, mobileJson, requireMobileAuth } from "../../../../../../lib/mobile-http";
+import { canManageSpecialEvents } from "../../../../../../lib/mobile-special-events";
 
 export const access = "anyone";
 
@@ -18,7 +19,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return auth.response!;
   }
   const device = auth.device!;
-  if (device.mode !== "admin" || device.participantRoleKind !== "coordinator") {
+  if (!canManageSpecialEvents(device.mode, device.participantRoleKind)) {
     return mobileError(
       403,
       "special_events_forbidden",

@@ -1,3 +1,4 @@
+import type { Db } from "spacepress/server";
 import { formatMobileDateTime } from "./mobile-auth";
 import { addDaysIso } from "./mobile-hall-duties";
 
@@ -14,6 +15,262 @@ export const SPECIAL_EVENT_OVERVIEW_DAYS = 180;
 export const SPECIAL_EVENT_OVERVIEW_MAX = 24;
 export const SPECIAL_EVENT_SCHEDULE_MAX = 60;
 export const SPECIAL_EVENT_MAX_COUNT = 200;
+
+export const LABEL_MAX_CHARS = 190;
+export const NOTES_MAX_CHARS = 2000;
+export const CO_NAME_MAX_CHARS = 190;
+export const TALK_TITLE_MAX_CHARS = 500;
+export const CLOSING_SONG_MAX = 999;
+export const CIRCUIT_VISIT_MAX_SPAN_DAYS = 6;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function canManageSpecialEvents(mode: string, roleKind: string): boolean {
+  return mode === "admin" && roleKind === "coordinator";
+}
+
+export interface SpecialEventOptionalFields {
+  notes: string | null;
+  circuitOverseerName: string | null;
+  serviceTalkTitle: string | null;
+  closingSongNumber: number | null;
+  publicTalkTitle: string | null;
+  concludingTalkTitle: string | null;
+  weekendClosingSongNumber: number | null;
+}
+
+export type ParseSpecialEventOptionalFieldsResult =
+  | { ok: true; fields: SpecialEventOptionalFields }
+  | { ok: false; fields: null };
+
+export function readOptionalText(
+  payload: Record<string, unknown>,
+  key: string,
+  maxChars: number,
+  fallback: string | null = null,
+): { ok: boolean; value: string | null } {
+  if (!Object.hasOwn(payload, key) || payload[key] === undefined) {
+    return { ok: true, value: fallback };
+  }
+  const raw = payload[key];
+  if (raw === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, value: fallback };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length > maxChars) {
+    return { ok: false, value: fallback };
+  }
+  return { ok: true, value: trimmed === "" ? null : trimmed };
+}
+
+export function readOptionalSong(
+  payload: Record<string, unknown>,
+  key: string,
+  fallback: number | null = null,
+): { ok: boolean; value: number | null } {
+  if (!Object.hasOwn(payload, key) || payload[key] === undefined) {
+    return { ok: true, value: fallback };
+  }
+  const raw = payload[key];
+  if (raw === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > CLOSING_SONG_MAX) {
+    return { ok: false, value: fallback };
+  }
+  return { ok: true, value: raw };
+}
+
+export function parseSpecialEventOptionalFields(
+  payload: Record<string, unknown>,
+  fallbacks?: SpecialEventOptionalFields,
+): ParseSpecialEventOptionalFieldsResult {
+  const notesOpt = readOptionalText(
+    payload,
+    "notes",
+    NOTES_MAX_CHARS,
+    fallbacks ? fallbacks.notes : null,
+  );
+  const coNameOpt = readOptionalText(
+    payload,
+    "circuitOverseerName",
+    CO_NAME_MAX_CHARS,
+    fallbacks ? fallbacks.circuitOverseerName : null,
+  );
+  const serviceTalkOpt = readOptionalText(
+    payload,
+    "serviceTalkTitle",
+    TALK_TITLE_MAX_CHARS,
+    fallbacks ? fallbacks.serviceTalkTitle : null,
+  );
+  const closingSongOpt = readOptionalSong(
+    payload,
+    "closingSongNumber",
+    fallbacks ? fallbacks.closingSongNumber : null,
+  );
+  const publicTalkOpt = readOptionalText(
+    payload,
+    "publicTalkTitle",
+    TALK_TITLE_MAX_CHARS,
+    fallbacks ? fallbacks.publicTalkTitle : null,
+  );
+  const concludingTalkOpt = readOptionalText(
+    payload,
+    "concludingTalkTitle",
+    TALK_TITLE_MAX_CHARS,
+    fallbacks ? fallbacks.concludingTalkTitle : null,
+  );
+  const weekendSongOpt = readOptionalSong(
+    payload,
+    "weekendClosingSongNumber",
+    fallbacks ? fallbacks.weekendClosingSongNumber : null,
+  );
+
+  if (
+    !notesOpt.ok ||
+    !coNameOpt.ok ||
+    !serviceTalkOpt.ok ||
+    !closingSongOpt.ok ||
+    !publicTalkOpt.ok ||
+    !concludingTalkOpt.ok ||
+    !weekendSongOpt.ok
+  ) {
+    return { ok: false, fields: null };
+  }
+
+  return {
+    ok: true,
+    fields: {
+      notes: notesOpt.value,
+      circuitOverseerName: coNameOpt.value,
+      serviceTalkTitle: serviceTalkOpt.value,
+      closingSongNumber: closingSongOpt.value,
+      publicTalkTitle: publicTalkOpt.value,
+      concludingTalkTitle: concludingTalkOpt.value,
+      weekendClosingSongNumber: weekendSongOpt.value,
+    },
+  };
+}
+
+export function normalizeSpecialEventCancellations(
+  eventType: SpecialEventType,
+  payload: Record<string, unknown>,
+  fallbacks?: { cancelsMidweek: boolean; cancelsWeekend: boolean },
+): { cancelsMidweek: boolean; cancelsWeekend: boolean } {
+  if (eventType === "circuit-visit") {
+    return { cancelsMidweek: false, cancelsWeekend: false };
+  }
+  const defaultCancel = eventType === "assembly" || eventType === "convention";
+  const fallbackMidweek = fallbacks ? fallbacks.cancelsMidweek : defaultCancel;
+  const fallbackWeekend = fallbacks ? fallbacks.cancelsWeekend : defaultCancel;
+  return {
+    cancelsMidweek:
+      typeof payload.cancelsMidweek === "boolean" ? payload.cancelsMidweek : fallbackMidweek,
+    cancelsWeekend:
+      typeof payload.cancelsWeekend === "boolean" ? payload.cancelsWeekend : fallbackWeekend,
+  };
+}
+
+export function isCircuitVisitSpanValid(startDate: string, endDate: string): boolean {
+  const startMs = new Date(`${startDate}T00:00:00Z`).getTime();
+  const endMs = new Date(`${endDate}T00:00:00Z`).getTime();
+  return Math.round((endMs - startMs) / DAY_MS) <= CIRCUIT_VISIT_MAX_SPAN_DAYS;
+}
+
+export type CircuitVisitConflictResult =
+  | { ok: true }
+  | { ok: false; code: "circuit_visit_week_span" | "circuit_visit_week_conflict"; message: string };
+
+export async function checkCircuitVisitConflict(
+  db: Db,
+  eventType: SpecialEventType,
+  startDate: string,
+  endDate: string,
+  excludeEventUid?: string,
+): Promise<CircuitVisitConflictResult> {
+  if (eventType !== "circuit-visit") {
+    return { ok: true };
+  }
+  if (!isCircuitVisitSpanValid(startDate, endDate)) {
+    return {
+      ok: false,
+      code: "circuit_visit_week_span",
+      message: "A circuit visit must fall within a single meeting week.",
+    };
+  }
+  const overlapping = await db.system.special_events.list({
+    where: {
+      eventType: "circuit-visit",
+      startDate: { lte: endDate },
+      endDate: { gte: startDate },
+    },
+    limit: excludeEventUid ? 5 : 1,
+  });
+  for (let i = 0; i < overlapping.length; i += 1) {
+    const other = overlapping[i];
+    if (other && (!excludeEventUid || other.eventUid !== excludeEventUid)) {
+      return {
+        ok: false,
+        code: "circuit_visit_week_conflict",
+        message: "Another circuit visit is already scheduled for those dates.",
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export interface SpecialEventWritePayload {
+  eventType: SpecialEventType;
+  label: string;
+  startDate: string;
+  endDate: string;
+  notes: string | null;
+  circuitOverseerName: string | null;
+  serviceTalkTitle: string | null;
+  closingSongNumber: number | null;
+  publicTalkTitle: string | null;
+  concludingTalkTitle: string | null;
+  weekendClosingSongNumber: number | null;
+  cancelsMidweek: boolean;
+  cancelsWeekend: boolean;
+  updatedAt: string;
+}
+
+export interface BuildSpecialEventWritePayloadInput {
+  eventType: SpecialEventType;
+  label: string;
+  startDate: string;
+  endDate: string;
+  optionalFields: SpecialEventOptionalFields;
+  cancelsMidweek: boolean;
+  cancelsWeekend: boolean;
+  updatedAt: string;
+}
+
+export function buildSpecialEventWritePayload(
+  input: BuildSpecialEventWritePayloadInput,
+): SpecialEventWritePayload {
+  const isCoVisit = input.eventType === "circuit-visit";
+  return {
+    eventType: input.eventType,
+    label: input.label,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    notes: input.optionalFields.notes,
+    circuitOverseerName: isCoVisit ? input.optionalFields.circuitOverseerName : null,
+    serviceTalkTitle: isCoVisit ? input.optionalFields.serviceTalkTitle : null,
+    closingSongNumber: isCoVisit ? input.optionalFields.closingSongNumber : null,
+    publicTalkTitle: isCoVisit ? input.optionalFields.publicTalkTitle : null,
+    concludingTalkTitle: isCoVisit ? input.optionalFields.concludingTalkTitle : null,
+    weekendClosingSongNumber: isCoVisit ? input.optionalFields.weekendClosingSongNumber : null,
+    cancelsMidweek: isCoVisit ? false : input.cancelsMidweek,
+    cancelsWeekend: isCoVisit ? false : input.cancelsWeekend,
+    updatedAt: input.updatedAt,
+  };
+}
 
 export interface SpecialEventRowLike {
   eventUid: string;
