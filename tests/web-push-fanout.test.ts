@@ -81,9 +81,14 @@ function makeDb(
     async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
       const filtered = rows.filter((r) => {
         if (!opts?.where) return true;
-        return Object.entries(opts.where).every(
-          ([k, v]) => (r as unknown as Record<string, unknown>)[k] === v,
-        );
+        const rec = r as unknown as Record<string, unknown>;
+        return Object.entries(opts.where).every(([k, v]) => {
+          if (v !== null && typeof v === "object" && "in" in v) {
+            const arr = (v as { in?: unknown }).in;
+            return Array.isArray(arr) && arr.includes(rec[k]);
+          }
+          return rec[k] === v;
+        });
       });
       return filtered.slice(0, opts?.limit ?? filtered.length);
     },
@@ -438,6 +443,147 @@ describe("fanOutWebPush", () => {
     });
     expect(res2).toEqual({ sent: 0, skipped: false, purged: 0, failed: 0 });
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it("passes category where filter and columns projection to push_subscriptions.list", async () => {
+    const { db, list } = makeDb([
+      makeSub({ id: 1, notifyMessages: true, notifyAssignments: true, notifyInbox: true, notifyReports: true }),
+    ]);
+
+    for (const [category, flag] of [
+      ["messages", "notifyMessages"],
+      ["assignments", "notifyAssignments"],
+      ["inbox", "notifyInbox"],
+      ["reports", "notifyReports"],
+    ] as const) {
+      list.mockClear();
+      await fanOutWebPush(db, {
+        category,
+        payload: { type: category },
+      });
+      expect(list).toHaveBeenCalledTimes(1);
+      const callArg = list.mock.calls[0]?.[0] as unknown as {
+        where?: Record<string, unknown>;
+        columns?: Record<string, boolean>;
+        limit?: number;
+      };
+      expect(callArg.where).toEqual({ [flag]: true });
+      expect(callArg.columns).toMatchObject({
+        id: true,
+        deviceUid: true,
+        participantId: true,
+        endpoint: true,
+        p256dh: true,
+        authSecret: true,
+      });
+      expect(callArg.columns).not.toHaveProperty("deviceId");
+      expect(callArg.columns).not.toHaveProperty("updatedAt");
+    }
+  });
+
+  it("chunks participantIds into <= 250 ID IN queries and deduplicates participant IDs", async () => {
+    const subs: SubRow[] = [
+      makeSub({ id: 1, participantId: 1 }),
+      makeSub({ id: 2, participantId: 251 }),
+      makeSub({ id: 3, participantId: 520 }),
+    ];
+    const capturedQueries: Array<{ where?: Record<string, unknown>; limit?: number }> = [];
+    const list = vi.fn(async (opts: { where?: Record<string, unknown>; limit: number }) => {
+      capturedQueries.push(opts);
+      const pidFilter = opts.where?.participantId as { in?: number[] } | undefined;
+      const inList = pidFilter?.in ?? [];
+      return subs.filter((s) => inList.includes(s.participantId)).slice(0, opts.limit);
+    });
+    const purge = vi.fn(async () => {});
+    const db = {
+      system: {
+        push_subscriptions: { list, purge },
+        mobile_devices: {
+          list: vi.fn(async () => subs.map((s) => ({ deviceUid: s.deviceUid, revokedAt: null }))),
+        },
+        participants: {
+          list: vi.fn(async () => subs.map((s) => ({ id: s.participantId, active: true }))),
+        },
+      },
+    } as unknown as Db;
+
+    const ids: number[] = [];
+    for (let i = 1; i <= 520; i += 1) {
+      ids.push(i);
+    }
+    // Add duplicates that should be deduplicated before chunking
+    ids.push(1, 251, 520);
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      participantIds: ids,
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 3, skipped: false, purged: 0, failed: 0 });
+    expect(capturedQueries).toHaveLength(3);
+    const chunkSizes = capturedQueries.map(
+      (q) => ((q.where?.participantId as { in?: number[] } | undefined)?.in ?? []).length,
+    );
+    expect(chunkSizes).toEqual([250, 250, 20]);
+  });
+
+  it("defers stale subscription purges until after all delivery waves complete and purges in bounded batches <= 4", async () => {
+    const subs: SubRow[] = [];
+    for (let i = 1; i <= 10; i += 1) {
+      subs.push(makeSub({ id: i }));
+    }
+    const events: string[] = [];
+    let purgeInFlight = 0;
+    let maxPurgeInFlight = 0;
+    const rows = [...subs];
+    const list = vi.fn(async (opts: { limit: number }) => rows.slice(0, opts.limit));
+    const purge = vi.fn(async (id: number) => {
+      events.push(`purge:${id}`);
+      purgeInFlight += 1;
+      if (purgeInFlight > maxPurgeInFlight) maxPurgeInFlight = purgeInFlight;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      purgeInFlight -= 1;
+    });
+    const db = {
+      system: {
+        push_subscriptions: { list, purge },
+        mobile_devices: {
+          list: vi.fn(async () => subs.map((s) => ({ deviceUid: s.deviceUid, revokedAt: null }))),
+        },
+        participants: {
+          list: vi.fn(async () => subs.map((s) => ({ id: s.participantId, active: true }))),
+        },
+      },
+    } as unknown as Db;
+    mockSend.mockImplementation(async (target) => {
+      const idStr = target.endpoint.split("/").pop() ?? "";
+      events.push(`send:${idStr}`);
+      const idNum = Number(idStr);
+      // Subs 1..6 return gone, 7..10 succeed
+      if (idNum <= 6) {
+        return { ok: false, status: 410, gone: true, error: "HTTP 410" };
+      }
+      return { ok: true, status: 201, gone: false, error: null };
+    });
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 4, skipped: false, purged: 6, failed: 0 });
+    expect(maxPurgeInFlight).toBeGreaterThan(0);
+    expect(maxPurgeInFlight).toBeLessThanOrEqual(4);
+
+    // Every send event must happen before the very first purge event
+    const lastSendIdx = events.reduce(
+      (acc, ev, idx) => (ev.startsWith("send:") ? idx : acc),
+      -1,
+    );
+    const firstPurgeIdx = events.findIndex((ev) => ev.startsWith("purge:"));
+    expect(lastSendIdx).toBeGreaterThanOrEqual(0);
+    expect(firstPurgeIdx).toBeGreaterThan(lastSendIdx);
   });
 });
 

@@ -8,7 +8,8 @@ import {
 } from "../../../../../lib/mobile-http";
 import { canManagePublicTalks } from "../../../../../lib/mobile-ministry";
 import { isValidPeriod } from "../../../../../lib/mobile-pioneers";
-import { fanOutWebPush } from "../../../../../lib/web-push-fanout";
+import { readVapidConfig } from "../../../../../lib/web-push-sender";
+import { webPushFanoutJob } from "../../../../../web-push-fanout";
 
 export const access = "anyone";
 
@@ -104,20 +105,23 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     });
   }
 
-  try {
-    await fanOutWebPush(db, {
-      category: "assignments",
-      excludeDeviceUid: device.deviceUid,
-      payload: {
-        type: "assignments",
-        tag: `clm-schedule-${kind}-${month}`,
-        title: "Schedule updated",
-        body: `The ${month} schedule has been published.`,
-        url: "/app",
-      },
-    });
-  } catch {
-    // Best-effort push delivery must never fail schedule publication.
+  if (readVapidConfig()) {
+    try {
+      await webPushFanoutJob.enqueue({
+        category: "assignments",
+        excludeDeviceUid: device.deviceUid,
+        targetScope: { kind: "all" },
+        payload: {
+          type: "assignments",
+          tag: `clm-schedule-${kind}-${month}`,
+          title: "Schedule updated",
+          body: `The ${month} schedule has been published.`,
+          url: "/app",
+        },
+      });
+    } catch {
+      // Best-effort push delivery must never fail schedule publication.
+    }
   }
 
   return mobileJson(200, {

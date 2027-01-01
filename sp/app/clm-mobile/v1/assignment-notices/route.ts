@@ -15,8 +15,8 @@ import {
   parseAssignmentNoticeKind,
 } from "../../../../lib/mobile-requests";
 import { isValidIsoDate } from "../../../../lib/mobile-pioneers";
-import { fanOutWebPush } from "../../../../lib/web-push-fanout";
 import { readVapidConfig } from "../../../../lib/web-push-sender";
+import { webPushFanoutJob } from "../../../../web-push-fanout";
 
 export const access = "anyone";
 
@@ -118,37 +118,10 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   if (readVapidConfig()) {
     try {
-      const [activeParticipants, adminDevices] = await Promise.all([
-        db.system.participants.list({
-          where: { active: true },
-          limit: 2500,
-          columns: { id: true, roleKind: true },
-        }),
-        db.system.mobile_devices.list({
-          where: { mode: "admin" },
-          limit: 500,
-          columns: { participantId: true, revokedAt: true },
-        }),
-      ]);
-      const recipientIds = new Set<number>();
-      for (let i = 0; i < activeParticipants.length; i += 1) {
-        const p = activeParticipants[i];
-        if (!p) continue;
-        if (canManageAssignmentNotices("", p.roleKind ?? "")) {
-          recipientIds.add(p.id);
-        }
-      }
-      for (let i = 0; i < adminDevices.length; i += 1) {
-        const d = adminDevices[i];
-        if (!d) continue;
-        if (!d.revokedAt && typeof d.participantId === "number") {
-          recipientIds.add(d.participantId);
-        }
-      }
-      await fanOutWebPush(db, {
+      await webPushFanoutJob.enqueue({
         category: "inbox",
-        participantIds: Array.from(recipientIds),
         excludeDeviceUid: device.deviceUid,
+        targetScope: { kind: "assignment_notice_managers" },
         payload: {
           type: "inbox",
           tag: `clm-inbox-${noticeUid}`,

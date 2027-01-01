@@ -23,8 +23,8 @@ import {
   parseNoticeAudienceType,
   parseNoticeCategory,
 } from "../../../../lib/mobile-notices";
-import { fanOutWebPush } from "../../../../lib/web-push-fanout";
 import { readVapidConfig } from "../../../../lib/web-push-sender";
+import { webPushFanoutJob } from "../../../../web-push-fanout";
 
 export const access = "anyone";
 
@@ -213,35 +213,17 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
 
   if (readVapidConfig()) {
     try {
-      let participantIds: number[] | undefined = undefined;
-      if (audienceType !== "all") {
-        const recipients = await db.system.participants.list({
-          where: { active: true },
-          limit: 2500,
-          columns: { id: true, roleKind: true, groupLabel: true },
-        });
-        participantIds = [];
-        for (let i = 0; i < recipients.length; i += 1) {
-          const p = recipients[i];
-          if (!p) continue;
-          if (
-            canSeeNoticeAudience(
-              { audienceType, audienceGroupLabel },
-              {
-                roleKind: p.roleKind ?? "",
-                groupLabel: p.groupLabel ?? null,
-                isAdmin: false,
-              },
-            )
-          ) {
-            participantIds.push(p.id);
-          }
-        }
-      }
-      await fanOutWebPush(db, {
+      await webPushFanoutJob.enqueue({
         category: "messages",
-        participantIds,
         excludeDeviceUid: device.deviceUid,
+        targetScope:
+          audienceType === "all"
+            ? { kind: "all" }
+            : {
+                kind: "notice_audience",
+                audienceType,
+                audienceGroupLabel,
+              },
         payload: {
           type: "messages",
           tag: `clm-notice-${noticeUid}`,
