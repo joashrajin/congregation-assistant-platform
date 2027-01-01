@@ -48,8 +48,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const { today, fromDate, toDate } = range;
 
-  const [settingsRows, allWeeks, allParticipants, specialEventRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [allWeeks, allParticipants, specialEventRows] = await Promise.all([
     db.system.meeting_weeks.list({
       where: { meetingDate: { gte: fromDate, lte: toDate } },
       orderBy: { meetingDate: "asc" },
@@ -80,7 +79,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         })
       : [];
 
-  const settings = settingsRows[0];
+  const settings = auth.workspaceSettings;
   const congregationName = settings ? settings.congregationName : "Congregation Assistant";
   const timezone = settings ? settings.timezone : "Africa/Johannesburg";
   const terminology = buildMobileTerminology(settings);

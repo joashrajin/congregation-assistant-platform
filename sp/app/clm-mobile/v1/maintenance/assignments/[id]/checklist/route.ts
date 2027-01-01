@@ -49,6 +49,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     db,
     assignmentId,
     "Checklist items can only be updated on open assignments.",
+    auth.workspaceSettings,
   );
   const loaded = loadedResult.loaded;
   if (!loaded) {

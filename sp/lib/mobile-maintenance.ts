@@ -12,7 +12,7 @@ import {
   findCongregationByPeerId,
   type HallCongregationIndex,
 } from "./mobile-hall-duties";
-import { mobileError } from "./mobile-http";
+import { mobileError, type MobileWorkspaceSettings } from "./mobile-http";
 
 export interface MaintenanceCategoryItem {
   key: string;
@@ -403,13 +403,13 @@ export async function loadOpenMaintenanceAssignment(
   db: Db,
   assignmentId: string,
   closedStatusMessage: string,
+  workspaceSettings: MobileWorkspaceSettings | null,
 ): Promise<LoadOpenMaintenanceAssignmentOutcome> {
-  const [assignmentRows, settingsRows, peerRows] = await Promise.all([
+  const [assignmentRows, peerRows] = await Promise.all([
     db.system.hall_bridge_assignments.list({
       where: { bridgeAssignmentId: assignmentId },
       limit: 1,
     }),
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.hall_bridge_peers.list({ limit: 20 }),
   ]);
 
@@ -421,7 +421,7 @@ export async function loadOpenMaintenanceAssignment(
     };
   }
 
-  const settings = settingsRows[0];
+  const settings = workspaceSettings;
   const ownCongName = settings ? settings.congregationName : "Our congregation";
   const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
   const congIndex = buildHallCongregations(peerRows, ownPeerId);

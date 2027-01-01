@@ -3,9 +3,11 @@ import type { Db, RouteCtx, RouteRequest, RouteResponse } from "spacepress/serve
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PUT as putAssignmentSlots } from "../sp/app/clm-mobile/v1/assignment-slots/route";
 import { GET as getAssignments } from "../sp/app/clm-mobile/v1/assignments/route";
+import { GET as getAttendance, PUT as putAttendance } from "../sp/app/clm-mobile/v1/attendance/route";
 import { POST as postDeviceRevoke } from "../sp/app/clm-mobile/v1/devices/[id]/revoke/route";
 import { GET as getDevices } from "../sp/app/clm-mobile/v1/devices/route";
 import { POST as postDisconnect } from "../sp/app/clm-mobile/v1/disconnect/route";
+import { POST as postHallDutiesFill } from "../sp/app/clm-mobile/v1/hall-duties/fill/route";
 import { GET as getHallDuties, PUT as putHallDuties } from "../sp/app/clm-mobile/v1/hall-duties/route";
 import { POST as postInboxRead } from "../sp/app/clm-mobile/v1/inbox/[id]/read/route";
 import { POST as postInboxReadAll } from "../sp/app/clm-mobile/v1/inbox/read-all/route";
@@ -13,11 +15,14 @@ import { GET as getInbox } from "../sp/app/clm-mobile/v1/inbox/route";
 import { POST as postInboxVersion } from "../sp/app/clm-mobile/v1/inbox/version/route";
 import { POST as postMaintenanceChecklist } from "../sp/app/clm-mobile/v1/maintenance/assignments/[id]/checklist/route";
 import { POST as postMaintenanceComplete } from "../sp/app/clm-mobile/v1/maintenance/assignments/[id]/complete/route";
+import { POST as postMaintenanceAssignments } from "../sp/app/clm-mobile/v1/maintenance/assignments/route";
+import { GET as getMaintenanceCandidates } from "../sp/app/clm-mobile/v1/maintenance/candidates/route";
 import { GET as getMaintenance } from "../sp/app/clm-mobile/v1/maintenance/route";
 import { GET as getMe } from "../sp/app/clm-mobile/v1/me/route";
 import { GET as getPartCandidates } from "../sp/app/clm-mobile/v1/parts/[id]/candidates/route";
 import { POST as postPrivacyAck } from "../sp/app/clm-mobile/v1/privacy-notice/acknowledgement/route";
 import { GET as getSchedule } from "../sp/app/clm-mobile/v1/schedule/route";
+import { POST as postSpecialEvents } from "../sp/app/clm-mobile/v1/special-events/route";
 import { POST as postTokenRefresh } from "../sp/app/clm-mobile/v1/token/refresh/route";
 import {
   MOBILE_NEVER_EXPIRES_ISO,
@@ -74,10 +79,13 @@ function makeMockDb(seed: Partial<Record<string, Row[]>>) {
     hall_bridge_duties: [...(seed.hall_bridge_duties ?? [])],
     hall_bridge_assignments: [...(seed.hall_bridge_assignments ?? [])],
     hall_bridge_peers: [...(seed.hall_bridge_peers ?? [])],
+    attendance_records: [...(seed.attendance_records ?? [])],
+    memorial_attendance: [...(seed.memorial_attendance ?? [])],
     audit_events: [...(seed.audit_events ?? [])],
   };
   let nextId = 1000;
   let workspaceSettingsListCalls = 0;
+  const workspaceSettingsListColumns: Array<Record<string, boolean> | undefined> = [];
 
   function makeTable(name: string) {
     return {
@@ -85,9 +93,11 @@ function makeMockDb(seed: Partial<Record<string, Row[]>>) {
         where?: Record<string, unknown>;
         orderBy?: Record<string, "asc" | "desc">;
         limit?: number;
+        columns?: Record<string, boolean>;
       }) {
         if (name === "workspace_settings") {
           workspaceSettingsListCalls += 1;
+          workspaceSettingsListColumns.push(opts?.columns ? { ...opts.columns } : undefined);
         }
         let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
         if (opts?.orderBy) {
@@ -102,6 +112,18 @@ function makeMockDb(seed: Partial<Record<string, Row[]>>) {
         }
         if (opts?.limit !== undefined) {
           rows = rows.slice(0, opts.limit);
+        }
+        if (opts?.columns) {
+          const cols = opts.columns;
+          return rows.map((r) => {
+            const projected: Record<string, unknown> = {};
+            for (const [col, include] of Object.entries(cols)) {
+              if (include) {
+                projected[col] = r[col];
+              }
+            }
+            return projected;
+          });
         }
         return rows.map((r) => ({ ...r }));
       },
@@ -141,6 +163,11 @@ function makeMockDb(seed: Partial<Record<string, Row[]>>) {
     ctx: { db: { system } } as unknown as RouteCtx,
     tables,
     getWorkspaceSettingsListCalls: () => workspaceSettingsListCalls,
+    getWorkspaceSettingsListColumns: () => [...workspaceSettingsListColumns],
+    resetWorkspaceSettingsTracking: () => {
+      workspaceSettingsListCalls = 0;
+      workspaceSettingsListColumns.length = 0;
+    },
   };
 }
 
@@ -247,6 +274,7 @@ describe("mobile privacy notice server-side enforcement", () => {
               ? overrides.privacyNoticeText
               : "Congregation privacy policy",
           privacyNoticeButtonLabel: "I understand",
+          updatedAt: "2027-01-01T00:00:00.000Z",
         },
       ],
       participants: [
@@ -737,7 +765,337 @@ describe("mobile privacy notice server-side enforcement", () => {
     });
 
     expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.workspaceSettings).toBeNull();
+    }
     expect(mock.getWorkspaceSettingsListCalls()).toBe(0);
+  });
+
+  it("runs exactly one projected workspace_settings.list query without privacyNoticeText across all 13 steady-state handlers", async () => {
+    const expectedColumns = {
+      congregationName: true,
+      timezone: true,
+      midweekMeetingDay: true,
+      weekendMeetingDay: true,
+      publicTalkLabel: true,
+      privacyNoticeEnabled: true,
+      privacyNoticeRevision: true,
+      updatedAt: true,
+    };
+
+    const makeSteadyScenario = () => {
+      const scenario = buildScenario({
+        privacyNoticeEnabled: true,
+        privacyNoticeRevision: 2,
+        privacyNoticeText: "X".repeat(6000),
+        privacyNoticeRevisionAck: 2,
+      });
+      scenario.mock.tables.hall_bridge_cards.push({
+        id: 500,
+        hallUid: "hall_test-congregation",
+        bridgeCardId: "card_01",
+        title: "Inspect Roof",
+        category: "building",
+        description: "Annual roof check",
+        instructions: "Check tiles",
+        checklistItemsJson: JSON.stringify([{ id: "item_1", label: "Check gutters" }]),
+        scheduledMonthsJson: JSON.stringify([1]),
+        defaultHolderPeerId: "test-congregation",
+        sortOrder: 1,
+        active: true,
+        rowVersion: 1,
+        updatedAtIso: "2027-01-01T00:00:00.000Z",
+      });
+      scenario.mock.tables.hall_bridge_assignments.push({
+        id: 600,
+        hallUid: "hall_test-congregation",
+        bridgeAssignmentId: "assign_01",
+        bridgeCardId: "card_01",
+        holderPeerId: "test-congregation",
+        status: "assigned",
+        scheduledMonth: "2027-01",
+        dueDate: null,
+        checklistStateJson: "{}",
+        completedDate: null,
+        durationMinutes: null,
+        volunteerCount: null,
+        repairNotes: "",
+        completedAtIso: null,
+        rowVersion: 1,
+        updatedAtIso: "2027-01-01T00:00:00.000Z",
+      });
+      return scenario;
+    };
+
+    const cases: Array<{
+      name: string;
+      expectedStatus: number;
+      run: (s: ReturnType<typeof makeSteadyScenario>) => Promise<RouteResponse>;
+    }> = [
+      {
+        name: "GET /clm-mobile/v1/schedule",
+        expectedStatus: 200,
+        run: (s) =>
+          getSchedule(
+            makeSignedRequest({
+              method: "GET",
+              routePath: "/clm-mobile/v1/schedule",
+              query: { from: "2027-01-01", to: "2027-02-01" },
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "GET /clm-mobile/v1/assignments",
+        expectedStatus: 200,
+        run: (s) =>
+          getAssignments(
+            makeSignedRequest({
+              method: "GET",
+              routePath: "/clm-mobile/v1/assignments",
+              query: { from: "2027-01-01", to: "2027-02-01" },
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "GET /clm-mobile/v1/attendance",
+        expectedStatus: 200,
+        run: (s) =>
+          getAttendance(
+            makeSignedRequest({
+              method: "GET",
+              routePath: "/clm-mobile/v1/attendance",
+              query: { month: "1", year: "2027" },
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "PUT /clm-mobile/v1/attendance",
+        expectedStatus: 200,
+        run: (s) =>
+          putAttendance(
+            makeSignedRequest({
+              method: "PUT",
+              routePath: "/clm-mobile/v1/attendance",
+              body: JSON.stringify({ month: 1, year: 2027, meetings: [] }),
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "POST /clm-mobile/v1/special-events",
+        expectedStatus: 201,
+        run: (s) =>
+          postSpecialEvents(
+            makeSignedRequest({
+              method: "POST",
+              routePath: "/clm-mobile/v1/special-events",
+              body: JSON.stringify({
+                type: "convention",
+                label: "Regional Convention",
+                startDate: "2027-07-09",
+                endDate: "2027-07-11",
+              }),
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "GET /clm-mobile/v1/hall-duties",
+        expectedStatus: 200,
+        run: (s) =>
+          getHallDuties(
+            makeSignedRequest({
+              method: "GET",
+              routePath: "/clm-mobile/v1/hall-duties",
+              query: { from: "2027-01-04", weeks: "4" },
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "PUT /clm-mobile/v1/hall-duties",
+        expectedStatus: 200,
+        run: (s) =>
+          putHallDuties(
+            makeSignedRequest({
+              method: "PUT",
+              routePath: "/clm-mobile/v1/hall-duties",
+              body: JSON.stringify({
+                weeks: [{ weekStart: "2027-01-04", cleaning: 1, gardening: 1 }],
+              }),
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "POST /clm-mobile/v1/hall-duties/fill",
+        expectedStatus: 200,
+        run: (s) =>
+          postHallDutiesFill(
+            makeSignedRequest({
+              method: "POST",
+              routePath: "/clm-mobile/v1/hall-duties/fill",
+              body: JSON.stringify({
+                from: "2027-01-04",
+                weeks: 2,
+                duties: ["cleaning"],
+                pattern: [1],
+              }),
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "GET /clm-mobile/v1/maintenance",
+        expectedStatus: 200,
+        run: (s) =>
+          getMaintenance(
+            makeSignedRequest({
+              method: "GET",
+              routePath: "/clm-mobile/v1/maintenance",
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "GET /clm-mobile/v1/maintenance/candidates",
+        expectedStatus: 200,
+        run: (s) =>
+          getMaintenanceCandidates(
+            makeSignedRequest({
+              method: "GET",
+              routePath: "/clm-mobile/v1/maintenance/candidates",
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "POST /clm-mobile/v1/maintenance/assignments",
+        expectedStatus: 201,
+        run: (s) =>
+          postMaintenanceAssignments(
+            makeSignedRequest({
+              method: "POST",
+              routePath: "/clm-mobile/v1/maintenance/assignments",
+              body: JSON.stringify({
+                bridgeCardId: "card_01",
+                scheduledMonth: "2027-02",
+              }),
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "POST /clm-mobile/v1/maintenance/assignments/[id]/checklist",
+        expectedStatus: 200,
+        run: (s) =>
+          postMaintenanceChecklist(
+            makeSignedRequest({
+              method: "POST",
+              routePath: "/clm-mobile/v1/maintenance/assignments/assign_01/checklist",
+              params: { id: "assign_01" },
+              body: JSON.stringify({ itemId: "item_1", status: "done" }),
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+      {
+        name: "POST /clm-mobile/v1/maintenance/assignments/[id]/complete",
+        expectedStatus: 200,
+        run: (s) =>
+          postMaintenanceComplete(
+            makeSignedRequest({
+              method: "POST",
+              routePath: "/clm-mobile/v1/maintenance/assignments/assign_01/complete",
+              params: { id: "assign_01" },
+              body: JSON.stringify({ completedDate: "2027-01-15" }),
+              deviceUid: s.deviceUid,
+              token: s.accessToken,
+              privateKey: s.keyPair.privateKey,
+            }),
+            s.mock.ctx,
+          ),
+      },
+    ];
+
+    for (const c of cases) {
+      const scenario = makeSteadyScenario();
+      const res = await c.run(scenario);
+      expect(res.status, c.name).toBe(c.expectedStatus);
+      expect(scenario.mock.getWorkspaceSettingsListCalls(), c.name).toBe(1);
+      const calls = scenario.mock.getWorkspaceSettingsListColumns();
+      expect(calls, c.name).toHaveLength(1);
+      expect(calls[0], c.name).toEqual(expectedColumns);
+      expect(calls[0], c.name).not.toHaveProperty("privacyNoticeText");
+      expect(calls[0], c.name).not.toHaveProperty("privacyNoticeButtonLabel");
+    }
+  });
+
+  it("queries privacyNoticeText only via targeted fallback when unacknowledged and enabled", async () => {
+    const { mock, keyPair, accessToken, deviceUid } = buildScenario({
+      privacyNoticeEnabled: true,
+      privacyNoticeRevision: 2,
+      privacyNoticeText: "Congregation privacy policy",
+      privacyNoticeRevisionAck: 1,
+    });
+
+    const res = await getSchedule(
+      makeSignedRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/schedule",
+        query: { from: "2027-01-01", to: "2027-02-01" },
+        deviceUid,
+        token: accessToken,
+        privateKey: keyPair.privateKey,
+      }),
+      mock.ctx,
+    );
+
+    expect(res.status).toBe(403);
+    expect(parseJson(res).code).toBe("clm_privacy_notice_required");
+    expect(mock.getWorkspaceSettingsListCalls()).toBe(2);
+    const cols = mock.getWorkspaceSettingsListColumns();
+    expect(cols[0]).not.toHaveProperty("privacyNoticeText");
+    expect(cols[1]).toEqual({ privacyNoticeText: true });
   });
 
   it("returns empty version from POST /clm-mobile/v1/inbox/version when participant is inactive", async () => {

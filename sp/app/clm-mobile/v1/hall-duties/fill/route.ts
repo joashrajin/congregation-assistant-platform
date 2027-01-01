@@ -162,8 +162,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
 
   const endWeek = addDaysIso(startWeek, (weeksCountRaw - 1) * 7);
-  const [settingsRows, participants, peerRows, existingDuties] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [participants, peerRows, existingDuties] = await Promise.all([
     db.system.participants.list({
       where: { active: true },
       limit: 2500,
@@ -176,7 +175,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     }),
   ]);
 
-  const settings = settingsRows[0];
+  const settings = auth.workspaceSettings;
   const ownCongName = settings ? settings.congregationName : "Our congregation";
   const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
   const groups = buildLocalGroups(participants);

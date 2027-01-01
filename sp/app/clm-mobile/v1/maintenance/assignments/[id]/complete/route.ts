@@ -75,6 +75,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     db,
     assignmentId,
     "Only open assignments can be completed.",
+    auth.workspaceSettings,
   );
   const loaded = loadedResult.loaded;
   if (!loaded) {
