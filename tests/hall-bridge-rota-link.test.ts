@@ -95,7 +95,6 @@ function createRotaLinkMockDb(initialDuties: TableRow[]) {
   };
 
   async function runOp<T>(
-    table: string,
     op: "list" | "create" | "update" | "purge",
     fn: () => T,
   ): Promise<T> {
@@ -128,7 +127,7 @@ function createRotaLinkMockDb(initialDuties: TableRow[]) {
   function makeTableApi(table: string) {
     return {
       list: async (opts?: { where?: Record<string, unknown>; limit?: number }) =>
-        runOp(table, "list", () => {
+        runOp("list", () => {
           let rows = (tables[table] ?? []).filter((r) => matchesWhere(r, opts?.where));
           if (typeof opts?.limit === "number") {
             rows = rows.slice(0, opts.limit);
@@ -136,13 +135,13 @@ function createRotaLinkMockDb(initialDuties: TableRow[]) {
           return rows.map((r) => ({ ...r }));
         }),
       create: async (data: Record<string, unknown>) =>
-        runOp(table, "create", () => {
+        runOp("create", () => {
           const row: TableRow = { id: ++nextId, ...data };
           tables[table]?.push(row);
           return { ...row };
         }),
       update: async (id: number, patch: Record<string, unknown>) =>
-        runOp(table, "update", () => {
+        runOp("update", () => {
           const list = tables[table] ?? [];
           const idx = list.findIndex((r) => r.id === id);
           if (idx === -1) throw new Error(`Row ${id} not found in ${table}`);
@@ -151,7 +150,7 @@ function createRotaLinkMockDb(initialDuties: TableRow[]) {
           return { ...updated };
         }),
       purge: async (id: number) =>
-        runOp(table, "purge", () => {
+        runOp("purge", () => {
           const list = tables[table] ?? [];
           const idx = list.findIndex((r) => r.id === id);
           if (idx !== -1) {

@@ -1,7 +1,6 @@
 import {
   createPublicKey,
   createVerify,
-  randomBytes,
   timingSafeEqual,
 } from "node:crypto";
 import { generateOpaqueToken, hashOpaqueToken, sha256Hex } from "./crypto";

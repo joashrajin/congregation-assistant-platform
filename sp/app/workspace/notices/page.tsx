@@ -1,6 +1,6 @@
 import { DataTable } from "../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
 import { eventTypeLabel } from "../../../lib/mobile-special-events";
 import {
   createWorkspaceSpecialEvent,

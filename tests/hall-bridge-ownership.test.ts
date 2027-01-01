@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
+import { afterEach, describe, expect, it } from "vitest";
 import { encryptEnvelope } from "../sp/lib/crypto";
 import {
   BRIDGE_SECRET_PURPOSE,
