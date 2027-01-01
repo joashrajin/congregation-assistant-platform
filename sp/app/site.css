@@ -282,7 +282,8 @@ main {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
   line-height: 1.2;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -302,6 +303,12 @@ h2 {
 
 h3 {
   font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 0;
+}
+
+h4 {
+  font-size: 0.98rem;
   font-weight: 700;
   margin-top: 0;
 }
@@ -461,6 +468,10 @@ p {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-soft-ink);
+}
+
+.card-highlight > h2:first-child {
+  margin-top: 0;
 }
 
 .card-header {

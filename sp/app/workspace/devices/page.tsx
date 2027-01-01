@@ -1,3 +1,4 @@
+import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
@@ -57,12 +58,11 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
       </section>
 
       {pairState.result && (
-        <section className="card card-highlight" role="status">
-          <h3>One-time pairing code created (shown once)</h3>
-          <p>
-            For <strong>{pairState.result.participantName}</strong> ({pairState.result.clientType} ·{" "}
-            {pairState.result.mode}). Expires {pairState.result.expiresAt}.
-          </p>
+        <StatusResultCard
+          headingId="pairing-code-result-heading"
+          title="One-time pairing code created (shown once)"
+          statusSummary={`One-time pairing code created for ${pairState.result.participantName} (${pairState.result.clientType} · ${pairState.result.mode}). Expires ${pairState.result.expiresAt}.`}
+        >
           {pairState.result.qrDataUri !== "" ? (
             <div className="qr-frame">
               <img
@@ -92,7 +92,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
               {pairState.result.qrPayload}
             </div>
           </details>
-        </section>
+        </StatusResultCard>
       )}
       {pairState.error && (
         <div className="notice notice-error" role="alert">

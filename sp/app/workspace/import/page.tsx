@@ -1,3 +1,4 @@
+import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { useFormState, type PageProps } from "spacepress/app";
 import { parseMobileDateTimeMs } from "../../../lib/mobile-auth";
@@ -112,11 +113,11 @@ export default async function WorkspaceImportPage({ db, user }: PageProps) {
       )}
 
       {previewState.result && (
-        <section className="card card-highlight" role="status">
-          <h3>Dry-run preview: {previewState.result.congregationName}</h3>
-          <p className="eyebrow-note">
-            Exported {previewState.result.exportedAt}. No database changes were made.
-          </p>
+        <StatusResultCard
+          headingId="import-preview-result-heading"
+          title={`Dry-run preview: ${previewState.result.congregationName}`}
+          statusSummary={`Dry-run preview ready for ${previewState.result.congregationName}. Exported ${previewState.result.exportedAt}. No database changes were made.`}
+        >
           <div className="stat-grid">
             <div className="stat-card">
               <span className="stat-label">People</span>
@@ -161,7 +162,7 @@ export default async function WorkspaceImportPage({ db, user }: PageProps) {
           )}
           {previewState.result.deferredModules.length > 0 && (
             <div className="section">
-              <h4>Legacy modules not yet imported on this platform</h4>
+              <h3>Legacy modules not yet imported on this platform</h3>
               <ul>
                 {previewState.result.deferredModules.map((item) => (
                   <li key={item.module}>
@@ -183,7 +184,7 @@ export default async function WorkspaceImportPage({ db, user }: PageProps) {
               group visits ({previewState.result.extendedCounts.groupVisits}).
             </p>
           )}
-        </section>
+        </StatusResultCard>
       )}
 
       {applyState.error && (

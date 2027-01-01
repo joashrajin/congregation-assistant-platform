@@ -1,3 +1,4 @@
+import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import {
@@ -181,12 +182,19 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       )}
 
       {rotaCreateResult && (
-        <section className="card card-highlight" role="status">
-          <h3>
-            {rotaCreateResult.rotated
+        <StatusResultCard
+          headingId="hall-rota-link-result-heading"
+          title={
+            rotaCreateResult.rotated
               ? "View-only hall rota link rotated"
-              : "View-only hall rota link created"}
-          </h3>
+              : "View-only hall rota link created"
+          }
+          statusSummary={
+            rotaCreateResult.rotated
+              ? "View-only hall rota link rotated. Copy the link below before leaving this page."
+              : "View-only hall rota link created. Copy the link below before leaving this page."
+          }
+        >
           <p className="eyebrow-note">
             Copy this link now — it is stored only as a cryptographic hash and cannot be shown again
             after you leave this page.
@@ -203,7 +211,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
             <strong>API endpoint:</strong>{" "}
             <code>{rotaCreateResult.endpointUrl ?? ""}</code>
           </p>
-        </section>
+        </StatusResultCard>
       )}
 
       {joinResult && (
@@ -235,11 +243,18 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
       )}
 
       {pairingResult && (
-        <section className="card card-highlight" role="status">
-          <h3>One-time pairing code created</h3>
+        <StatusResultCard
+          headingId="hall-pairing-result-heading"
+          title="One-time pairing code created"
+          statusSummary={
+            pairingResult.expiresAt
+              ? `One-time hall pairing code created. Expires ${pairingResult.expiresAt}.`
+              : "One-time hall pairing code created."
+          }
+        >
           <p className="eyebrow-note">
-            Expires {pairingResult.expiresAt}. Share this once with the partner
-            congregation&apos;s Coordinator — it cannot be retrieved again after leaving this page.
+            Share this once with the partner congregation&apos;s Coordinator — it cannot be
+            retrieved again after leaving this page.
           </p>
           <p>
             <strong>Bridge endpoint:</strong> <code>{pairingResult.baseUrl}</code>
@@ -251,7 +266,7 @@ export default async function WorkspaceHallPage({ db }: PageProps) {
             aria-label="Pairing payload JSON"
             defaultValue={pairingResult.pairingPayload}
           />
-        </section>
+        </StatusResultCard>
       )}
 
       <section className="card section">
