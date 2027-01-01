@@ -299,6 +299,7 @@ export default async function WorkspacePage({ db }: PageProps) {
                   <input type="hidden" name="active" value={p.active ? "false" : "true"} />
                   <button className="button button-secondary button-full" type="submit">
                     {p.active ? "Pause" : "Activate"}
+                    <span className="sr-only"> {p.displayName}</span>
                   </button>
                 </form>
               </article>

@@ -36,8 +36,10 @@ import {
   hashInboxVersionToken,
   hashMobileSecret,
   isValidIsoDate,
+  parseMobileDateTimeMs,
 } from "./lib/mobile-auth";
 import {
+  MIGRATION_UPSERT_CHUNK_SIZE,
   chunkUids,
   decryptAndValidateMigrationBundle,
   encryptMigrationBundle,
@@ -53,6 +55,7 @@ import {
 import { renderQrDataUri } from "./lib/qr-svg";
 import { OutboundHttpError, safeOutboundFetch } from "./lib/outbound-http";
 import { normalizeAndValidateTimezone } from "./lib/validation";
+import { purgePushSubscriptions } from "./lib/web-push-fanout";
 
 export interface SaveWorkspaceSettingsInput {
   congregationName: string;
@@ -314,6 +317,9 @@ export const toggleParticipantActive = mutation(
 
     const nextActive = input.active === "true" || input.active === "1";
     await db.system.participants.update(row.id, { active: nextActive });
+    if (!nextActive) {
+      await purgePushSubscriptions(db, { participantId: row.id });
+    }
 
     await db.system.audit_events.create({
       action: "participant.status_changed",
@@ -843,6 +849,7 @@ export const revokeMobileDevice = mutation(
         createdAt: new Date().toISOString(),
       });
     }
+    await purgePushSubscriptions(db, { deviceUid: device.deviceUid });
     return { ok: true, deviceId: device.id };
   },
 );
@@ -852,8 +859,11 @@ export interface PreviewMigrationBundleInput {
   transferKey: string;
 }
 
+export const MIGRATION_PREVIEW_TTL_MS = 15 * 60 * 1000;
+
 export interface ApplyMigrationBundleInput {
-  bundleJson: string;
+  bundleJson?: string;
+  previewUid?: string;
   transferKey: string;
   confirmImport?: string;
 }
@@ -1064,8 +1074,25 @@ export const previewMigrationBundle = mutation(
         }
       : null;
 
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const previewUid = `mprev_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    const previewExpiresAt = new Date(nowMs + MIGRATION_PREVIEW_TTL_MS).toISOString();
+
+    await db.system.migration_previews.create({
+      previewUid,
+      createdByUserId: user.id,
+      congregationName: bundle.sourceSite.congregationName,
+      exportedAt: bundle.exportedAt,
+      bundleJson: input.bundleJson.trim(),
+      expiresAt: previewExpiresAt,
+      createdAt: nowIso,
+    });
+
     return {
       ok: true,
+      previewUid,
+      previewExpiresAt,
       congregationName: bundle.sourceSite.congregationName,
       exportedAt: bundle.exportedAt,
       participantsToCreate,
@@ -1085,7 +1112,7 @@ export const previewMigrationBundle = mutation(
   },
 );
 
-export const MIGRATION_UPSERT_CHUNK_SIZE = 25;
+export { MIGRATION_UPSERT_CHUNK_SIZE };
 
 interface MigrationCreatedRowRef {
   kind: "participant" | "week" | "none";
@@ -1143,7 +1170,57 @@ export const applyMigrationBundle = mutation(
       );
     }
 
-    const bundle = decodeBundleOrThrow(input.bundleJson, input.transferKey);
+    const directBundleJson = (input.bundleJson ?? "").trim();
+    const previewUid = (input.previewUid ?? "").trim();
+    let resolvedBundleJson = directBundleJson;
+    let stagedPreviewRowId: number | null = null;
+
+    if (resolvedBundleJson === "") {
+      if (previewUid === "") {
+        throw new HttpError(
+          422,
+          "invalid_bundle",
+          "Run preview first or paste an encrypted migration bundle JSON.",
+          "/bundleJson",
+        );
+      }
+
+      const previewRows = await db.system.migration_previews.list({
+        where: { previewUid },
+        limit: 1,
+      });
+      const staged = previewRows[0];
+      if (!staged || staged.createdByUserId !== user.id) {
+        throw new HttpError(
+          422,
+          "preview_unavailable",
+          "The staged preview could not be found for your account. Run preview again or paste an encrypted bundle JSON.",
+          "/bundleJson",
+        );
+      }
+      if (typeof staged.consumedAt === "string" && staged.consumedAt !== "") {
+        throw new HttpError(
+          422,
+          "preview_consumed",
+          "This staged preview has already been imported. Run preview again or paste an encrypted bundle JSON.",
+          "/bundleJson",
+        );
+      }
+      const expiresMs = parseMobileDateTimeMs(staged.expiresAt);
+      if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+        throw new HttpError(
+          422,
+          "preview_expired",
+          "The staged preview expired after 15 minutes. Run preview again or paste an encrypted bundle JSON.",
+          "/bundleJson",
+        );
+      }
+
+      resolvedBundleJson = staged.bundleJson;
+      stagedPreviewRowId = staged.id;
+    }
+
+    const bundle = decodeBundleOrThrow(resolvedBundleJson, input.transferKey);
 
     const nowIso = new Date().toISOString();
 
@@ -1646,6 +1723,12 @@ export const applyMigrationBundle = mutation(
       summary: "Imported encrypted migration bundle (counts only, no PII).",
       createdAt: nowIso,
     });
+
+    if (stagedPreviewRowId !== null) {
+      await db.system.migration_previews.update(stagedPreviewRowId, {
+        consumedAt: nowIso,
+      });
+    }
 
     return {
       ok: true,

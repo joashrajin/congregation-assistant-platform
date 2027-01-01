@@ -269,6 +269,10 @@ export default async function WorkspaceSchedulePage({
                         )}
                         <button className="button button-secondary" type="submit">
                           Save
+                          <span className="sr-only">
+                            {" "}
+                            {part.title} for {selectedWeek.weekDate}
+                          </span>
                         </button>
                       </form>
                     </div>
@@ -276,7 +280,7 @@ export default async function WorkspaceSchedulePage({
                 })}
 
                 <div className="part-row">
-                  <h3>Add custom part</h3>
+                  <h4>Add custom part</h4>
                   <form action={addMeetingPart}>
                     <input type="hidden" name="weekId" value={String(selectedWeek.id)} />
                     <div className="field-grid">
@@ -321,6 +325,7 @@ export default async function WorkspaceSchedulePage({
                     </div>
                     <button className="button button-secondary button-full" type="submit">
                       Add part
+                      <span className="sr-only"> for {selectedWeek.weekDate}</span>
                     </button>
                   </form>
                 </div>

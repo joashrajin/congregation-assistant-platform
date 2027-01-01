@@ -4,15 +4,6 @@ import { addDaysIso } from "./mobile-hall-duties";
 export type SpecialEventType =
   "assembly" | "convention" | "circuit-visit" | "memorial" | "branch-visit" | "other";
 
-export const SPECIAL_EVENT_TYPES: SpecialEventType[] = [
-  "assembly",
-  "convention",
-  "circuit-visit",
-  "memorial",
-  "branch-visit",
-  "other",
-];
-
 export const DEFAULT_CANCELLING_EVENT_TYPES: SpecialEventType[] = ["assembly", "convention"];
 export const SPECIAL_EVENT_OVERVIEW_DAYS = 180;
 export const SPECIAL_EVENT_OVERVIEW_MAX = 24;

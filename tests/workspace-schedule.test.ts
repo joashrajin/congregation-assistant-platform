@@ -620,4 +620,29 @@ describe("WorkspaceSchedulePage SSR", () => {
     expect(optionCount).toBe(2014);
     expect(optionCount).toBeLessThan(2900);
   });
+
+  it("renders Add custom part as h4 under the selected week h3 heading with no skipped heading levels", async () => {
+    const weeks: MockWeek[] = [
+      {
+        id: 1,
+        weekUid: "w1",
+        weekDate: "JUNE 15",
+        bibleReading: "Genesis 1",
+        meetingDate: "2026-06-15",
+        weekendDate: "2026-06-21",
+      },
+    ];
+    const { db } = createMockDb({ weeks, parts: [], participants: [] });
+
+    const html = renderToHtml(
+      await WorkspaceSchedulePage({ db, search: {}, params: {}, user: null }),
+    );
+
+    expect(html).toContain("<h3>JUNE 15</h3>");
+    expect(html).toContain("<h4>Add custom part</h4>");
+    expect(html).not.toContain("<h3>Add custom part</h3>");
+
+    const headingLevels = Array.from(html.matchAll(/<h([1-6])\b/g)).map((m) => Number(m[1]));
+    expect(headingLevels).toEqual([1, 2, 2, 3, 4]);
+  });
 });

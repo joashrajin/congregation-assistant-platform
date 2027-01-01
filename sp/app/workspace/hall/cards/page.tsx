@@ -1,4 +1,5 @@
 import { Link, useFormState, type PageProps } from "spacepress/app";
+import { DataTable } from "../../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../../components/WorkspaceSubnav";
 import {
   createHallMaintenanceAssignment,
@@ -191,30 +192,28 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
         {cards.length === 0 ? (
           <p className="eyebrow-note">No maintenance task cards yet.</p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th>Title</th>
-                  <th>Category</th>
-                  <th>Every</th>
-                  <th>Risk</th>
-                </tr>
-              </thead>
-              <tbody>
-                {cards.map((c) => (
-                  <tr key={c.bridgeCardId}>
-                    <td>{c.code}</td>
-                    <td>{c.title}</td>
-                    <td>{c.category}</td>
-                    <td>{c.frequencyMonths} mo</td>
-                    <td>{c.isHighRisk ? "High" : "Standard"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            id="hall-task-cards"
+            caption="Maintenance task cards"
+            captionHidden
+            columns={[
+              { key: "code", header: "Code", isRowHeader: true },
+              { key: "title", header: "Title" },
+              { key: "category", header: "Category" },
+              { key: "every", header: "Every" },
+              { key: "risk", header: "Risk" },
+            ]}
+            rows={cards.map((c) => ({
+              key: c.bridgeCardId,
+              cells: [
+                c.code,
+                c.title,
+                c.category,
+                `${c.frequencyMonths} mo`,
+                c.isHighRisk ? "High" : "Standard",
+              ],
+            }))}
+          />
         )}
       </section>
 
@@ -223,28 +222,21 @@ export default async function WorkspaceHallCardsPage({ db }: PageProps) {
         {assignments.length === 0 ? (
           <p className="eyebrow-note">No scheduled assignments yet.</p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Month</th>
-                  <th>Code</th>
-                  <th>Holder</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {assignments.map((a) => (
-                  <tr key={a.bridgeAssignmentId}>
-                    <td>{a.scheduledMonth}</td>
-                    <td>{a.code}</td>
-                    <td>{a.holderPeerId}</td>
-                    <td>{a.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            id="hall-recent-assignments"
+            caption="Recent maintenance assignments"
+            captionHidden
+            columns={[
+              { key: "month", header: "Month", isRowHeader: true },
+              { key: "code", header: "Code" },
+              { key: "holder", header: "Holder" },
+              { key: "status", header: "Status" },
+            ]}
+            rows={assignments.map((a) => ({
+              key: a.bridgeAssignmentId,
+              cells: [a.scheduledMonth, a.code, a.holderPeerId, a.status],
+            }))}
+          />
         )}
       </section>
     </>

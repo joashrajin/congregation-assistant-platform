@@ -124,12 +124,6 @@ export function splitDisplayName(displayName: string): SplitName {
   };
 }
 
-export function isPioneerCreditEligible(pioneerStatus: string): boolean {
-  return (
-    pioneerStatus === "regular" || pioneerStatus === "special" || pioneerStatus === "missionary"
-  );
-}
-
 export function canActAsGroupLeader(
   mode: string,
   roleKind: string,

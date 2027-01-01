@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 export const PROPOSAL_LIMIT_WAITING = 50;
 export const PROPOSAL_LIMIT_PER_AUTHOR = 10;
-export const PROPOSAL_ANSWERED_DAYS = 30;
 export const PROPOSAL_ANSWERED_LIMIT = 20;
 export const PROPOSAL_DECISION_NOTE_MAX_CHARS = 300;
 export const ASSIGNMENT_NOTICE_HANDLED_DAYS = 14;

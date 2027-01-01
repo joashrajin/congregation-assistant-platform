@@ -1,4 +1,3 @@
-export type AuxiliaryStatus = "open" | "approved" | "declined" | "withdrawn";
 export type PioneerCreditKind = "ldc" | "bethel" | "assembly" | "school" | "other";
 
 export const PIONEER_MAX_MINUTES = 1440;
@@ -29,18 +28,6 @@ export interface PioneerEntryRowLike {
   creditMinutes: number;
   creditKind?: string | null;
   note?: string | null;
-}
-
-export interface AuxiliaryApplicationRowLike {
-  applicationUid: string;
-  participantId: number;
-  year: number;
-  month: number;
-  continuous: boolean;
-  declared: boolean;
-  status: string;
-  decidedByName?: string | null;
-  decidedAt?: string | null;
 }
 
 export function isValidIsoDate(raw: string): boolean {

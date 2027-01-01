@@ -1,8 +1,10 @@
 import type { SystemDb } from "spacepress/server";
 import {
+  MIGRATION_UPSERT_CHUNK_SIZE,
   chunkUids,
   hasMigrationUid,
   migrationUidKey,
+  runMigrationWriteChunks,
   type MigrationAttendanceRecord,
   type MigrationExtendedModules,
   type MigrationFieldServiceArrangement,
@@ -412,41 +414,336 @@ export async function applyMigrationExtendedModules(
     groupVisits: { created: 0, updated: 0, skipped: 0 },
   };
 
+  if (!hasAnyExtendedRows(extended)) {
+    return counts;
+  }
+
+  // Step 1: Deduplicate incoming rows by natural key per table before querying or writing
+  // so duplicate keys in a bundle never trigger redundant lookups or concurrent conflicting writes.
+  const uniqueReports: MigrationFieldServiceReport[] = [];
+  const reportKeys: string[] = [];
+  const seenReports: Record<string, true> = {};
+  for (let i = 0; i < extended.fieldServiceReports.length; i += 1) {
+    const r = extended.fieldServiceReports[i];
+    if (!r) continue;
+    if (hasMigrationUid(seenReports, r.reportKey)) continue;
+    seenReports[migrationUidKey(r.reportKey)] = true;
+    uniqueReports.push(r);
+    reportKeys.push(r.reportKey);
+  }
+
+  const uniqueAttendance: MigrationAttendanceRecord[] = [];
+  const attendanceKeys: string[] = [];
+  const seenAttendance: Record<string, true> = {};
+  for (let i = 0; i < extended.meetingAttendance.length; i += 1) {
+    const a = extended.meetingAttendance[i];
+    if (!a) continue;
+    if (hasMigrationUid(seenAttendance, a.recordKey)) continue;
+    seenAttendance[migrationUidKey(a.recordKey)] = true;
+    uniqueAttendance.push(a);
+    attendanceKeys.push(a.recordKey);
+  }
+
+  const uniqueNotices: MigrationNotice[] = [];
+  const noticeKeys: string[] = [];
+  const seenNotices: Record<string, true> = {};
+  for (let i = 0; i < extended.notices.length; i += 1) {
+    const n = extended.notices[i];
+    if (!n) continue;
+    if (hasMigrationUid(seenNotices, n.noticeUid)) continue;
+    seenNotices[migrationUidKey(n.noticeUid)] = true;
+    uniqueNotices.push(n);
+    noticeKeys.push(n.noticeUid);
+  }
+
+  const uniqueEvents: MigrationSpecialEvent[] = [];
+  const eventKeys: string[] = [];
+  const seenEvents: Record<string, true> = {};
+  for (let i = 0; i < extended.specialEvents.length; i += 1) {
+    const e = extended.specialEvents[i];
+    if (!e) continue;
+    if (hasMigrationUid(seenEvents, e.eventUid)) continue;
+    seenEvents[migrationUidKey(e.eventUid)] = true;
+    uniqueEvents.push(e);
+    eventKeys.push(e.eventUid);
+  }
+
+  const uniqueTalks: MigrationPublicTalk[] = [];
+  const talkKeys: string[] = [];
+  const seenTalks: Record<string, true> = {};
+  for (let i = 0; i < extended.publicTalks.length; i += 1) {
+    const t = extended.publicTalks[i];
+    if (!t) continue;
+    if (hasMigrationUid(seenTalks, t.talkUid)) continue;
+    seenTalks[migrationUidKey(t.talkUid)] = true;
+    uniqueTalks.push(t);
+    talkKeys.push(t.talkUid);
+  }
+
+  const uniqueTerritories: MigrationTerritory[] = [];
+  const territoryKeys: string[] = [];
+  const seenTerritories: Record<string, true> = {};
+  for (let i = 0; i < extended.territories.length; i += 1) {
+    const tr = extended.territories[i];
+    if (!tr) continue;
+    if (hasMigrationUid(seenTerritories, tr.territoryUid)) continue;
+    seenTerritories[migrationUidKey(tr.territoryUid)] = true;
+    uniqueTerritories.push(tr);
+    territoryKeys.push(tr.territoryUid);
+  }
+
+  const uniqueArrangements: MigrationFieldServiceArrangement[] = [];
+  const arrangementKeys: string[] = [];
+  const seenArrangements: Record<string, true> = {};
+  for (let i = 0; i < extended.fieldServiceArrangements.length; i += 1) {
+    const f = extended.fieldServiceArrangements[i];
+    if (!f) continue;
+    if (hasMigrationUid(seenArrangements, f.arrangementUid)) continue;
+    seenArrangements[migrationUidKey(f.arrangementUid)] = true;
+    uniqueArrangements.push(f);
+    arrangementKeys.push(f.arrangementUid);
+  }
+
+  const uniqueVisits: MigrationGroupVisit[] = [];
+  const visitKeys: string[] = [];
+  const seenVisits: Record<string, true> = {};
+  for (let i = 0; i < extended.groupVisits.length; i += 1) {
+    const g = extended.groupVisits[i];
+    if (!g) continue;
+    if (hasMigrationUid(seenVisits, g.visitUid)) continue;
+    seenVisits[migrationUidKey(g.visitUid)] = true;
+    uniqueVisits.push(g);
+    visitKeys.push(g.visitUid);
+  }
+
+  // Step 2: Execute all non-empty projected lookup chunks across all 8 tables concurrently
+  // using a single homogeneous Promise<void>[] array (avoids 8-tuple Promise.all compiler blowup).
+  const existingReports: Record<string, number> = {};
+  const existingAttendance: Record<string, number> = {};
+  const existingNotices: Record<string, number> = {};
+  const existingEvents: Record<string, number> = {};
+  const existingTalks: Record<string, number> = {};
+  const existingTerritories: Record<string, number> = {};
+  const existingArrangements: Record<string, number> = {};
+  const existingVisits: Record<string, number> = {};
+
+  const lookupPromises: Promise<void>[] = [];
+
+  const reportChunks = chunkUids(reportKeys);
+  for (let c = 0; c < reportChunks.length; c += 1) {
+    const chunk = reportChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.service_reports.list({
+          where: { reportKey: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, reportKey: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.reportKey);
+            if (!Object.hasOwn(existingReports, key)) {
+              existingReports[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  const attendanceChunks = chunkUids(attendanceKeys);
+  for (let c = 0; c < attendanceChunks.length; c += 1) {
+    const chunk = attendanceChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.attendance_records.list({
+          where: { recordKey: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, recordKey: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.recordKey);
+            if (!Object.hasOwn(existingAttendance, key)) {
+              existingAttendance[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  const noticeChunks = chunkUids(noticeKeys);
+  for (let c = 0; c < noticeChunks.length; c += 1) {
+    const chunk = noticeChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.notices.list({
+          where: { noticeUid: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, noticeUid: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.noticeUid);
+            if (!Object.hasOwn(existingNotices, key)) {
+              existingNotices[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  const eventChunks = chunkUids(eventKeys);
+  for (let c = 0; c < eventChunks.length; c += 1) {
+    const chunk = eventChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.special_events.list({
+          where: { eventUid: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, eventUid: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.eventUid);
+            if (!Object.hasOwn(existingEvents, key)) {
+              existingEvents[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  const talkChunks = chunkUids(talkKeys);
+  for (let c = 0; c < talkChunks.length; c += 1) {
+    const chunk = talkChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.public_talks.list({
+          where: { talkUid: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, talkUid: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.talkUid);
+            if (!Object.hasOwn(existingTalks, key)) {
+              existingTalks[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  const territoryChunks = chunkUids(territoryKeys);
+  for (let c = 0; c < territoryChunks.length; c += 1) {
+    const chunk = territoryChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.territories.list({
+          where: { territoryUid: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, territoryUid: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.territoryUid);
+            if (!Object.hasOwn(existingTerritories, key)) {
+              existingTerritories[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  const arrangementChunks = chunkUids(arrangementKeys);
+  for (let c = 0; c < arrangementChunks.length; c += 1) {
+    const chunk = arrangementChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.field_service_arrangements.list({
+          where: { arrangementUid: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, arrangementUid: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.arrangementUid);
+            if (!Object.hasOwn(existingArrangements, key)) {
+              existingArrangements[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  const visitChunks = chunkUids(visitKeys);
+  for (let c = 0; c < visitChunks.length; c += 1) {
+    const chunk = visitChunks[c];
+    if (!chunk) continue;
+    lookupPromises.push(
+      (async () => {
+        const found = await db.group_visits.list({
+          where: { visitUid: { in: chunk } },
+          limit: chunk.length,
+          columns: { id: true, visitUid: true },
+        });
+        for (let j = 0; j < found.length; j += 1) {
+          const row = found[j];
+          if (row) {
+            const key = migrationUidKey(row.visitUid);
+            if (!Object.hasOwn(existingVisits, key)) {
+              existingVisits[key] = row.id;
+            }
+          }
+        }
+      })(),
+    );
+  }
+
+  if (lookupPromises.length > 0) {
+    await Promise.all(lookupPromises);
+  }
+
+  // Step 3: Resolve participant mappings and queue write tasks across all 8 tables.
+  const writeTasks: (() => Promise<void>)[] = [];
+
   // 1. fieldServiceReports -> service_reports
-  if (extended.fieldServiceReports.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.fieldServiceReports.map((r) => r.reportKey));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.service_reports.list({
-        where: { reportKey: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.reportKey)] = row.id;
-      }
+  for (let i = 0; i < uniqueReports.length; i += 1) {
+    const r = uniqueReports[i];
+    if (!r) continue;
+    const participantId = lookupIdByUid(participantIdByUid, r.participantUid);
+    if (participantId === null) {
+      counts.fieldServiceReports.skipped += 1;
+      continue;
     }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.fieldServiceReports.length; i += 1) {
-      const r = extended.fieldServiceReports[i];
-      if (!r) continue;
-      if (hasMigrationUid(seen, r.reportKey)) continue;
-      seen[migrationUidKey(r.reportKey)] = true;
-      const participantId = lookupIdByUid(participantIdByUid, r.participantUid);
-      if (participantId === null) {
-        counts.fieldServiceReports.skipped += 1;
-        continue;
-      }
-      const submittedByParticipantId = lookupIdByUid(
-        participantIdByUid,
-        r.submittedByParticipantUid,
-      );
-      const mapKey = migrationUidKey(r.reportKey);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.service_reports.update(existingId, {
+    const submittedByParticipantId = lookupIdByUid(participantIdByUid, r.submittedByParticipantUid);
+    const mapKey = migrationUidKey(r.reportKey);
+    const existingId = Object.hasOwn(existingReports, mapKey) ? existingReports[mapKey] : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.service_reports.update(targetId, {
           reportKey: r.reportKey,
           participantId,
           participantUid: r.participantUid,
@@ -464,7 +761,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.fieldServiceReports.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.service_reports.create({
           reportKey: r.reportKey,
           participantId,
@@ -483,36 +782,22 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.fieldServiceReports.created += 1;
-      }
+      });
     }
   }
 
   // 2. meetingAttendance -> attendance_records
-  if (extended.meetingAttendance.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.meetingAttendance.map((a) => a.recordKey));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.attendance_records.list({
-        where: { recordKey: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.recordKey)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.meetingAttendance.length; i += 1) {
-      const a = extended.meetingAttendance[i];
-      if (!a) continue;
-      if (hasMigrationUid(seen, a.recordKey)) continue;
-      seen[migrationUidKey(a.recordKey)] = true;
-      const mapKey = migrationUidKey(a.recordKey);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.attendance_records.update(existingId, {
+  for (let i = 0; i < uniqueAttendance.length; i += 1) {
+    const a = uniqueAttendance[i];
+    if (!a) continue;
+    const mapKey = migrationUidKey(a.recordKey);
+    const existingId = Object.hasOwn(existingAttendance, mapKey)
+      ? existingAttendance[mapKey]
+      : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.attendance_records.update(targetId, {
           recordKey: a.recordKey,
           weekStart: a.weekStart,
           kind: a.kind,
@@ -526,7 +811,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.meetingAttendance.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.attendance_records.create({
           recordKey: a.recordKey,
           weekStart: a.weekStart,
@@ -541,37 +828,21 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.meetingAttendance.created += 1;
-      }
+      });
     }
   }
 
   // 3. notices -> notices
-  if (extended.notices.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.notices.map((n) => n.noticeUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.notices.list({
-        where: { noticeUid: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.noticeUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.notices.length; i += 1) {
-      const n = extended.notices[i];
-      if (!n) continue;
-      if (hasMigrationUid(seen, n.noticeUid)) continue;
-      seen[migrationUidKey(n.noticeUid)] = true;
-      const authorParticipantId = lookupIdByUid(participantIdByUid, n.authorParticipantUid);
-      const mapKey = migrationUidKey(n.noticeUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.notices.update(existingId, {
+  for (let i = 0; i < uniqueNotices.length; i += 1) {
+    const n = uniqueNotices[i];
+    if (!n) continue;
+    const authorParticipantId = lookupIdByUid(participantIdByUid, n.authorParticipantUid);
+    const mapKey = migrationUidKey(n.noticeUid);
+    const existingId = Object.hasOwn(existingNotices, mapKey) ? existingNotices[mapKey] : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.notices.update(targetId, {
           noticeUid: n.noticeUid,
           title: n.title,
           body: n.body,
@@ -588,7 +859,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.notices.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.notices.create({
           noticeUid: n.noticeUid,
           title: n.title,
@@ -606,36 +879,20 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.notices.created += 1;
-      }
+      });
     }
   }
 
   // 4. specialEvents -> special_events
-  if (extended.specialEvents.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.specialEvents.map((e) => e.eventUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.special_events.list({
-        where: { eventUid: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.eventUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.specialEvents.length; i += 1) {
-      const e = extended.specialEvents[i];
-      if (!e) continue;
-      if (hasMigrationUid(seen, e.eventUid)) continue;
-      seen[migrationUidKey(e.eventUid)] = true;
-      const mapKey = migrationUidKey(e.eventUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.special_events.update(existingId, {
+  for (let i = 0; i < uniqueEvents.length; i += 1) {
+    const e = uniqueEvents[i];
+    if (!e) continue;
+    const mapKey = migrationUidKey(e.eventUid);
+    const existingId = Object.hasOwn(existingEvents, mapKey) ? existingEvents[mapKey] : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.special_events.update(targetId, {
           eventUid: e.eventUid,
           eventType: e.eventType,
           label: e.label,
@@ -653,7 +910,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.specialEvents.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.special_events.create({
           eventUid: e.eventUid,
           eventType: e.eventType,
@@ -672,39 +931,23 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.specialEvents.created += 1;
-      }
+      });
     }
   }
 
   // 5. publicTalks -> public_talks
-  if (extended.publicTalks.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.publicTalks.map((t) => t.talkUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.public_talks.list({
-        where: { talkUid: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.talkUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.publicTalks.length; i += 1) {
-      const t = extended.publicTalks[i];
-      if (!t) continue;
-      if (hasMigrationUid(seen, t.talkUid)) continue;
-      seen[migrationUidKey(t.talkUid)] = true;
-      const chairmanId = lookupIdByUid(participantIdByUid, t.chairmanParticipantUid);
-      const wtReaderId = lookupIdByUid(participantIdByUid, t.watchtowerReaderParticipantUid);
-      const hostId = lookupIdByUid(participantIdByUid, t.hospitalityHostParticipantUid);
-      const mapKey = migrationUidKey(t.talkUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.public_talks.update(existingId, {
+  for (let i = 0; i < uniqueTalks.length; i += 1) {
+    const t = uniqueTalks[i];
+    if (!t) continue;
+    const chairmanId = lookupIdByUid(participantIdByUid, t.chairmanParticipantUid);
+    const wtReaderId = lookupIdByUid(participantIdByUid, t.watchtowerReaderParticipantUid);
+    const hostId = lookupIdByUid(participantIdByUid, t.hospitalityHostParticipantUid);
+    const mapKey = migrationUidKey(t.talkUid);
+    const existingId = Object.hasOwn(existingTalks, mapKey) ? existingTalks[mapKey] : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.public_talks.update(targetId, {
           talkUid: t.talkUid,
           talkDate: t.talkDate,
           outlineNumber: t.outlineNumber ?? undefined,
@@ -724,7 +967,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.publicTalks.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.public_talks.create({
           talkUid: t.talkUid,
           talkDate: t.talkDate,
@@ -745,37 +990,23 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.publicTalks.created += 1;
-      }
+      });
     }
   }
 
   // 6. territories -> territories
-  if (extended.territories.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.territories.map((tr) => tr.territoryUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.territories.list({
-        where: { territoryUid: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.territoryUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.territories.length; i += 1) {
-      const tr = extended.territories[i];
-      if (!tr) continue;
-      if (hasMigrationUid(seen, tr.territoryUid)) continue;
-      seen[migrationUidKey(tr.territoryUid)] = true;
-      const assigneeId = lookupIdByUid(participantIdByUid, tr.assigneeParticipantUid);
-      const mapKey = migrationUidKey(tr.territoryUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.territories.update(existingId, {
+  for (let i = 0; i < uniqueTerritories.length; i += 1) {
+    const tr = uniqueTerritories[i];
+    if (!tr) continue;
+    const assigneeId = lookupIdByUid(participantIdByUid, tr.assigneeParticipantUid);
+    const mapKey = migrationUidKey(tr.territoryUid);
+    const existingId = Object.hasOwn(existingTerritories, mapKey)
+      ? existingTerritories[mapKey]
+      : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.territories.update(targetId, {
           territoryUid: tr.territoryUid,
           code: tr.code,
           label: tr.label,
@@ -789,7 +1020,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.territories.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.territories.create({
           territoryUid: tr.territoryUid,
           code: tr.code,
@@ -804,36 +1037,22 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.territories.created += 1;
-      }
+      });
     }
   }
 
   // 7. fieldServiceArrangements -> field_service_arrangements
-  if (extended.fieldServiceArrangements.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.fieldServiceArrangements.map((f) => f.arrangementUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.field_service_arrangements.list({
-        where: { arrangementUid: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.arrangementUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.fieldServiceArrangements.length; i += 1) {
-      const f = extended.fieldServiceArrangements[i];
-      if (!f) continue;
-      if (hasMigrationUid(seen, f.arrangementUid)) continue;
-      seen[migrationUidKey(f.arrangementUid)] = true;
-      const mapKey = migrationUidKey(f.arrangementUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.field_service_arrangements.update(existingId, {
+  for (let i = 0; i < uniqueArrangements.length; i += 1) {
+    const f = uniqueArrangements[i];
+    if (!f) continue;
+    const mapKey = migrationUidKey(f.arrangementUid);
+    const existingId = Object.hasOwn(existingArrangements, mapKey)
+      ? existingArrangements[mapKey]
+      : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.field_service_arrangements.update(targetId, {
           arrangementUid: f.arrangementUid,
           groupLabel: f.groupLabel,
           weekday: f.weekday,
@@ -846,7 +1065,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.fieldServiceArrangements.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.field_service_arrangements.create({
           arrangementUid: f.arrangementUid,
           groupLabel: f.groupLabel,
@@ -860,37 +1081,21 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.fieldServiceArrangements.created += 1;
-      }
+      });
     }
   }
 
   // 8. groupVisits -> group_visits
-  if (extended.groupVisits.length > 0) {
-    const existing: Record<string, number> = {};
-    const chunks = chunkUids(extended.groupVisits.map((g) => g.visitUid));
-    for (let c = 0; c < chunks.length; c += 1) {
-      const chunk = chunks[c];
-      if (!chunk) continue;
-      const found = await db.group_visits.list({
-        where: { visitUid: { in: chunk } },
-        limit: chunk.length,
-      });
-      for (let j = 0; j < found.length; j += 1) {
-        const row = found[j];
-        if (row) existing[migrationUidKey(row.visitUid)] = row.id;
-      }
-    }
-    const seen: Record<string, true> = {};
-    for (let i = 0; i < extended.groupVisits.length; i += 1) {
-      const g = extended.groupVisits[i];
-      if (!g) continue;
-      if (hasMigrationUid(seen, g.visitUid)) continue;
-      seen[migrationUidKey(g.visitUid)] = true;
-      const overseerId = lookupIdByUid(participantIdByUid, g.overseerParticipantUid);
-      const mapKey = migrationUidKey(g.visitUid);
-      const existingId = Object.hasOwn(existing, mapKey) ? existing[mapKey] : undefined;
-      if (typeof existingId === "number") {
-        await db.group_visits.update(existingId, {
+  for (let i = 0; i < uniqueVisits.length; i += 1) {
+    const g = uniqueVisits[i];
+    if (!g) continue;
+    const overseerId = lookupIdByUid(participantIdByUid, g.overseerParticipantUid);
+    const mapKey = migrationUidKey(g.visitUid);
+    const existingId = Object.hasOwn(existingVisits, mapKey) ? existingVisits[mapKey] : undefined;
+    if (typeof existingId === "number") {
+      const targetId = existingId;
+      writeTasks.push(async () => {
+        await db.group_visits.update(targetId, {
           visitUid: g.visitUid,
           groupLabel: g.groupLabel,
           visitDate: g.visitDate,
@@ -902,7 +1107,9 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.groupVisits.updated += 1;
-      } else {
+      });
+    } else {
+      writeTasks.push(async () => {
         await db.group_visits.create({
           visitUid: g.visitUid,
           groupLabel: g.groupLabel,
@@ -915,9 +1122,12 @@ export async function applyMigrationExtendedModules(
           updatedAt,
         });
         counts.groupVisits.created += 1;
-      }
+      });
     }
   }
+
+  // Step 4: Execute all write tasks in bounded parallel waves of MIGRATION_UPSERT_CHUNK_SIZE (25).
+  await runMigrationWriteChunks(writeTasks, MIGRATION_UPSERT_CHUNK_SIZE);
 
   return counts;
 }

@@ -1,3 +1,4 @@
+import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { home_url } from "spacepress/server/wp";
@@ -60,12 +61,11 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
       </section>
 
       {pairState.result && (
-        <section className="card card-highlight" role="status">
-          <h3>One-time pairing code created (shown once)</h3>
-          <p>
-            For <strong>{pairState.result.participantName}</strong> ({pairState.result.clientType} ·{" "}
-            {pairState.result.mode}). Expires {pairState.result.expiresAt}.
-          </p>
+        <StatusResultCard
+          headingId="pairing-code-result-heading"
+          title="One-time pairing code created (shown once)"
+          statusSummary={`One-time pairing code created for ${pairState.result.participantName} (${pairState.result.clientType} · ${pairState.result.mode}). Expires ${pairState.result.expiresAt}.`}
+        >
           {pairState.result.qrDataUri !== "" ? (
             <div className="qr-frame">
               <img
@@ -116,7 +116,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
               {pairState.result.qrPayload}
             </div>
           </details>
-        </section>
+        </StatusResultCard>
       )}
       {pairState.error && (
         <div className="notice notice-error" role="alert">
@@ -175,26 +175,29 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
           <p>No unused pairing codes waiting.</p>
         ) : (
           <div className="card-list">
-            {waitingGrants.map((g) => (
-              <article className="card" key={g.id}>
-                <div className="card-header">
-                  <h3>
-                    {lookupParticipantDisplayName(participantsById, g.participantId) ??
-                      `Participant #${g.participantId}`}
-                  </h3>
-                  <span className="status-pill status-warn">
-                    {g.clientType} · {g.mode}
-                  </span>
-                </div>
-                <p className="eyebrow-note">Expires {g.expiresAt}</p>
-                <form action={revokePairingCode}>
-                  <input type="hidden" name="grantId" value={String(g.id)} />
-                  <button className="button button-danger button-full" type="submit">
-                    Revoke code
-                  </button>
-                </form>
-              </article>
-            ))}
+            {waitingGrants.map((g) => {
+              const participantName =
+                lookupParticipantDisplayName(participantsById, g.participantId) ??
+                `Participant #${g.participantId}`;
+              return (
+                <article className="card" key={g.id}>
+                  <div className="card-header">
+                    <h3>{participantName}</h3>
+                    <span className="status-pill status-warn">
+                      {g.clientType} · {g.mode}
+                    </span>
+                  </div>
+                  <p className="eyebrow-note">Expires {g.expiresAt}</p>
+                  <form action={revokePairingCode}>
+                    <input type="hidden" name="grantId" value={String(g.id)} />
+                    <button className="button button-danger button-full" type="submit">
+                      Revoke code
+                      <span className="sr-only"> for {participantName}</span>
+                    </button>
+                  </form>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
@@ -223,6 +226,7 @@ export default async function WorkspaceDevicesPage({ db }: PageProps) {
                   <input type="hidden" name="deviceId" value={String(d.id)} />
                   <button className="button button-danger button-full" type="submit">
                     Disconnect device
+                    <span className="sr-only"> {d.deviceName}</span>
                   </button>
                 </form>
               </article>

@@ -5,6 +5,7 @@ import {
   requireAdminDevice,
 } from "../../../../../../lib/mobile-admin-pairing";
 import { mobileError, mobileJson } from "../../../../../../lib/mobile-http";
+import { purgePushSubscriptions } from "../../../../../../lib/web-push-fanout";
 
 export const access = "anyone";
 
@@ -57,22 +58,9 @@ export async function DELETE(request: RouteRequest, { db }: RouteCtx): Promise<R
       summary: "Disconnected mobile device via admin route.",
       createdAt: nowIso,
     });
-
-    try {
-      const subs = await db.system.push_subscriptions.list({
-        where: { deviceUid: target.deviceUid },
-        limit: 5,
-      });
-      for (let i = 0; i < subs.length; i += 1) {
-        const sub = subs[i];
-        if (sub) {
-          await db.system.push_subscriptions.purge(sub.id);
-        }
-      }
-    } catch {
-      // Best-effort cleanup of push subscription for revoked device.
-    }
   }
+
+  await purgePushSubscriptions(db, { deviceUid: target.deviceUid });
 
   return mobileJson(200, { success: true });
 }

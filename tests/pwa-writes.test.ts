@@ -97,4 +97,763 @@ describe("Companion PWA write actions", () => {
     expect(sw).toContain('url.pathname.indexOf("/clm-mobile/") === 0');
     expect(sw).toContain('url.pathname.indexOf("/clm-hall-bridge/") === 0');
   });
+
+  it("meets WCAG 2.2 control contrast, active tab ARIA state, scroll-padding, and nav wrapping", async () => {
+    const htmlRes = asPlain(await getClientHtml());
+    expect(htmlRes.status).toBe(200);
+    const html = String(htmlRes.body ?? "");
+
+    // Control border and active tab contrast tokens (WCAG 2.2 SC 1.4.11 & SC 1.4.3)
+    expect(html).toMatch(/--border-control:\s*#5c6f84/);
+    expect(html).toMatch(/--accent-soft:\s*#d3e4fa/);
+    expect(html).toMatch(
+      /input,\s*select,\s*textarea\s*\{[^}]*border:\s*1px solid var\(--border-control\)/,
+    );
+    expect(html).toMatch(/button\.secondary\s*\{[^}]*border:\s*1px solid var\(--border-control\)/);
+    expect(html).toMatch(/\.subtabs button\s*\{[^}]*border:\s*1px solid var\(--border-control\)/);
+    expect(html).toMatch(/nav button\s*\{[^}]*border:\s*1px solid transparent/);
+    expect(html).toMatch(
+      /nav button\.active\s*\{[^}]*background:\s*var\(--accent-soft\)[^}]*color:\s*var\(--ink\)[^}]*border-color:\s*var\(--accent\)/,
+    );
+
+    // Fixed-bar scroll-padding-bottom (WCAG 2.2 SC 2.4.11) and nav wrapping (SC 1.4.12)
+    expect(html).toMatch(
+      /html\s*\{[^}]*scroll-padding-bottom:\s*calc\(\d+px \+ env\(safe-area-inset-bottom\)\)/,
+    );
+    expect(html).toMatch(/nav\s*\{[^}]*flex-wrap:\s*wrap[^}]*row-gap:\s*4px/);
+
+    // Initial HTML exposes aria-current="page" on Home tab only (WCAG 2.2 SC 4.1.2 & SC 1.3.1)
+    expect(html).toContain(
+      '<button type="button" data-tab="home" class="active" aria-current="page">Home</button>',
+    );
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+
+    // Client JS renderTab toggles aria-current="page" on active tab and removes it from inactive tabs
+    const jsRes = asPlain(await getClientJs());
+    expect(jsRes.status).toBe(200);
+    const js = String(jsRes.body ?? "");
+    expect(js).toContain('setAttribute("aria-current", "page")');
+    expect(js).toContain('removeAttribute("aria-current")');
+  });
+});
+
+class A11yClassList {
+  private readonly getClasses: () => string[];
+  private readonly setClasses: (next: string[]) => void;
+
+  constructor(getClasses: () => string[], setClasses: (next: string[]) => void) {
+    this.getClasses = getClasses;
+    this.setClasses = setClasses;
+  }
+
+  toggle(name: string, force?: boolean): boolean {
+    const set = new Set(this.getClasses());
+    const shouldAdd = force === undefined ? !set.has(name) : force;
+    if (shouldAdd) set.add(name);
+    else set.delete(name);
+    this.setClasses(Array.from(set));
+    return shouldAdd;
+  }
+
+  contains(name: string): boolean {
+    return this.getClasses().includes(name);
+  }
+}
+
+class A11yTextNode {
+  textContent: string;
+  parentNode: A11yElement | null = null;
+  constructor(text: string) {
+    this.textContent = text;
+  }
+}
+
+type A11yNode = A11yElement | A11yTextNode;
+
+class A11yElement {
+  readonly tagName: string;
+  id = "";
+  type = "";
+  className = "";
+  value = "";
+  placeholder = "";
+  maxLength = 0;
+  min = "";
+  max = "";
+  step = "";
+  checked = false;
+  disabled = false;
+  style: Record<string, string> = {};
+  children: A11yNode[] = [];
+  parentNode: A11yElement | null = null;
+  focusCalls = 0;
+  private readonly attrs = new Map<string, string>();
+  private readonly listeners = new Map<string, Array<(ev: unknown) => unknown>>();
+  private _text = "";
+  private readonly onFocus?: (el: A11yElement) => void;
+
+  readonly classList = new A11yClassList(
+    () => this.className.split(/\s+/).filter(Boolean),
+    (next) => {
+      this.className = next.join(" ");
+    },
+  );
+
+  constructor(tagName: string, onFocus?: (el: A11yElement) => void) {
+    this.tagName = tagName.toUpperCase();
+    this.onFocus = onFocus;
+  }
+
+  get firstChild(): A11yNode | null {
+    return this.children[0] ?? null;
+  }
+
+  get textContent(): string {
+    if (this.children.length === 0) return this._text;
+    return this.children.map((c) => c.textContent).join("");
+  }
+
+  set textContent(val: string) {
+    this.children = [];
+    this._text = String(val);
+  }
+
+  setAttribute(name: string, value: string): void {
+    const key = name.toLowerCase();
+    this.attrs.set(key, String(value));
+    if (key === "id") this.id = String(value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name.toLowerCase()) ?? null;
+  }
+
+  removeAttribute(name: string): void {
+    this.attrs.delete(name.toLowerCase());
+  }
+
+  appendChild(child: A11yNode): A11yNode {
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+
+  removeChild(child: A11yNode): A11yNode {
+    const idx = this.children.indexOf(child);
+    if (idx >= 0) {
+      this.children.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+
+  contains(target: A11yNode | null): boolean {
+    let cur: A11yNode | null = target;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  focus(): void {
+    this.focusCalls += 1;
+    if (this.onFocus) this.onFocus(this);
+  }
+
+  addEventListener(type: string, fn: (ev: unknown) => unknown): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  closest(selector: string): A11yElement | null {
+    let cur: A11yElement | null = this;
+    while (cur) {
+      if (
+        selector === "button[data-tab]" &&
+        cur.tagName === "BUTTON" &&
+        cur.getAttribute("data-tab")
+      ) {
+        return cur;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+
+  querySelector(selector: string): A11yElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  querySelectorAll(selector: string): A11yElement[] {
+    const out: A11yElement[] = [];
+    const targetTag = selector.toUpperCase();
+    const visit = (node: A11yElement): void => {
+      for (const child of node.children) {
+        if (child instanceof A11yElement) {
+          if (child.tagName === targetTag) out.push(child);
+          visit(child);
+        }
+      }
+    };
+    visit(this);
+    return out;
+  }
+
+  dispatch(type: string): void {
+    const ev = { target: this };
+    let cur: A11yElement | null = this;
+    while (cur) {
+      const fns = cur.listeners.get(type) ?? [];
+      for (const fn of fns) fn(ev);
+      if (type !== "click") break;
+      cur = cur.parentNode;
+    }
+  }
+}
+
+function collectA11yElements(root: A11yElement): A11yElement[] {
+  const out: A11yElement[] = [];
+  const visit = (node: A11yElement): void => {
+    for (const child of node.children) {
+      if (child instanceof A11yElement) {
+        out.push(child);
+        visit(child);
+      }
+    }
+  };
+  visit(root);
+  return out;
+}
+
+async function flushTurns(turns = 14): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+function makeJsonRes(status: number, payload: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  };
+}
+
+function createA11ySandbox(
+  js: string,
+  options: {
+    paired?: boolean;
+    withPushApis?: boolean;
+    fetchImpl: (
+      url: string,
+      init?: {
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+        signal?: AbortSignal;
+      },
+    ) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+  },
+) {
+  const elements = new Map<string, A11yElement>();
+  let activeElement: A11yElement | null = null;
+  const focusHistory: A11yElement[] = [];
+  const onFocus = (el: A11yElement) => {
+    activeElement = el;
+    focusHistory.push(el);
+  };
+
+  const register = (id: string, tag = "div", className = ""): A11yElement => {
+    const el = new A11yElement(tag, onFocus);
+    el.id = id;
+    el.className = className;
+    elements.set(id, el);
+    return el;
+  };
+
+  const statusEl = register("status", "p", "muted");
+  statusEl.setAttribute("role", "status");
+  statusEl.setAttribute("aria-live", "polite");
+  statusEl.setAttribute("aria-atomic", "true");
+
+  const pairView = register("pair-view", "section", "card");
+  const pairHeading = new A11yElement("h2", onFocus);
+  pairHeading.textContent = "Connect this device";
+  pairView.appendChild(pairHeading);
+
+  register("app-view", "section", "hidden");
+  const tabBar = register("tab-bar", "nav", "hidden");
+  register("content", "div", "card");
+  register("pair-error", "p", "err");
+  register("app-error", "p", "err");
+  register("pair-mode", "select");
+  register("pair-code", "input");
+  register("device-name", "input");
+  register("pair-btn", "button");
+  register("refresh-btn", "button");
+  register("disconnect-btn", "button");
+
+  for (const tab of ["home", "schedule", "notices", "reports", "hall", "lookup"]) {
+    const btn = new A11yElement("button", onFocus);
+    btn.type = "button";
+    btn.setAttribute("data-tab", tab);
+    btn.textContent = tab;
+    tabBar.appendChild(btn);
+  }
+
+  const storage = new Map<string, string>();
+  if (options.paired !== false) {
+    storage.set(
+      "clm_pwa_device_v1",
+      JSON.stringify({
+        deviceId: "dev_a11y_01",
+        accessToken: "test_token_a11y_00000000000000000000",
+        privateKeyPkcs8: "AAAA",
+      }),
+    );
+  }
+
+  const fakeDocument = {
+    get activeElement() {
+      return activeElement;
+    },
+    getElementById: (id: string) => elements.get(id) ?? null,
+    createElement: (tag: string) => new A11yElement(tag, onFocus),
+    createTextNode: (text: string) => new A11yTextNode(text),
+    write: () => {
+      throw new Error("document.write is forbidden");
+    },
+  };
+
+  const fakeLocalStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storage.set(k, v);
+    },
+    removeItem: (k: string) => {
+      storage.delete(k);
+    },
+  };
+
+  const fakeCrypto = {
+    getRandomValues: (arr: Uint8Array) => {
+      arr.fill(3);
+      return arr;
+    },
+    subtle: {
+      digest: async () => new Uint8Array(32).buffer,
+      importKey: async () => ({}),
+      sign: async () => new Uint8Array(64).buffer,
+      generateKey: async () => ({ publicKey: {}, privateKey: {} }),
+      exportKey: async () => new Uint8Array(32).buffer,
+    },
+  };
+
+  const fakeWindow: Record<string, unknown> = {};
+  const fakeNavigator: Record<string, unknown> = {};
+  if (options.withPushApis) {
+    fakeWindow.PushManager = function PushManager() {};
+    fakeWindow.Notification = {
+      requestPermission: async () => "granted",
+    };
+    fakeNavigator.serviceWorker = {
+      register: async () => ({}),
+      ready: Promise.resolve({
+        pushManager: {
+          subscribe: async () => ({
+            toJSON: () => ({
+              endpoint: "https://push.example/sub-1",
+              keys: { p256dh: "p256dh_key", auth: "auth_key" },
+            }),
+          }),
+          getSubscription: async () => ({
+            unsubscribe: async () => true,
+          }),
+        },
+      }),
+    };
+  }
+
+  const runner = new Function(
+    "document",
+    "localStorage",
+    "crypto",
+    "fetch",
+    "window",
+    "navigator",
+    "Notification",
+    "URLSearchParams",
+    "AbortController",
+    "TextEncoder",
+    "btoa",
+    "atob",
+    js,
+  );
+
+  runner(
+    fakeDocument,
+    fakeLocalStorage,
+    fakeCrypto,
+    options.fetchImpl,
+    fakeWindow,
+    fakeNavigator,
+    fakeWindow.Notification,
+    URLSearchParams,
+    AbortController,
+    TextEncoder,
+    (s: string) => Buffer.from(s, "binary").toString("base64"),
+    (s: string) => Buffer.from(s, "base64").toString("binary"),
+  );
+
+  return {
+    el: (id: string) => elements.get(id)!,
+    pairHeading,
+    getActiveElement: () => activeElement,
+    focusHistory,
+    clickTab: (name: string) => {
+      const btn = tabBar
+        .querySelectorAll("button")
+        .find((b) => b.getAttribute("data-tab") === name);
+      if (!btn) throw new Error(`Tab button not found: ${name}`);
+      btn.dispatch("click");
+    },
+  };
+}
+
+describe("Companion PWA accessibility: ARIA live regions, focus management, and form semantics", () => {
+  it("renders persistent live region markup and report fieldset CSS in client HTML", async () => {
+    const html = String(asPlain(await getClientHtml()).body ?? "");
+    expect(html).toContain(
+      'id="status" class="muted" aria-live="polite" role="status" aria-atomic="true"',
+    );
+    expect(html).toContain(
+      'id="pair-error" class="err" role="alert" aria-live="assertive" aria-atomic="true"',
+    );
+    expect(html).toContain(
+      'id="app-error" class="err" role="alert" aria-live="assertive" aria-atomic="true"',
+    );
+    expect(html).toContain(".err:empty, .ok:empty { margin:0; }");
+    expect(html).toContain(".report-fieldset");
+    expect(html).toContain(".report-fieldset legend");
+  });
+
+  it("manages keyboard focus on pair and disconnect without stealing focus on initial load", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createA11ySandbox(js, {
+      paired: false,
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/pair") {
+          return makeJsonRes(200, { deviceId: "dev_1", accessToken: "tok_1" });
+        }
+        if (url === "/clm-mobile/v1/me") {
+          return makeJsonRes(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: "Ada" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeJsonRes(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/disconnect") {
+          return makeJsonRes(200, { ok: true });
+        }
+        return makeJsonRes(404, {});
+      },
+    });
+
+    await flushTurns();
+    // Initial page load must NOT move focus programmatically
+    expect(app.focusHistory.length).toBe(0);
+
+    // Empty pairing code sets aria-invalid + aria-describedby and focuses #pair-code
+    app.el("pair-btn").dispatch("click");
+    await flushTurns(4);
+    expect(app.el("pair-code").getAttribute("aria-invalid")).toBe("true");
+    expect(app.el("pair-code").getAttribute("aria-describedby")).toBe("pair-error");
+    expect(app.el("pair-error").getAttribute("role")).toBe("alert");
+    expect(app.el("pair-error").getAttribute("aria-live")).toBe("assertive");
+    expect(app.el("pair-error").classList.contains("hidden")).toBe(false);
+    expect(app.getActiveElement()).toBe(app.el("pair-code"));
+
+    // Typing clears aria-invalid and aria-describedby
+    app.el("pair-code").value = "PAIR-1234";
+    app.el("pair-code").dispatch("input");
+    expect(app.el("pair-code").getAttribute("aria-invalid")).toBeNull();
+    expect(app.el("pair-code").getAttribute("aria-describedby")).toBeNull();
+
+    // Successful pairing focuses #content h2 with tabindex="-1"
+    app.el("pair-btn").dispatch("click");
+    await flushTurns();
+    const contentHeading = app.el("content").querySelector("h2");
+    expect(contentHeading).not.toBeNull();
+    expect(contentHeading!.textContent).toBe("Ada");
+    expect(contentHeading!.getAttribute("tabindex")).toBe("-1");
+    expect(app.getActiveElement()).toBe(contentHeading);
+
+    // Disconnecting focuses #pair-view h2 with tabindex="-1"
+    app.el("disconnect-btn").dispatch("click");
+    await flushTurns();
+    expect(app.pairHeading.getAttribute("tabindex")).toBe("-1");
+    expect(app.getActiveElement()).toBe(app.pairHeading);
+  });
+
+  it("initializes push live regions and restores focus on enable/disable without stealing focus on load", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createA11ySandbox(js, {
+      paired: true,
+      withPushApis: true,
+      fetchImpl: async (url, init) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeJsonRes(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: "Ada" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription" && (!init || init.method === "GET")) {
+          return makeJsonRes(200, {
+            vapidPublicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9",
+            subscribed: false,
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription" && init?.method === "PUT") {
+          return makeJsonRes(200, {
+            vapidPublicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9",
+            subscribed: true,
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription" && init?.method === "DELETE") {
+          return makeJsonRes(200, { ok: true });
+        }
+        return makeJsonRes(404, {});
+      },
+    });
+
+    await flushTurns();
+    // Background GET push status must NOT steal focus
+    expect(app.focusHistory.length).toBe(0);
+
+    const paragraphs = app.el("content").querySelectorAll("p");
+    const statusMsg = paragraphs.find((p) =>
+      p.textContent.includes("Notifications are currently disabled"),
+    );
+    expect(statusMsg).toBeDefined();
+    expect(statusMsg!.getAttribute("role")).toBe("status");
+    expect(statusMsg!.getAttribute("aria-live")).toBe("polite");
+    expect(statusMsg!.getAttribute("aria-atomic")).toBe("true");
+
+    const enableBtn = app
+      .el("content")
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Enable notifications");
+    expect(enableBtn).toBeDefined();
+    enableBtn!.focus();
+    enableBtn!.dispatch("click");
+    await flushTurns();
+
+    const testBtn = app
+      .el("content")
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Send test push");
+    expect(testBtn).toBeDefined();
+    expect(app.getActiveElement()).toBe(testBtn);
+
+    const feedbackOk = app
+      .el("content")
+      .querySelectorAll("p")
+      .find((p) => p.textContent === "Push notifications enabled.");
+    expect(feedbackOk).toBeDefined();
+    expect(feedbackOk!.getAttribute("role")).toBe("status");
+    expect(feedbackOk!.getAttribute("aria-live")).toBe("polite");
+    expect(feedbackOk!.classList.contains("hidden")).toBe(false);
+
+    const disableBtn = app
+      .el("content")
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Disable notifications");
+    expect(disableBtn).toBeDefined();
+    disableBtn!.focus();
+    disableBtn!.dispatch("click");
+    await flushTurns();
+
+    const reEnableBtn = app
+      .el("content")
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Enable notifications");
+    expect(reEnableBtn).toBeDefined();
+    expect(app.getActiveElement()).toBe(reEnableBtn);
+  });
+
+  it("associates validation errors on admin notice form and restores focus + announces after posting", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createA11ySandbox(js, {
+      paired: true,
+      fetchImpl: async (url, init) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeJsonRes(200, {
+            mode: "admin",
+            isAdministrator: true,
+            participant: { displayName: "Admin" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeJsonRes(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/messages?board=1") {
+          return makeJsonRes(200, { messages: [] });
+        }
+        if (url === "/clm-mobile/v1/messages" && init?.method === "POST") {
+          return makeJsonRes(200, { id: "msg_1" });
+        }
+        return makeJsonRes(404, {});
+      },
+    });
+
+    await flushTurns();
+    app.clickTab("notices");
+    await flushTurns();
+
+    const bodyInput = app.el("content").querySelector("textarea")!;
+    const postBtn = app
+      .el("content")
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Post notice")!;
+    postBtn.dispatch("click");
+    await flushTurns(4);
+
+    expect(bodyInput.getAttribute("aria-invalid")).toBe("true");
+    const errId = bodyInput.getAttribute("aria-describedby");
+    expect(errId).toBeTruthy();
+    const feedback = collectA11yElements(app.el("content")).find((e) => e.id === errId);
+    expect(feedback).toBeDefined();
+    expect(feedback!.textContent).toBe("Enter a notice message.");
+    expect(feedback!.getAttribute("role")).toBe("alert");
+    expect(feedback!.getAttribute("aria-live")).toBe("assertive");
+    expect(app.getActiveElement()).toBe(bodyInput);
+
+    // Input clears error attributes
+    bodyInput.value = "Meeting starts at 7:00 PM";
+    bodyInput.dispatch("input");
+    expect(bodyInput.getAttribute("aria-invalid")).toBeNull();
+    expect(bodyInput.getAttribute("aria-describedby")).toBeNull();
+
+    // Successful post rebuilds form, focuses title input, and announces "Notice posted."
+    postBtn.dispatch("click");
+    await flushTurns();
+
+    const rebuiltTitle = app.el("content").querySelector("input")!;
+    expect(app.getActiveElement()).toBe(rebuiltTitle);
+    const postedFeedback = app
+      .el("content")
+      .querySelectorAll("p")
+      .find((p) => p.textContent === "Notice posted.");
+    expect(postedFeedback).toBeDefined();
+    expect(postedFeedback!.getAttribute("role")).toBe("status");
+    expect(postedFeedback!.getAttribute("aria-live")).toBe("polite");
+    expect(postedFeedback!.getAttribute("aria-atomic")).toBe("true");
+  });
+
+  it("groups unlocked reports in fieldset/legend, renders locked months as h3, and wires report error associations", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createA11ySandbox(js, {
+      paired: true,
+      fetchImpl: async (url, init) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeJsonRes(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: "Ada" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeJsonRes(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/reports" && (!init || init.method === "GET")) {
+          return makeJsonRes(200, {
+            months: [
+              { year: 2026, month: 11, label: "November 2026", due: true, report: null },
+              {
+                year: 2026,
+                month: 10,
+                label: "October 2026",
+                due: false,
+                report: { locked: true, sharedInMinistry: true },
+              },
+            ],
+          });
+        }
+        if (url === "/clm-mobile/v1/reports" && init?.method === "PUT") {
+          return makeJsonRes(200, { ok: true });
+        }
+        return makeJsonRes(404, {});
+      },
+    });
+
+    await flushTurns();
+    app.clickTab("reports");
+    await flushTurns();
+
+    const fieldsets = app.el("content").querySelectorAll("fieldset");
+    expect(fieldsets.length).toBe(1);
+    expect(fieldsets[0].className).toContain("report-fieldset");
+    const legend = fieldsets[0].querySelector("legend");
+    expect(legend?.textContent).toBe("November 2026");
+
+    const lockedHeadings = app.el("content").querySelectorAll("h3");
+    expect(lockedHeadings.map((h) => h.textContent)).toContain("October 2026");
+
+    const saveBtn = fieldsets[0].querySelector("button")!;
+    expect(saveBtn.getAttribute("aria-label")).toBe("Save report for November 2026");
+
+    const inputs = fieldsets[0].querySelectorAll("input");
+    const [sharedInput, auxInput, studiesInput, hoursInput] = inputs;
+
+    // Trigger invalid Bible studies (non-integer)
+    sharedInput.checked = true;
+    sharedInput.dispatch("change");
+    studiesInput.value = "1.5";
+    saveBtn.dispatch("click");
+    await flushTurns(4);
+
+    expect(studiesInput.getAttribute("aria-invalid")).toBe("true");
+    const studiesErrId = studiesInput.getAttribute("aria-describedby");
+    expect(studiesErrId).toBeTruthy();
+    const feedback = collectA11yElements(fieldsets[0]).find((e) => e.id === studiesErrId)!;
+    expect(feedback.textContent).toBe("Bible studies must be a whole number.");
+    expect(feedback.getAttribute("role")).toBe("alert");
+    expect(feedback.getAttribute("aria-live")).toBe("assertive");
+
+    // Input clears studies error
+    studiesInput.value = "2";
+    studiesInput.dispatch("input");
+    expect(studiesInput.getAttribute("aria-invalid")).toBeNull();
+    expect(studiesInput.getAttribute("aria-describedby")).toBeNull();
+
+    // Trigger invalid hours (> 744)
+    auxInput.checked = true;
+    auxInput.dispatch("change");
+    hoursInput.value = "900";
+    saveBtn.dispatch("click");
+    await flushTurns(4);
+
+    expect(hoursInput.getAttribute("aria-invalid")).toBe("true");
+    expect(hoursInput.getAttribute("aria-describedby")).toBe(studiesErrId);
+    expect(feedback.textContent).toBe("Hours must be between 0 and 744.");
+    expect(feedback.getAttribute("role")).toBe("alert");
+
+    // Valid save clears error attributes and announces status politely
+    hoursInput.value = "30";
+    hoursInput.dispatch("input");
+    expect(hoursInput.getAttribute("aria-invalid")).toBeNull();
+    saveBtn.dispatch("click");
+    await flushTurns();
+
+    expect(feedback.textContent).toBe("Report saved.");
+    expect(feedback.getAttribute("role")).toBe("status");
+    expect(feedback.getAttribute("aria-live")).toBe("polite");
+    expect(feedback.classList.contains("hidden")).toBe(false);
+  });
 });

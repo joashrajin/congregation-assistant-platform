@@ -24,15 +24,6 @@ export interface AttendanceRecordLike {
   circuitVisit: boolean;
 }
 
-export interface MemorialRecordLike {
-  year: number;
-  eventDate: string;
-  inPersonAttendance: number | null;
-  onlineAttendance: number | null;
-  attendance: number | null;
-  partakers: number | null;
-}
-
 export interface AttendanceEventLike {
   eventType: string;
   label: string;

@@ -1,5 +1,7 @@
+import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
+import { parseMobileDateTimeMs } from "../../../lib/mobile-auth";
 import { applyMigrationBundle, previewMigrationBundle } from "../../../workspace-actions";
 
 export const access = "admin";
@@ -10,9 +12,62 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function WorkspaceImportPage(_props: PageProps) {
+interface StagedPreviewSummary {
+  previewUid: string;
+  congregationName: string;
+  exportedAt: string;
+  expiresInMinutes: number;
+}
+
+export default async function WorkspaceImportPage({ db, user }: PageProps) {
   const previewState = useFormState(previewMigrationBundle);
   const applyState = useFormState(applyMigrationBundle);
+
+  let stagedPreview: StagedPreviewSummary | null = null;
+  if (user) {
+    const nowMs = Date.now();
+    const recentPreviews = await db.migration_previews.list({
+      where: { createdByUserId: user.id },
+      orderBy: { createdAt: "desc" },
+      limit: 10,
+      columns: {
+        previewUid: true,
+        congregationName: true,
+        exportedAt: true,
+        expiresAt: true,
+        consumedAt: true,
+      },
+    });
+    const preferredUid = previewState.result ? previewState.result.previewUid : "";
+    let matchedPreferred: StagedPreviewSummary | null = null;
+    let latestActive: StagedPreviewSummary | null = null;
+
+    for (let i = 0; i < recentPreviews.length; i += 1) {
+      const row = recentPreviews[i];
+      if (!row) continue;
+      if (typeof row.consumedAt === "string" && row.consumedAt !== "") continue;
+      const expiresMs = parseMobileDateTimeMs(row.expiresAt);
+      if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) continue;
+      const remainingMin = Math.max(1, Math.ceil((expiresMs - nowMs) / 60000));
+      const summary: StagedPreviewSummary = {
+        previewUid: row.previewUid,
+        congregationName: row.congregationName,
+        exportedAt: row.exportedAt.length >= 10 ? row.exportedAt.slice(0, 10) : row.exportedAt,
+        expiresInMinutes: remainingMin,
+      };
+      if (preferredUid !== "" && row.previewUid === preferredUid) {
+        matchedPreferred = summary;
+        break;
+      }
+      if (!latestActive) {
+        latestActive = summary;
+      }
+    }
+
+    stagedPreview = matchedPreferred ?? latestActive;
+  }
+
+  const overrideBundleValue = applyState.values.bundleJson ?? "";
 
   return (
     <>
@@ -55,11 +110,11 @@ export default function WorkspaceImportPage(_props: PageProps) {
       )}
 
       {previewState.result && (
-        <section className="card card-highlight" role="status">
-          <h3>Dry-run preview: {previewState.result.congregationName}</h3>
-          <p className="eyebrow-note">
-            Exported {previewState.result.exportedAt}. No database changes were made.
-          </p>
+        <StatusResultCard
+          headingId="import-preview-result-heading"
+          title={`Dry-run preview: ${previewState.result.congregationName}`}
+          statusSummary={`Dry-run preview ready for ${previewState.result.congregationName}. Exported ${previewState.result.exportedAt}. No database changes were made.`}
+        >
           <div className="stat-grid">
             <div className="stat-card">
               <span className="stat-label">People</span>
@@ -105,7 +160,7 @@ export default function WorkspaceImportPage(_props: PageProps) {
           )}
           {previewState.result.deferredModules.length > 0 && (
             <div className="section">
-              <h4>Legacy modules not yet imported on this platform</h4>
+              <h3>Legacy modules not yet imported on this platform</h3>
               <ul>
                 {previewState.result.deferredModules.map((item) => (
                   <li key={item.module}>
@@ -128,7 +183,7 @@ export default function WorkspaceImportPage(_props: PageProps) {
               {previewState.result.extendedCounts.groupVisits}).
             </p>
           )}
-        </section>
+        </StatusResultCard>
       )}
 
       {applyState.error && (
@@ -186,10 +241,16 @@ export default function WorkspaceImportPage(_props: PageProps) {
       )}
 
       <section className="section">
-        <h2>1. Preview encrypted backup (dry run)</h2>
-        <form className="card" action={previewMigrationBundle}>
+        <h2 id="preview-backup-heading">1. Preview encrypted backup (dry run)</h2>
+        <form
+          className="card"
+          action={previewMigrationBundle}
+          aria-labelledby="preview-backup-heading"
+        >
           <div className="field">
-            <label htmlFor="previewBundleJson">Encrypted bundle JSON (.clm-migration.enc)</label>
+            <label htmlFor="previewBundleJson">
+              Preview encrypted bundle JSON (.clm-migration.enc)
+            </label>
             <textarea
               id="previewBundleJson"
               name="bundleJson"
@@ -200,7 +261,7 @@ export default function WorkspaceImportPage(_props: PageProps) {
             />
           </div>
           <div className="field">
-            <label htmlFor="previewTransferKey">One-time 32-byte transfer key</label>
+            <label htmlFor="previewTransferKey">Preview one-time 32-byte transfer key</label>
             <input
               id="previewTransferKey"
               name="transferKey"
@@ -221,21 +282,53 @@ export default function WorkspaceImportPage(_props: PageProps) {
       </section>
 
       <section className="section">
-        <h2>2. Apply migration import</h2>
-        <form className="card" action={applyMigrationBundle}>
+        <h2 id="apply-import-heading">2. Apply migration import</h2>
+        <form className="card" action={applyMigrationBundle} aria-labelledby="apply-import-heading">
+          {stagedPreview ? (
+            <>
+              <input type="hidden" name="previewUid" value={stagedPreview.previewUid} />
+              <div className="notice notice-info" role="status">
+                <p>
+                  Staged backup ready: {stagedPreview.congregationName} (exported{" "}
+                  {stagedPreview.exportedAt}, expires in {stagedPreview.expiresInMinutes} min)
+                </p>
+              </div>
+              <details
+                className="override-details"
+                open={overrideBundleValue !== "" ? true : undefined}
+              >
+                <summary>Replace with a different encrypted bundle JSON</summary>
+                <div className="field">
+                  <label htmlFor="applyBundleJson">
+                    Apply encrypted bundle JSON (.clm-migration.enc)
+                  </label>
+                  <textarea
+                    id="applyBundleJson"
+                    name="bundleJson"
+                    rows={6}
+                    spellCheck={false}
+                    defaultValue={overrideBundleValue}
+                  />
+                </div>
+              </details>
+            </>
+          ) : (
+            <div className="field">
+              <label htmlFor="applyBundleJson">
+                Apply encrypted bundle JSON (.clm-migration.enc)
+              </label>
+              <textarea
+                id="applyBundleJson"
+                name="bundleJson"
+                rows={6}
+                required
+                spellCheck={false}
+                defaultValue={overrideBundleValue}
+              />
+            </div>
+          )}
           <div className="field">
-            <label htmlFor="applyBundleJson">Encrypted bundle JSON (.clm-migration.enc)</label>
-            <textarea
-              id="applyBundleJson"
-              name="bundleJson"
-              rows={6}
-              required
-              spellCheck={false}
-              defaultValue={applyState.values.bundleJson ?? ""}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="applyTransferKey">One-time 32-byte transfer key</label>
+            <label htmlFor="applyTransferKey">Apply one-time 32-byte transfer key</label>
             <input
               id="applyTransferKey"
               name="transferKey"
