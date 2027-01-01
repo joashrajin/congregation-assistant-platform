@@ -21,17 +21,29 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (!canManageEmergency(device.mode, device.participantRoleKind)) {
     return mobileError(403, "forbidden", "Emergency records are restricted to authorized coordinators.");
   }
-  const rows = await db.system.emergency_families.list({ limit: 300 });
+  const rows = await db.system.emergency_families.list({
+    limit: 300,
+    columns: {
+      familyUid: true,
+      groupLabel: true,
+      householdName: true,
+      memberParticipantUidsJson: true,
+      recordUpdatedAt: true,
+    },
+  });
   return mobileJson(200, {
     canManageEmergency: true,
-    families: rows.map((f) => ({
-      id: f.familyUid,
-      groupLabel: f.groupLabel,
-      name: f.householdName,
-      memberCount: parseStringListJson(f.memberParticipantUidsJson).length,
-      hasRecord: Boolean(f.recordEncrypted && f.recordEncrypted.trim() !== ""),
-      recordUpdatedAt: f.recordUpdatedAt ?? null,
-    })),
+    families: rows.map((f) => {
+      const recordUpdatedAt = f.recordUpdatedAt;
+      return {
+        id: f.familyUid,
+        groupLabel: f.groupLabel,
+        name: f.householdName,
+        memberCount: parseStringListJson(f.memberParticipantUidsJson).length,
+        hasRecord: typeof recordUpdatedAt === "string" && recordUpdatedAt.trim() !== "",
+        recordUpdatedAt: recordUpdatedAt ?? null,
+      };
+    }),
   });
 }
 
