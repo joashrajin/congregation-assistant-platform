@@ -12,40 +12,22 @@ export interface FormFieldProps {
   max?: number;
   step?: string;
   maxLength?: number;
-  placeholder?: string;
-  required?: boolean;
-  autoComplete?: string;
   hint?: string;
   error?: string;
 }
 
-export function FormField({
-  scope,
-  name,
-  id,
-  label,
-  type,
-  defaultValue,
-  min,
-  max,
-  step,
-  maxLength,
-  placeholder,
-  required,
-  autoComplete,
-  hint,
-  error,
-}: FormFieldProps) {
+export function FormField(props: FormFieldProps) {
+  const { scope, name, label } = props;
+  const explicitId = props.id ?? "";
   let resolvedId = name;
-  const explicitId = id ?? "";
   if (explicitId !== "") {
     resolvedId = explicitId;
   } else if (scope !== undefined) {
     resolvedId = scopedFieldId(scope, name);
   }
-  const hintText = hint ?? "";
+  const hintText = props.hint ?? "";
   const hintId = hintText !== "" ? `hint-${resolvedId}` : undefined;
-  const a11y = bindFieldA11y(resolvedId, error, hintId);
+  const a11y = bindFieldA11y(resolvedId, props.error, hintId);
 
   return (
     <div className="field">
@@ -53,23 +35,20 @@ export function FormField({
       <input
         id={resolvedId}
         name={name}
-        type={type ?? "text"}
-        min={min}
-        max={max}
-        step={step}
-        maxLength={maxLength}
-        placeholder={placeholder}
-        required={required}
-        autoComplete={autoComplete}
-        defaultValue={defaultValue}
+        type={props.type ?? "text"}
+        min={props.min}
+        max={props.max}
+        step={props.step}
+        maxLength={props.maxLength}
+        defaultValue={props.defaultValue}
         aria-invalid={a11y.ariaInvalid}
         aria-describedby={a11y.ariaDescribedBy}
       />
-      {hintId !== undefined && (
+      {hintId !== undefined ? (
         <p className="field-hint" id={hintId}>
           {hintText}
         </p>
-      )}
+      ) : null}
       <FieldError fieldName={resolvedId} error={a11y.error} />
     </div>
   );
