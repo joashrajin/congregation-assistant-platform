@@ -42,6 +42,7 @@ export default async function PrintFieldServicePage({ db, user }: PageProps) {
         metaSummary={`${String(arrangements.length)} arrangement(s), ${String(visits.length)} group visit(s)`}
         csvFilename="field-service-and-visits.csv"
         rowKeyPrefix="fs"
+        rowHeaderColumnIndex={1}
         emptyMessage="No field service arrangements or group visits recorded yet."
       />
     </AppShell>

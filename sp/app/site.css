@@ -969,7 +969,8 @@ pre code {
 
 pre:focus-visible,
 .mono-box:focus-visible,
-.table-wrap:focus-visible {
+.table-wrap:focus-visible,
+.print-table-wrap:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -1098,9 +1099,14 @@ tbody tr:last-child td {
   vertical-align: top;
 }
 
-.print-table th {
+.print-table thead th {
   background: var(--surface-subtle);
   font-weight: 700;
+}
+
+.print-table tbody th[scope="row"] {
+  background: transparent;
+  font-weight: 600;
 }
 
 .print-meta {

@@ -88,6 +88,7 @@ export default async function PrintBranchReportPage({
         metaSummary={`Period: ${periodKey}`}
         csvFilename={`s1-branch-report-${periodKey}.csv`}
         rowKeyPrefix="s1"
+        rowHeaderColumnIndex={1}
         toolbarActions={
           <>
             <Link

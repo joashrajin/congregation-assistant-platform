@@ -42,6 +42,7 @@ export default async function PrintPublicTalksPage({ db, user }: PageProps) {
         metaSummary={`${String(talks.length)} home talk(s), ${String(awayTalks.length)} away talk(s)`}
         csvFilename="public-talk-programme.csv"
         rowKeyPrefix="talks"
+        rowHeaderColumnIndex={1}
         emptyMessage="No public talks or away talks scheduled yet."
       />
     </AppShell>

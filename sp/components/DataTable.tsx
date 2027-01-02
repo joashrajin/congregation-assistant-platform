@@ -11,13 +11,17 @@ export interface DataTableRow {
   cells: ReactNode[];
 }
 
+export type DataTableVariant = "default" | "print";
+
 export interface DataTableProps {
   id?: string;
   caption: string;
   captionHidden?: boolean;
   columns: DataTableColumn[];
   rows: DataTableRow[];
+  variant?: DataTableVariant;
   className?: string;
+  style?: Record<string, string | number | undefined>;
 }
 
 function slugifyId(raw: string): string {
@@ -34,7 +38,9 @@ export function DataTable({
   captionHidden = false,
   columns,
   rows,
+  variant = "default",
   className,
+  style,
 }: DataTableProps) {
   if (caption.trim() === "") {
     throw new Error("DataTable requires a non-empty caption.");
@@ -44,16 +50,19 @@ export function DataTable({
   }
 
   const captionId = `${slugifyId(id && id.trim() !== "" ? id : caption)}-caption`;
-  const wrapClass = className ? `table-wrap ${className}` : "table-wrap";
+  const baseWrapClass = variant === "print" ? "print-table-wrap" : "table-wrap";
+  const wrapClass = className ? `${baseWrapClass} ${className}` : baseWrapClass;
+  const tableClass = variant === "print" ? "print-table" : undefined;
 
   return (
     <div
       className={wrapClass}
+      style={style}
       tabIndex={0}
       role="region"
       aria-labelledby={captionId}
     >
-      <table>
+      <table className={tableClass}>
         <caption id={captionId} className={captionHidden ? "sr-only" : undefined}>
           {caption}
         </caption>
