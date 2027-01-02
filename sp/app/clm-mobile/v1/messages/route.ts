@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
-import { buildLocalGroups } from "../../../../lib/mobile-hall-duties";
+import { buildLocalGroups, type HallDutyGroup } from "../../../../lib/mobile-hall-duties";
 import {
   mobileError,
   mobileJson,
@@ -39,19 +39,29 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const device = auth.device!;
   const isBoard = request.query.get("board") === "1";
+  const isAdmin = device.mode === "admin";
 
-  const [allNotices, activeParticipants] = await Promise.all([
-    db.system.notices.list({ orderBy: { createdAt: "desc" }, limit: 150 }),
-    db.system.participants.list({
-      where: { active: true },
-      limit: 2500,
-      columns: { groupLabel: true },
+  let groups: HallDutyGroup[] = [];
+  const [allNotices, adminParticipants] = await Promise.all([
+    db.system.notices.list({
+      where: { turnedOffAt: { isNull: true } },
+      orderBy: { createdAt: "desc" },
+      limit: 150,
     }),
+    isBoard && isAdmin
+      ? db.system.participants.list({
+          where: { active: true },
+          limit: 2500,
+          columns: { groupLabel: true },
+        })
+      : Promise.resolve(null),
   ]);
 
-  const groups = buildLocalGroups(activeParticipants);
+  if (adminParticipants !== null) {
+    groups = buildLocalGroups(adminParticipants);
+  }
+
   const version = computeNoticeBoardVersion(allNotices);
-  const isAdmin = device.mode === "admin";
   const viewer = {
     roleKind: device.participantRoleKind,
     groupLabel: device.participantGroupLabel,
@@ -82,6 +92,25 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       canSend: isAdmin,
       version,
     });
+  }
+
+  if (!isAdmin) {
+    let needsGroups = false;
+    for (let i = 0; i < visible.length && i < NOTICE_MAX_MESSAGES; i += 1) {
+      const row = visible[i];
+      if (row && row.audienceType === "group") {
+        needsGroups = true;
+        break;
+      }
+    }
+    if (needsGroups) {
+      const activeParticipants = await db.system.participants.list({
+        where: { active: true },
+        limit: 2500,
+        columns: { groupLabel: true },
+      });
+      groups = buildLocalGroups(activeParticipants);
+    }
   }
 
   const messagesOut: unknown[] = [];
@@ -155,19 +184,19 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   }
   const audienceType = parseNoticeAudienceType(audienceRaw);
 
-  const activeParticipants = await db.system.participants.list({
-    where: { active: true },
-    limit: 2500,
-    columns: { groupLabel: true },
-  });
-  const groups = buildLocalGroups(activeParticipants);
-
+  let groups: HallDutyGroup[] = [];
   let audienceGroupLabel: string | null = null;
   if (audienceType === "group") {
     const gid = payload.audienceGroupId;
     if (typeof gid !== "number" || !Number.isInteger(gid) || gid < 1) {
       return mobileError(400, "invalid_request", "Choose a valid group for group notices.");
     }
+    const activeParticipants = await db.system.participants.list({
+      where: { active: true },
+      limit: 2500,
+      columns: { groupLabel: true },
+    });
+    groups = buildLocalGroups(activeParticipants);
     let foundLabel: string | null = null;
     for (let i = 0; i < groups.length; i += 1) {
       const g = groups[i];

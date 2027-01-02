@@ -10,6 +10,7 @@ import WorkspaceFieldServicePage from "../sp/app/workspace/field-service/page";
 import WorkspaceTerritoriesPage from "../sp/app/workspace/territories/page";
 import WorkspaceTalksPage from "../sp/app/workspace/talks/page";
 import WorkspaceHallPage from "../sp/app/workspace/hall/page";
+import WorkspaceNoticesPage from "../sp/app/workspace/notices/page";
 import PrintBranchReportPage from "../sp/app/workspace/prints/branch-report/page";
 
 type Row = Record<string, unknown> & { id: number };
@@ -30,6 +31,13 @@ function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
   if (!where) return true;
   for (const [key, condition] of Object.entries(where)) {
     if (condition === undefined) continue;
+    if (condition !== null && typeof condition === "object" && !Array.isArray(condition)) {
+      const ops = condition as Record<string, unknown>;
+      if ("isNull" in ops && ops.isNull === true) {
+        if (row[key] !== null && row[key] !== undefined) return false;
+        continue;
+      }
+    }
     if (row[key] !== condition) return false;
   }
   return true;
@@ -59,6 +67,8 @@ function createWaveTrackingDb(seed?: Partial<Record<string, Row[]>>) {
     branch_report_submissions: [],
     attendance_records: [],
     memorial_attendance: [],
+    notices: [],
+    special_events: [],
   };
 
   if (seed) {
@@ -328,5 +338,58 @@ describe("workspace open-status SQL filtering", () => {
     expect(rendered).toContain("treq_open_oldest_001");
     expect(rendered).toContain("Samuel Pending");
     expect(rendered).not.toContain("treq_closed_001");
+  });
+
+  it("WorkspaceNoticesPage filters notices by turnedOffAt isNull in SQL and shows active notices even with >60 newer turned-off notices", async () => {
+    const turnedOffNotices: Row[] = Array.from({ length: 65 }, (_, i) => ({
+      id: i + 2,
+      noticeUid: `notice_off_${String(i + 1).padStart(3, "0")}`,
+      title: `Turned Off Notice ${i + 1}`,
+      body: "Archived body",
+      category: "general",
+      isPinned: false,
+      isStanding: false,
+      audienceType: "all",
+      authorName: "Coordinator",
+      expiresAt: "2027-12-31 23:59:59",
+      turnedOffAt: "2026-06-20T00:00:00Z",
+      createdAt: `2026-06-${String(10 + Math.floor(i / 24)).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}:00:00Z`,
+    }));
+
+    const activeNotice: Row = {
+      id: 1,
+      noticeUid: "notice_active_oldest_001",
+      title: "Standing Hall Notice",
+      body: "Keep aisles clear.",
+      category: "general",
+      isPinned: false,
+      isStanding: true,
+      audienceType: "all",
+      authorName: "Coordinator",
+      expiresAt: "9999-12-31 23:59:59",
+      turnedOffAt: null,
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+
+    const mock = createWaveTrackingDb({
+      notices: [...turnedOffNotices, activeNotice],
+    });
+
+    const tree = await WorkspaceNoticesPage({ db: mock.db } as never);
+    const waves = mock.getWaves();
+    expect(waves).toHaveLength(1);
+    expect(waves[0]?.map((op) => op.table)).toEqual(["notices", "special_events"]);
+
+    const noticesQuery = mock.getAllOps().find((op) => op.table === "notices");
+    expect(noticesQuery?.opts).toEqual({
+      where: { turnedOffAt: { isNull: true } },
+      orderBy: { createdAt: "desc" },
+      limit: 60,
+    });
+
+    const rendered = collectJsxText(tree);
+    expect(rendered).toContain("Standing Hall Notice");
+    expect(rendered).toContain("Keep aisles clear.");
+    expect(rendered).not.toContain("Turned Off Notice 1");
   });
 });
