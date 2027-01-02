@@ -591,7 +591,7 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(gvGen.status).toBe(201);
     expect(db.tables.group_visits.length).toBe(2);
 
-    // Public talk draft hidden from publisher, hospitality offer works
+    // Public talk draft hidden from publisher (including hospitality), published hospitality offer works
     const talkRes = await postPublicTalk(
       signRequest({
         method: "POST",
@@ -605,11 +605,34 @@ describe("Cluster 1 mobile parity modules", () => {
     const talkId = parseBody(talkRes).id;
     expect(parseBody(await getPublicTalks(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...pub }) as never, ctx)).talks.length).toBe(0);
     expect(parseBody(await getPublicTalks(signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...coord }) as never, ctx)).talks.length).toBe(1);
-    const hospRes = await postHospitality(
+    const draftHospRes = await postHospitality(
       signRequest({
         method: "POST",
         routePath: `/clm-mobile/v1/public-talks/${talkId}/hospitality`,
         params: { id: talkId },
+        body: JSON.stringify({ action: "offer" }),
+        ...pub,
+      }) as never,
+      ctx,
+    );
+    expect(draftHospRes.status).toBe(404);
+
+    const publishedTalkRes = await postPublicTalk(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/public-talks",
+        body: JSON.stringify({ date: "2027-01-17", title: "Published Talk", speakerName: "Guest 2", isDraft: false }),
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(publishedTalkRes.status).toBe(201);
+    const publishedTalkId = parseBody(publishedTalkRes).id;
+    const hospRes = await postHospitality(
+      signRequest({
+        method: "POST",
+        routePath: `/clm-mobile/v1/public-talks/${publishedTalkId}/hospitality`,
+        params: { id: publishedTalkId },
         body: JSON.stringify({ action: "offer" }),
         ...pub,
       }) as never,
@@ -2126,6 +2149,220 @@ describe("Cluster 1 mobile parity modules", () => {
       code: "clm_proposal_outdated",
       message: "Target notice was modified after proposal was submitted.",
       data: { status: 409 },
+    });
+  });
+
+  it("enforces hospitality ownership, draft visibility, action validation, and manager-only group updates", async () => {
+    const { db, coord, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // Seed an additional participant (Alice Host, id=10) and talks covering each state
+    db.tables.participants.push({
+      id: 10,
+      participantUid: "part-alice",
+      displayName: "Alice Host",
+      roleKind: "publisher",
+      active: true,
+      privacyNoticeRevisionAck: 0,
+    });
+    db.tables.public_talks.push(
+      {
+        id: 501,
+        talkUid: "talk_unclaimed",
+        talkDate: "2027-02-07",
+        title: "Unclaimed Talk",
+        speakerName: "Speaker A",
+        speakerCongregation: "North",
+        hospitalityGroup: "Group 1",
+        hospitalityHostName: null,
+        hospitalityHostParticipantId: null,
+        isDraft: false,
+      },
+      {
+        id: 502,
+        talkUid: "talk_claimed_by_alice",
+        talkDate: "2027-02-14",
+        title: "Alice Claimed Talk",
+        speakerName: "Speaker B",
+        speakerCongregation: "South",
+        hospitalityGroup: "Group 1",
+        hospitalityHostName: "Alice Host",
+        hospitalityHostParticipantId: 10,
+        isDraft: false,
+      },
+      {
+        id: 503,
+        talkUid: "talk_custom_host",
+        talkDate: "2027-02-21",
+        title: "Coordinator Custom Host Talk",
+        speakerName: "Speaker C",
+        speakerCongregation: "East",
+        hospitalityGroup: "Group 2",
+        hospitalityHostName: "External Family",
+        hospitalityHostParticipantId: null,
+        isDraft: false,
+      },
+      {
+        id: 504,
+        talkUid: "talk_draft",
+        talkDate: "2027-02-28",
+        title: "Draft Talk",
+        speakerName: "Speaker D",
+        speakerCongregation: "West",
+        hospitalityGroup: "Group 3",
+        hospitalityHostName: null,
+        hospitalityHostParticipantId: null,
+        isDraft: true,
+      },
+    );
+
+    const callHospitality = (
+      talkUid: string,
+      actor: typeof pub,
+      body: Record<string, unknown>,
+    ) =>
+      postHospitality(
+        signRequest({
+          method: "POST",
+          routePath: `/clm-mobile/v1/public-talks/${talkUid}/hospitality`,
+          params: { id: talkUid },
+          body: JSON.stringify(body),
+          ...actor,
+        }) as never,
+        ctx,
+      );
+
+    // 1. Non-manager "offer" on an unclaimed published talk succeeds without altering hospitalityGroup
+    const claimRes = await callHospitality("talk_unclaimed", pub, {
+      action: "offer",
+      groupLabel: "Hijacked Group",
+      hostName: "Spoofed Name",
+    });
+    expect(claimRes.status).toBe(200);
+    expect(parseBody(claimRes)).toEqual({
+      id: "talk_unclaimed",
+      hospitalityGroup: "Group 1",
+      hospitalityHostName: "Sam Publisher",
+    });
+    const claimedRow = db.tables.public_talks.find((t) => t.talkUid === "talk_unclaimed")!;
+    expect(claimedRow.hospitalityHostParticipantId).toBe(2);
+    expect(claimedRow.hospitalityHostName).toBe("Sam Publisher");
+    expect(claimedRow.hospitalityGroup).toBe("Group 1");
+
+    // 2. Current host can idempotently re-submit "offer" without modifying hospitalityGroup
+    const reofferRes = await callHospitality("talk_unclaimed", pub, {
+      action: "offer",
+      groupLabel: "Another Group",
+    });
+    expect(reofferRes.status).toBe(200);
+    expect(parseBody(reofferRes)).toEqual({
+      id: "talk_unclaimed",
+      hospitalityGroup: "Group 1",
+      hospitalityHostName: "Sam Publisher",
+    });
+    expect(claimedRow.hospitalityGroup).toBe("Group 1");
+
+    // Current host can release their own hospitality claim
+    const selfReleaseRes = await callHospitality("talk_unclaimed", pub, { action: "release" });
+    expect(selfReleaseRes.status).toBe(200);
+    expect(parseBody(selfReleaseRes)).toEqual({
+      id: "talk_unclaimed",
+      hospitalityHostName: null,
+    });
+
+    // 3. Non-manager cannot release or overwrite another participant's claimed hospitality
+    const directReleaseRes = await callHospitality("talk_claimed_by_alice", pub, {
+      action: "release",
+    });
+    expect(directReleaseRes.status).toBe(403);
+    expect(parseBody(directReleaseRes).code).toBe("clm_forbidden");
+
+    const takeoverRes = await callHospitality("talk_claimed_by_alice", pub, {
+      action: "offer",
+      groupLabel: "Group B",
+    });
+    expect(takeoverRes.status).toBe(409);
+    expect(parseBody(takeoverRes).code).toBe("clm_conflict");
+
+    const aliceRow = db.tables.public_talks.find((t) => t.talkUid === "talk_claimed_by_alice")!;
+    expect(aliceRow.hospitalityHostParticipantId).toBe(10);
+    expect(aliceRow.hospitalityHostName).toBe("Alice Host");
+    expect(aliceRow.hospitalityGroup).toBe("Group 1");
+
+    // Follow-up release by non-manager still fails with 403
+    const followupReleaseRes = await callHospitality("talk_claimed_by_alice", pub, {
+      action: "release",
+    });
+    expect(followupReleaseRes.status).toBe(403);
+
+    // 4. Non-manager cannot overwrite coordinator-assigned custom hostName without participantId
+    const customTakeoverRes = await callHospitality("talk_custom_host", pub, {
+      action: "offer",
+      groupLabel: "Group X",
+    });
+    expect(customTakeoverRes.status).toBe(409);
+    expect(parseBody(customTakeoverRes).code).toBe("clm_conflict");
+    const customRow = db.tables.public_talks.find((t) => t.talkUid === "talk_custom_host")!;
+    expect(customRow.hospitalityHostName).toBe("External Family");
+    expect(customRow.hospitalityHostParticipantId).toBeNull();
+    expect(customRow.hospitalityGroup).toBe("Group 2");
+
+    // 5. Non-manager cannot mutate draft talks (returns 404 matching GET visibility)
+    const draftOfferRes = await callHospitality("talk_draft", pub, { action: "offer" });
+    expect(draftOfferRes.status).toBe(404);
+    expect(parseBody(draftOfferRes).code).toBe("clm_not_found");
+    const draftReleaseRes = await callHospitality("talk_draft", pub, { action: "release" });
+    expect(draftReleaseRes.status).toBe(404);
+    const draftRow = db.tables.public_talks.find((t) => t.talkUid === "talk_draft")!;
+    expect(draftRow.hospitalityHostName).toBeNull();
+
+    // 6. Unknown or non-string action values are rejected with 400
+    for (const invalidAction of ["steal", "", 123]) {
+      const badActionRes = await callHospitality("talk_unclaimed", pub, {
+        action: invalidAction,
+      });
+      expect(badActionRes.status).toBe(400);
+      expect(parseBody(badActionRes).code).toBe("clm_invalid_request");
+    }
+
+    // 7. Manager can override host and group on claimed talks, manage draft talks, and release any claim
+    const coordOverrideRes = await callHospitality("talk_claimed_by_alice", coord, {
+      action: "offer",
+      hostName: "Coordinator Assigned Host",
+      groupLabel: "Group 4",
+    });
+    expect(coordOverrideRes.status).toBe(200);
+    expect(parseBody(coordOverrideRes)).toEqual({
+      id: "talk_claimed_by_alice",
+      hospitalityGroup: "Group 4",
+      hospitalityHostName: "Coordinator Assigned Host",
+    });
+    const aliceRowAfterCoord = db.tables.public_talks.find(
+      (t) => t.talkUid === "talk_claimed_by_alice",
+    )!;
+    expect(aliceRowAfterCoord.hospitalityHostParticipantId).toBeUndefined();
+    expect(aliceRowAfterCoord.hospitalityHostName).toBe("Coordinator Assigned Host");
+    expect(aliceRowAfterCoord.hospitalityGroup).toBe("Group 4");
+
+    const coordDraftRes = await callHospitality("talk_draft", coord, {
+      action: "offer",
+      hostName: "Draft Host",
+      groupLabel: "Group Draft",
+    });
+    expect(coordDraftRes.status).toBe(200);
+    expect(parseBody(coordDraftRes)).toEqual({
+      id: "talk_draft",
+      hospitalityGroup: "Group Draft",
+      hospitalityHostName: "Draft Host",
+    });
+
+    const coordReleaseRes = await callHospitality("talk_claimed_by_alice", coord, {
+      action: "release",
+    });
+    expect(coordReleaseRes.status).toBe(200);
+    expect(parseBody(coordReleaseRes)).toEqual({
+      id: "talk_claimed_by_alice",
+      hospitalityHostName: null,
     });
   });
 });
