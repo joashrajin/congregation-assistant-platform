@@ -497,6 +497,7 @@ async function loadTerritoriesPageFn(): Promise<
     "__h",
     "__Fragment",
     "AppShell",
+    "CardHeader",
     "useFormState",
     "WorkspaceSubnav",
     "decideWorkspaceTerritoryRequest",
@@ -509,6 +510,29 @@ async function loadTerritoriesPageFn(): Promise<
     h,
     FRAGMENT,
     (props: Record<string, unknown>) => h(FRAGMENT, null, props.children),
+    (props: Record<string, unknown>) =>
+      h(
+        "div",
+        { className: "card-header" },
+        h(
+          "div",
+          { className: "card-header-main" },
+          h(
+            "div",
+            { className: "card-header-title-row" },
+            h(
+              props.headingLevel === 2 ? "h2" : props.headingLevel === 4 ? "h4" : "h3",
+              null,
+              props.title,
+            ),
+            props.badges ? h("div", { className: "card-header-badges" }, props.badges) : null,
+          ),
+          props.subtitle
+            ? h("p", { className: "eyebrow-note card-header-subtitle" }, props.subtitle)
+            : null,
+        ),
+        props.actions ? h("div", { className: "card-header-actions" }, props.actions) : null,
+      ),
     (action: unknown) =>
       territoryFormStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
     (props: Record<string, unknown>) =>

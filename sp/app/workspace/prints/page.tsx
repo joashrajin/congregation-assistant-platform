@@ -58,9 +58,9 @@ export default function WorkspacePrintsIndexPage({ user }: PageProps) {
       <div className="spec-grid">
         {PRINT_SHEETS.map((sheet) => (
           <article className="spec-item" key={sheet.href}>
-            <h3>
+            <h2>
               <Link href={sheet.href}>{sheet.title}</Link>
-            </h3>
+            </h2>
             <p>{sheet.description}</p>
           </article>
         ))}

@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
@@ -389,17 +390,18 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
         ) : (
           <div className="card-list">
             {activePeers.map((peer) => (
-              <div key={peer.id} className="card">
-                <div className="card-header">
-                  <div>
-                    <strong>{peer.displayName}</strong> <code>{peer.peerId}</code>
-                    <p className="eyebrow-note">
-                      {peer.role} · {peer.platform} · {peer.hallName}
-                      {peer.lastSyncAt ? ` · synced ${peer.lastSyncAt}` : ""}
-                    </p>
-                  </div>
-                  <span className="status-pill status-ok">Active</span>
-                </div>
+              <article key={peer.id} className="card">
+                <CardHeader
+                  title={peer.displayName}
+                  headingLevel={3}
+                  badges={
+                    <>
+                      <code>{peer.peerId}</code>
+                      <span className="status-pill status-ok">Active</span>
+                    </>
+                  }
+                  subtitle={`${peer.role} · ${peer.platform} · ${peer.hallName}${peer.lastSyncAt ? ` · synced ${peer.lastSyncAt}` : ""}`}
+                />
                 {peer.role === "host" && (
                   <form action={syncHallBridgeNow} className="form-stack">
                     <input type="hidden" name="hostPeerId" value={peer.peerId} />
@@ -414,7 +416,7 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                     Disconnect
                   </button>
                 </form>
-              </div>
+              </article>
             ))}
           </div>
         )}
@@ -430,18 +432,17 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
         ) : (
           <div className="card-list">
             {duties.map((duty) => (
-              <div key={duty.id} className="card">
-                <div className="card-header">
-                  <div>
-                    <strong>
-                      {duty.weekStart} · {duty.duty}
-                    </strong>
-                    <p className="eyebrow-note">
+              <article key={duty.id} className="card">
+                <CardHeader
+                  title={`${duty.weekStart} · ${duty.duty}`}
+                  headingLevel={3}
+                  subtitle={
+                    <>
                       Holder: <code>{duty.holderPeerId}</code> · v{duty.rowVersion}
                       {duty.localGroupLabel ? ` · Local: ${duty.localGroupLabel}` : ""}
-                    </p>
-                  </div>
-                </div>
+                    </>
+                  }
+                />
                 <form action={assignHallDutyLocalGroup} className="form-stack">
                   <input type="hidden" name="dutyKey" value={duty.dutyKey} />
                   <input type="hidden" name="hallUid" value={duty.hallUid} />
@@ -458,7 +459,7 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                     Save local group
                   </button>
                 </form>
-              </div>
+              </article>
             ))}
           </div>
         )}
@@ -471,18 +472,21 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
         ) : (
           <div className="card-list">
             {cards.map((card) => (
-              <div key={card.id} className="card">
-                <div className="card-header">
-                  <div>
-                    <strong>
-                      {card.code} — {card.title}
-                    </strong>
-                    <p className="eyebrow-note">
+              <article key={card.id} className="card">
+                <CardHeader
+                  title={`${card.code} — ${card.title}`}
+                  headingLevel={3}
+                  badges={
+                    card.isHighRisk ? (
+                      <span className="status-pill status-warn">High risk</span>
+                    ) : undefined
+                  }
+                  subtitle={
+                    <>
                       Default holder: <code>{card.defaultHolderPeerId}</code> · v{card.rowVersion}
-                    </p>
-                  </div>
-                  {card.isHighRisk && <span className="status-pill status-warn">High risk</span>}
-                </div>
+                    </>
+                  }
+                />
                 <form action={reassignHallBridgeHolder} className="form-stack">
                   <input type="hidden" name="resourceKind" value="card" />
                   <input type="hidden" name="bridgeId" value={card.bridgeCardId} />
@@ -499,7 +503,7 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                     Reassign default holder
                   </button>
                 </form>
-              </div>
+              </article>
             ))}
           </div>
         )}
@@ -512,20 +516,19 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
         ) : (
           <div className="card-list">
             {assignments.map((item) => (
-              <div key={item.id} className="card">
-                <div className="card-header">
-                  <div>
-                    <strong>
-                      {item.code} · {item.scheduledMonth}
-                    </strong>
-                    <p className="eyebrow-note">
+              <article key={item.id} className="card">
+                <CardHeader
+                  title={`${item.code} · ${item.scheduledMonth}`}
+                  headingLevel={3}
+                  badges={<span className="status-pill status-ok">{item.status}</span>}
+                  subtitle={
+                    <>
                       Holder: <code>{item.holderPeerId}</code>
                       {item.previousHolderPeerId ? ` (was ${item.previousHolderPeerId})` : ""} · v
                       {item.rowVersion}
-                    </p>
-                  </div>
-                  <span className="status-pill status-ok">{item.status}</span>
-                </div>
+                    </>
+                  }
+                />
                 <form action={reassignHallBridgeHolder} className="form-stack">
                   <input type="hidden" name="resourceKind" value="assignment" />
                   <input type="hidden" name="bridgeId" value={item.bridgeAssignmentId} />
@@ -542,7 +545,7 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                     Reassign occurrence
                   </button>
                 </form>
-              </div>
+              </article>
             ))}
           </div>
         )}

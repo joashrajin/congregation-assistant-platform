@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -157,31 +158,25 @@ export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
               );
               const isFull = booked.length >= shift.capacity;
               return (
-                <div key={shift.shiftUid} className="card">
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: "0.75rem",
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div>
-                      <strong>{shift.locationLabel}</strong>{" "}
+                <article key={shift.shiftUid} className="card">
+                  <CardHeader
+                    title={shift.locationLabel}
+                    headingLevel={3}
+                    badges={
                       <span className={isFull ? "status-pill status-ok" : "status-pill"}>
                         {booked.length}/{shift.capacity} booked
                       </span>
-                      <p className="eyebrow-note">
-                        {shift.shiftDate} · {shift.startTime}–{shift.endTime}
-                      </p>
-                    </div>
-                    <form action={deleteWitnessingShift}>
-                      <input type="hidden" name="shiftUid" value={shift.shiftUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Delete shift
-                      </button>
-                    </form>
-                  </div>
+                    }
+                    subtitle={`${shift.shiftDate} · ${shift.startTime}–${shift.endTime}`}
+                    actions={
+                      <form action={deleteWitnessingShift}>
+                        <input type="hidden" name="shiftUid" value={shift.shiftUid} />
+                        <button type="submit" className="btn btn-secondary">
+                          Delete shift
+                        </button>
+                      </form>
+                    }
+                  />
 
                   {booked.length > 0 && (
                     <div style={{ marginTop: "0.75rem" }}>
@@ -217,7 +212,7 @@ export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
                       })}
                     </div>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>

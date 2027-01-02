@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -298,33 +299,31 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
               }
 
               return (
-                <div key={call.callUid} className="card">
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: "0.75rem",
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div>
-                      <strong>{call.scheduledDate}</strong>{" "}
-                      <span className="status-pill">{call.status}</span>
-                      {call.groupLabel && (
-                        <span className="eyebrow-note" style={{ marginLeft: "0.5rem" }}>
-                          {call.groupLabel}
-                        </span>
-                      )}
-                      {visitedName !== null && <p>Visit to {visitedName}</p>}
-                      {eldersLabel !== "" && <p className="eyebrow-note">{eldersLabel}</p>}
-                    </div>
-                    <form action={deleteShepherdingCall}>
-                      <input type="hidden" name="callUid" value={call.callUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Delete
-                      </button>
-                    </form>
-                  </div>
+                <article key={call.callUid} className="card">
+                  <CardHeader
+                    title={call.scheduledDate}
+                    headingLevel={3}
+                    badges={
+                      <>
+                        <span className="status-pill">{call.status}</span>
+                        {call.groupLabel ? (
+                          <span className="eyebrow-note">{call.groupLabel}</span>
+                        ) : null}
+                      </>
+                    }
+                    subtitle={eldersLabel !== "" ? eldersLabel : undefined}
+                    actions={
+                      <form action={deleteShepherdingCall}>
+                        <input type="hidden" name="callUid" value={call.callUid} />
+                        <button type="submit" className="btn btn-secondary">
+                          Delete
+                        </button>
+                      </form>
+                    }
+                  />
+                  {visitedName !== null && (
+                    <p style={{ marginTop: "0.35rem" }}>Visit to {visitedName}</p>
+                  )}
                   {visitedName === null && (
                     <p className="eyebrow-note" style={{ marginTop: "0.35rem" }}>
                       Nobody on record as visited. Only the Coordinator sees this call in the app.
@@ -343,7 +342,7 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
                   {!notesLocked && notesDisplay !== "" && (
                     <p style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>{notesDisplay}</p>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
@@ -357,41 +356,33 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
         ) : (
           <div className="card-stack">
             {openRequests.map((req) => (
-              <div key={req.requestUid} className="card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: "0.75rem",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div>
-                    <strong>Request {req.requestUid}</strong>{" "}
-                    <span className="status-pill">open</span>
-                    <p className="eyebrow-note">
-                      Requested by {req.requestedByName} · Family ID {req.familyUid}
-                    </p>
-                    {req.reason !== "" && <p style={{ marginTop: "0.35rem" }}>{req.reason}</p>}
-                  </div>
-                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-                    <form action={resolveEmergencyDeletionRequest}>
-                      <input type="hidden" name="requestUid" value={req.requestUid} />
-                      <input type="hidden" name="decision" value="approve" />
-                      <button type="submit" className="btn">
-                        Approve &amp; purge
-                      </button>
-                    </form>
-                    <form action={resolveEmergencyDeletionRequest}>
-                      <input type="hidden" name="requestUid" value={req.requestUid} />
-                      <input type="hidden" name="decision" value="decline" />
-                      <button type="submit" className="btn btn-secondary">
-                        Decline (keep)
-                      </button>
-                    </form>
-                  </div>
-                </div>
-              </div>
+              <article key={req.requestUid} className="card">
+                <CardHeader
+                  title={`Request ${req.requestUid}`}
+                  headingLevel={3}
+                  badges={<span className="status-pill">open</span>}
+                  subtitle={`Requested by ${req.requestedByName} · Family ID ${req.familyUid}`}
+                  actions={
+                    <>
+                      <form action={resolveEmergencyDeletionRequest}>
+                        <input type="hidden" name="requestUid" value={req.requestUid} />
+                        <input type="hidden" name="decision" value="approve" />
+                        <button type="submit" className="btn">
+                          Approve &amp; purge
+                        </button>
+                      </form>
+                      <form action={resolveEmergencyDeletionRequest}>
+                        <input type="hidden" name="requestUid" value={req.requestUid} />
+                        <input type="hidden" name="decision" value="decline" />
+                        <button type="submit" className="btn btn-secondary">
+                          Decline (keep)
+                        </button>
+                      </form>
+                    </>
+                  }
+                />
+                {req.reason !== "" && <p style={{ marginTop: "0.35rem" }}>{req.reason}</p>}
+              </article>
             ))}
           </div>
         )}
