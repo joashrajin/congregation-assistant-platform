@@ -181,7 +181,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       creditHours: rep ? tenthsToHours(rep.creditHoursTenths) : null,
       pioneerAux: rep ? rep.auxiliaryPioneer : false,
       remarks:
-        rep && (!isLeader || rep.submittedBy === "self") ? rep.remarks : null,
+        rep && (!isLeader || (!rep.locked && rep.submittedBy === "self")) ? rep.remarks : null,
       submittedBy: rep ? rep.submittedBy : null,
       createdAt: rep ? rep.createdAt : null,
       updatedAt: rep ? rep.updatedAt : null,

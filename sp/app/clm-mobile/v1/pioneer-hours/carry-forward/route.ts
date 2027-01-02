@@ -5,7 +5,7 @@ import {
   parseJsonObject,
   requireMobileAuth,
 } from "../../../../../lib/mobile-http";
-import { buildReportKey } from "../../../../../lib/mobile-field-service";
+import { buildReportKey, isOpenReportMonth } from "../../../../../lib/mobile-field-service";
 import { computePioneerTotals, monthDateBounds } from "../../../../../lib/mobile-pioneers";
 
 export const access = "anyone";
@@ -26,6 +26,14 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   const separateCredit = body.separateCredit === true;
   if (year < 2020 || year > 2100 || month < 1 || month > 12) {
     return mobileError(400, "invalid_request", "Valid year and month are required.");
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  if (!isOpenReportMonth(year, month, today)) {
+    return mobileError(
+      409,
+      "report_month_closed",
+      "Only last month and the current month can be submitted from the app.",
+    );
   }
   const bounds = monthDateBounds(year, month);
   const device = auth.device!;
@@ -48,6 +56,13 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     limit: 1,
   });
   const existing = existingRows[0];
+  if (existing && (existing.locked || existing.submittedBy === "congregation")) {
+    return mobileError(
+      409,
+      "report_locked",
+      "This report has already been recorded by the congregation.",
+    );
+  }
   const nowIso = new Date().toISOString();
   if (existing) {
     await db.system.service_reports.update(existing.id, {
@@ -74,6 +89,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       submittedBy: "self",
       submittedByParticipantId: device.participantRowId,
       locked: false,
+      createdAt: nowIso,
       updatedAt: nowIso,
     });
   }
