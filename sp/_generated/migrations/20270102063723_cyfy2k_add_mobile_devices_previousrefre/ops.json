@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "20270102063723_cyfy2k_add_mobile_devices_previousrefre",
+  "ops": [
+    {
+      "op": "addColumn",
+      "table": "mobile_devices",
+      "column": "previousRefreshTokenHash",
+      "def": {
+        "type": "text",
+        "notNull": false,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": false,
+        "max": 128.0,
+        "enum": null,
+        "default": null,
+        "references": null
+      }
+    }
+  ]
+}

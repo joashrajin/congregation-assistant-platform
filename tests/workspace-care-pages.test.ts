@@ -130,6 +130,7 @@ interface CareActionsModule {
   cancelWitnessingBooking: ActionFn;
   createShepherdingCall: ActionFn;
   deleteShepherdingCall: ActionFn;
+  setShepherdingCallPerson: ActionFn;
   resolveEmergencyDeletionRequest: ActionFn;
   decideNoticeProposal: ActionFn;
   markAssignmentNoticeHandled: ActionFn;
@@ -186,6 +187,10 @@ class MockTable {
           if ("in" in ops && Array.isArray(ops.in)) {
             const allowed = ops.in;
             items = items.filter((r) => allowed.includes(r[k]));
+            continue;
+          }
+          if (ops.isNull === true) {
+            items = items.filter((r) => r[k] === null || r[k] === undefined);
             continue;
           }
         }
@@ -306,6 +311,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     "cancelWitnessingBooking",
     "createShepherdingCall",
     "deleteShepherdingCall",
+    "setShepherdingCallPerson",
     "resolveEmergencyDeletionRequest",
     "decideNoticeProposal",
     "markAssignmentNoticeHandled",
@@ -340,6 +346,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     careActions.cancelWitnessingBooking,
     careActions.createShepherdingCall,
     careActions.deleteShepherdingCall,
+    careActions.setShepherdingCallPerson,
     careActions.resolveEmergencyDeletionRequest,
     careActions.decideNoticeProposal,
     careActions.markAssignmentNoticeHandled,
@@ -792,6 +799,60 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     expect(html).not.toContain("Top secret pastoral note");
     expect(html).not.toContain(ciphertext);
     expect(html).toContain('href="/workspace"');
+  });
+
+  it("records who a shepherding call visits, lists calls that have nobody yet, and allows a correction", async () => {
+    setValidKeys();
+    const db = makeDb({
+      participants: new MockTable([
+        { id: 5, participantUid: "part_five", displayName: "Publisher Five", active: true },
+        { id: 6, participantUid: "part_six", displayName: "Publisher Six", active: true },
+      ]),
+    });
+    await expect(
+      actions.createShepherdingCall(
+        { db, user: ADMIN_USER },
+        { scheduledDate: "2027-01-21", participantUid: "part_gone" },
+      ),
+    ).rejects.toThrow(/not found/);
+    await actions.createShepherdingCall(
+      { db, user: ADMIN_USER },
+      { scheduledDate: "2027-01-21", participantUid: "part_five" },
+    );
+    const old = (await actions.createShepherdingCall(
+      { db, user: ADMIN_USER },
+      { scheduledDate: "2027-01-22" },
+    )) as { callUid: string };
+    expect(db.system.shepherding_calls.rows.map((r) => r.participantId)).toEqual([5, null]);
+
+    const CarePage = await loadPageFn("sp/app/workspace/care/page.tsx");
+    const before = renderToHtml(await CarePage({ db }));
+    expect(before).toContain("Visit to Publisher Five");
+    expect(before).toContain("Person visited (1 not recorded)");
+    expect(before.split("Nobody on record as visited.")).toHaveLength(2);
+    // One form for all calls, not a list of every publisher in each call.
+    expect(before.match(/name="participantUid"/g)).toHaveLength(2);
+
+    await actions.setShepherdingCallPerson(
+      { db, user: ADMIN_USER },
+      { callUid: old.callUid, participantUid: "part_five" },
+    );
+    expect(db.system.shepherding_calls.rows[1]!.participantId).toBe(5);
+    const after = renderToHtml(await CarePage({ db }));
+    expect(after).not.toContain("Nobody on record as visited.");
+    expect(after).toContain("Person visited (0 not recorded)");
+
+    // A wrong person can be corrected.
+    expect(after).toContain(`value="${old.callUid}"`);
+    await actions.setShepherdingCallPerson(
+      { db, user: ADMIN_USER },
+      { callUid: old.callUid, participantUid: "part_six" },
+    );
+    expect(db.system.shepherding_calls.rows[1]!.participantId).toBe(6);
+
+    const audit = JSON.stringify(db.system.audit_events.rows);
+    expect(audit).not.toContain("Publisher Five");
+    expect(audit).not.toContain("part_five");
   });
 
   it("renders /workspace/witnessing and /workspace/requests with back link to /workspace", async () => {

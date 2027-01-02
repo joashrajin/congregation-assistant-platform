@@ -153,6 +153,9 @@ export const mobile_devices = table(
     accessExpiresAt: f.timestamp(),
     refreshTokenHash: f.text().min(32).max(128),
     refreshExpiresAt: f.timestamp(),
+    // The refresh token the last renewal was made with. It may renew again until
+    // the phone first uses the new login, so a lost answer never signs it out.
+    previousRefreshTokenHash: f.text().max(128).optional(),
     inboxVersionTokenHash: f.text().min(32).max(128),
     revokedAt: f.timestamp().optional(),
     lastSeenAt: f.timestamp().optional(),
