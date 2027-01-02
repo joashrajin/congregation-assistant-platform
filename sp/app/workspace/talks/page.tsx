@@ -1,3 +1,4 @@
+import { ActionNotice } from "../../../components/ActionNotice";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -46,21 +47,29 @@ export default async function WorkspaceTalksPage({ db, user }: PageProps) {
 
       <WorkspaceSubnav active="talks" />
 
-      {errorMessage && (
-        <div className="notice notice-error" role="alert">
-          <p>{errorMessage}</p>
-        </div>
-      )}
+      {errorMessage && <ActionNotice variant="error" message={errorMessage} />}
 
       {createTalkState.result && (
-        <div className="notice notice-ok" role="status">
-          <p>Public talk added.</p>
-        </div>
+        <ActionNotice variant="ok" message="Public talk added." />
+      )}
+      {toggleDraftState.result && (
+        <ActionNotice
+          variant="ok"
+          message={
+            toggleDraftState.result.isDraft
+              ? "Public talk set to draft."
+              : "Public talk published."
+          }
+        />
+      )}
+      {deleteTalkState.result && (
+        <ActionNotice variant="ok" message="Public talk deleted." />
       )}
       {createAwayState.result && (
-        <div className="notice notice-ok" role="status">
-          <p>Away talk added.</p>
-        </div>
+        <ActionNotice variant="ok" message="Away talk added." />
+      )}
+      {deleteAwayState.result && (
+        <ActionNotice variant="ok" message="Away talk deleted." />
       )}
 
       <section className="section">

@@ -1,3 +1,4 @@
+import { ActionNotice } from "../../../components/ActionNotice";
 import { AppShell } from "../../../components/AppShell";
 import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -137,6 +138,27 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
     hallName?: string;
     hostPeerId?: string;
   } | null;
+  const revokeResult = revokeState.result as {
+    peerId?: string;
+  } | null;
+  const dutyResult = dutyState.result as {
+    dutyKey?: string;
+    localGroupLabel?: string | null;
+  } | null;
+  const reassignResult = reassignState.result as {
+    resourceKind?: string;
+    holderPeerId?: string;
+  } | null;
+  const errorMessage =
+    pairingState.error?.message ??
+    joinState.error?.message ??
+    syncState.error?.message ??
+    rotaState.error?.message ??
+    rotaCreateState.error?.message ??
+    rotaDisableState.error?.message ??
+    revokeState.error?.message ??
+    dutyState.error?.message ??
+    reassignState.error?.message;
 
   return (
     <AppShell currentPath="/workspace/hall" user={user}>
@@ -154,34 +176,46 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
         </Link>
       </p>
 
-      {(pairingState.error ||
-        joinState.error ||
-        syncState.error ||
-        rotaState.error ||
-        rotaCreateState.error ||
-        rotaDisableState.error ||
-        revokeState.error ||
-        dutyState.error ||
-        reassignState.error) && (
-        <div className="notice notice-error" role="alert">
-          <p>
-            {pairingState.error?.message ??
-              joinState.error?.message ??
-              syncState.error?.message ??
-              rotaState.error?.message ??
-              rotaCreateState.error?.message ??
-              rotaDisableState.error?.message ??
-              revokeState.error?.message ??
-              dutyState.error?.message ??
-              reassignState.error?.message}
-          </p>
-        </div>
-      )}
+      {errorMessage && <ActionNotice variant="error" message={errorMessage} />}
 
       {rotaDisableResult && rotaDisableResult.disabled && (
-        <div className="notice notice-ok" role="status">
-          <p>View-only hall rota link turned off. Previous links no longer work.</p>
-        </div>
+        <ActionNotice
+          variant="ok"
+          message="View-only hall rota link turned off. Previous links no longer work."
+        />
+      )}
+
+      {revokeResult && (
+        <ActionNotice
+          variant="ok"
+          message={
+            revokeResult.peerId
+              ? `Disconnected hall bridge peer ${revokeResult.peerId}.`
+              : "Hall bridge peer disconnected."
+          }
+        />
+      )}
+
+      {dutyResult && (
+        <ActionNotice
+          variant="ok"
+          message={
+            dutyResult.localGroupLabel
+              ? `Saved local group ${dutyResult.localGroupLabel}.`
+              : "Cleared local group assignment."
+          }
+        />
+      )}
+
+      {reassignResult && (
+        <ActionNotice
+          variant="ok"
+          message={
+            reassignResult.holderPeerId
+              ? `Reassigned hall duty holder to ${reassignResult.holderPeerId}.`
+              : "Hall duty holder reassigned."
+          }
+        />
       )}
 
       {rotaCreateResult && (
