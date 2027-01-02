@@ -22,19 +22,20 @@ export const metadata = {
 
 export const search = {
   week: f.text().optional(),
+  part: f.text().optional(),
 };
 
 export default async function WorkspaceSchedulePage({
   db,
   search: query,
   user,
-}: PageProps<"workspace/schedule", { week?: string }>) {
+}: PageProps<"workspace/schedule", { week?: string; part?: string }>) {
   const weekState = useFormState(createMeetingWeek);
   const partState = useFormState(addMeetingPart);
   const assignState = useFormState(assignMeetingPart);
 
   const [weeks, participants] = await Promise.all([
-    db.meeting_weeks.list({ orderBy: { meetingDate: "asc" }, limit: 30 }),
+    db.meeting_weeks.list({ where: { archived: false }, orderBy: { meetingDate: "asc" }, limit: 30 }),
     db.participants.list({ where: { active: true }, orderBy: { displayName: "asc" }, limit: 200 }),
   ]);
 
@@ -87,6 +88,54 @@ export default async function WorkspaceSchedulePage({
     : [];
 
   const participantsById = indexParticipantsById(participants);
+
+  const requestedPartRaw = (query?.part ?? "").trim();
+  const requestedPartId = /^\d+$/.test(requestedPartRaw) ? Number(requestedPartRaw) : null;
+  let selectedPartIndex = -1;
+  if (requestedPartId !== null && requestedPartId > 0) {
+    for (let i = 0; i < weekParts.length; i += 1) {
+      const pt = weekParts[i];
+      if (pt) {
+        if (pt.id === requestedPartId) {
+          selectedPartIndex = i;
+          break;
+        }
+      }
+    }
+  }
+  const selectedPart = selectedPartIndex >= 0 ? (weekParts[selectedPartIndex] ?? null) : null;
+
+  let selectedPartIdValue = "";
+  let selectedAssigneeValue = "";
+  let selectedAssistantValue = "";
+  if (selectedPart) {
+    selectedPartIdValue = String(selectedPart.id);
+    if (selectedPart.assignedParticipantId !== null) {
+      selectedAssigneeValue = String(selectedPart.assignedParticipantId);
+    }
+    if (selectedPart.assistantParticipantId !== null) {
+      selectedAssistantValue = String(selectedPart.assistantParticipantId);
+    }
+  }
+
+  let anyPartHasAssistant = false;
+  for (let i = 0; i < weekParts.length; i += 1) {
+    const pt = weekParts[i];
+    if (pt) {
+      if (pt.requiresAssistant || pt.assistantParticipantId !== null) {
+        anyPartHasAssistant = true;
+        break;
+      }
+    }
+  }
+
+  let assignEmptyMessage: string | null = null;
+  if (weekParts.length === 0) {
+    assignEmptyMessage = "No parts in this week yet. Add a custom part below to assign it.";
+  } else if (participants.length === 0) {
+    assignEmptyMessage = "No active participants available to assign parts.";
+  }
+
   return (
     <AppShell currentPath="/workspace/schedule" user={user}>
       <h1>Meeting schedule</h1>
@@ -191,37 +240,37 @@ export default async function WorkspaceSchedulePage({
                   Weekend: {selectedWeek.weekendDate}
                 </p>
 
-                {weekParts.map((part) => {
-                  const currentName =
-                    part.assignedParticipantId !== null
-                      ? (lookupParticipantDisplayName(
-                          participantsById,
-                          part.assignedParticipantId,
-                        ) ?? "Assigned")
-                      : "Unassigned";
-                  const showAssistant =
-                    part.requiresAssistant || part.assistantParticipantId !== null;
-                  return (
-                    <div className="part-row" key={part.id}>
-                      <p>
-                        <strong>{part.title}</strong>{" "}
-                        <span className="eyebrow-note">
-                          ({part.section}
-                          {part.duration ? `, ${part.duration} min` : ""}) — {currentName}
-                        </span>
-                      </p>
-                      <form className="inline-assign" action={assignMeetingPart}>
-                        <input type="hidden" name="partId" value={String(part.id)} />
+                <div className="part-row">
+                  <h4>Assign a part</h4>
+                  {assignEmptyMessage ? (
+                    <p className="eyebrow-note">{assignEmptyMessage}</p>
+                  ) : (
+                    <form key={selectedPartIdValue} action={assignMeetingPart}>
+                      <div className="field">
+                        <label htmlFor={`assign-part-${selectedWeek.id}`}>Part</label>
+                        <select
+                          id={`assign-part-${selectedWeek.id}`}
+                          name="partId"
+                          required
+                          defaultValue={selectedPartIdValue}
+                        >
+                          <option value="" disabled>
+                            Choose part&hellip;
+                          </option>
+                          {weekParts.map((part) => (
+                            <option key={part.id} value={String(part.id)}>
+                              {part.title} ({part.section})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-grid">
                         <div className="field">
-                          <label htmlFor={`assign-${part.id}`}>Assignee</label>
+                          <label htmlFor={`assign-assignee-${selectedWeek.id}`}>Assignee</label>
                           <select
-                            id={`assign-${part.id}`}
+                            id={`assign-assignee-${selectedWeek.id}`}
                             name="assignedParticipantId"
-                            defaultValue={
-                              part.assignedParticipantId !== null
-                                ? String(part.assignedParticipantId)
-                                : ""
-                            }
+                            defaultValue={selectedAssigneeValue}
                           >
                             <option value="">Unassigned</option>
                             {participants.map((p) => (
@@ -231,17 +280,15 @@ export default async function WorkspaceSchedulePage({
                             ))}
                           </select>
                         </div>
-                        {showAssistant && (
+                        {anyPartHasAssistant && (
                           <div className="field">
-                            <label htmlFor={`asst-${part.id}`}>Assistant (optional)</label>
+                            <label htmlFor={`assign-assistant-${selectedWeek.id}`}>
+                              Assistant (optional)
+                            </label>
                             <select
-                              id={`asst-${part.id}`}
+                              id={`assign-assistant-${selectedWeek.id}`}
                               name="assistantParticipantId"
-                              defaultValue={
-                                part.assistantParticipantId !== null
-                                  ? String(part.assistantParticipantId)
-                                  : ""
-                              }
+                              defaultValue={selectedAssistantValue}
                             >
                               <option value="">None</option>
                               {participants.map((p) => (
@@ -252,14 +299,56 @@ export default async function WorkspaceSchedulePage({
                             </select>
                           </div>
                         )}
-                        <button className="button button-secondary" type="submit">
-                          Save
-                          <span className="sr-only">
-                            {" "}
-                            {part.title} for {selectedWeek.weekDate}
-                          </span>
-                        </button>
-                      </form>
+                      </div>
+                      <button
+                        className="button button-full"
+                        type="submit"
+                        style={{ marginTop: "0.85rem" }}
+                      >
+                        Save assignment
+                        <span className="sr-only"> for {selectedWeek.weekDate}</span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+
+                {weekParts.map((part) => {
+                  const currentName =
+                    part.assignedParticipantId !== null
+                      ? (lookupParticipantDisplayName(
+                          participantsById,
+                          part.assignedParticipantId,
+                        ) ?? "Assigned")
+                      : "Unassigned";
+                  const assistantName =
+                    part.assistantParticipantId !== null
+                      ? (lookupParticipantDisplayName(
+                          participantsById,
+                          part.assistantParticipantId,
+                        ) ?? "Assigned")
+                      : null;
+                  return (
+                    <div className="part-row part-row-summary" key={part.id}>
+                      <div className="part-row-summary-body">
+                        <p>
+                          <strong>{part.title}</strong>
+                        </p>
+                        <p className="eyebrow-note">
+                          ({part.section}
+                          {part.duration ? `, ${part.duration} min` : ""}) — {currentName}
+                          {assistantName ? ` · Assistant: ${assistantName}` : ""}
+                        </p>
+                      </div>
+                      <Link
+                        className="button button-secondary"
+                        href={`/workspace/schedule?week=${selectedWeek.id}&part=${part.id}`}
+                      >
+                        Edit
+                        <span className="sr-only">
+                          {" "}
+                          {part.title} for {selectedWeek.weekDate}
+                        </span>
+                      </Link>
                     </div>
                   );
                 })}
