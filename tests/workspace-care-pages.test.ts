@@ -288,6 +288,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
   const cryptoLib = await import("../sp/lib/crypto");
   const careWitnessing = await import("../sp/lib/mobile-care-and-witnessing");
   const requestsLib = await import("../sp/lib/mobile-requests");
+  const formFieldsLib = await import("../sp/lib/form-fields");
   const lookupLib = await import("../sp/lib/participant-lookup");
   const witnessingBookingsLib = await import("../sp/lib/witnessing-bookings");
 
@@ -314,6 +315,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     "SHEPHERDING_NOTE_PURPOSE",
     "decryptProtectedText",
     "parseStringListJson",
+    "scopedFieldId",
     "indexParticipantsById",
     "lookupParticipantDisplayName",
     "getMergedShiftBookedParticipants",
@@ -348,6 +350,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     careWitnessing.SHEPHERDING_NOTE_PURPOSE,
     careWitnessing.decryptProtectedText,
     requestsLib.parseStringListJson,
+    formFieldsLib.scopedFieldId,
     lookupLib.indexParticipantsById,
     lookupLib.lookupParticipantDisplayName,
     witnessingBookingsLib.getMergedShiftBookedParticipants,

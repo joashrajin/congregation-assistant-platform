@@ -6,6 +6,7 @@ import {
   markAssignmentNoticeHandled,
   removeAwayDate,
 } from "../../../care-actions";
+import { scopedFieldId } from "../../../lib/form-fields";
 import { indexParticipantsById, lookupParticipantDisplayName } from "../../../lib/participant-lookup";
 
 export const access = "admin";
@@ -73,49 +74,60 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
           <p className="eyebrow-note">No notice proposals waiting for review.</p>
         ) : (
           <div className="card-stack">
-            {proposals.map((prop) => (
-              <div key={prop.proposalUid} className="card">
-                <div>
-                  <strong>{prop.title !== "" ? prop.title : prop.category}</strong>{" "}
-                  <span className="status-pill">{prop.audienceType}</span>
-                  <p className="eyebrow-note">Proposed by {prop.authorName}</p>
-                </div>
-                <p style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>{prop.body}</p>
-                <div
-                  style={{
-                    display: "flex",
-                    gap: "0.5rem",
-                    flexWrap: "wrap",
-                    marginTop: "0.75rem",
-                    alignItems: "center",
-                  }}
-                >
-                  <form action={decideNoticeProposal}>
-                    <input type="hidden" name="proposalUid" value={prop.proposalUid} />
-                    <input type="hidden" name="decision" value="approve" />
-                    <button type="submit" className="btn">
-                      Approve &amp; publish
-                    </button>
-                  </form>
-                  <form
-                    action={decideNoticeProposal}
-                    style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+            {proposals.map((prop) => {
+              const declineNoteId = scopedFieldId(prop.proposalUid, "decisionNote");
+              return (
+                <div key={prop.proposalUid} className="card">
+                  <div>
+                    <strong>{prop.title !== "" ? prop.title : prop.category}</strong>{" "}
+                    <span className="status-pill">{prop.audienceType}</span>
+                    <p className="eyebrow-note">Proposed by {prop.authorName}</p>
+                  </div>
+                  <p style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>{prop.body}</p>
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: "0.5rem",
+                      flexWrap: "wrap",
+                      marginTop: "0.75rem",
+                      alignItems: "flex-end",
+                    }}
                   >
-                    <input type="hidden" name="proposalUid" value={prop.proposalUid} />
-                    <input type="hidden" name="decision" value="decline" />
-                    <input
-                      type="text"
-                      name="decisionNote"
-                      maxLength={300}
-                      placeholder="Optional decline note"
-                    />
-                    <button type="submit" className="btn btn-secondary">
-                      Decline
-                    </button>
-                  </form>
+                    <form action={decideNoticeProposal}>
+                      <input type="hidden" name="proposalUid" value={prop.proposalUid} />
+                      <input type="hidden" name="decision" value="approve" />
+                      <button type="submit" className="btn">
+                        Approve &amp; publish
+                      </button>
+                    </form>
+                    <form
+                      action={decideNoticeProposal}
+                      style={{
+                        display: "flex",
+                        gap: "0.5rem",
+                        flexWrap: "wrap",
+                        alignItems: "flex-end",
+                      }}
+                    >
+                      <input type="hidden" name="proposalUid" value={prop.proposalUid} />
+                      <input type="hidden" name="decision" value="decline" />
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label htmlFor={declineNoteId}>Decline note (optional)</label>
+                        <input
+                          id={declineNoteId}
+                          type="text"
+                          name="decisionNote"
+                          maxLength={300}
+                        />
+                      </div>
+                      <button type="submit" className="btn btn-secondary">
+                        Decline
+                      </button>
+                    </form>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
