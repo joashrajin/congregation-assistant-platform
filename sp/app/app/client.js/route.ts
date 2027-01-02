@@ -10,6 +10,8 @@ const CLIENT_JS = `"use strict";
   var appView = document.getElementById("app-view");
   var tabBar = document.getElementById("tab-bar");
   var contentEl = document.getElementById("content");
+  var updateBanner = document.getElementById("update-banner");
+  var loadUpdatesBtn = document.getElementById("load-updates-btn");
   var pairError = document.getElementById("pair-error");
   var appError = document.getElementById("app-error");
   var currentTab = "home";
@@ -19,8 +21,51 @@ const CLIENT_JS = `"use strict";
   var renderSeq = 0;
   var activeAbortController = null;
   var nextDomId = 0;
+  var contentDirty = false;
+  var pendingUpdateApply = null;
   var CACHE_FRESH_TTL_MS = 30000;
   var responseCache = Object.create(null);
+
+  function clearPendingUpdate() {
+    pendingUpdateApply = null;
+    if (updateBanner) {
+      updateBanner.classList.toggle("hidden", true);
+    }
+  }
+
+  function resetContentState() {
+    contentDirty = false;
+    clearPendingUpdate();
+  }
+
+  function showPendingUpdate(applyFn) {
+    pendingUpdateApply = applyFn;
+    if (updateBanner) {
+      updateBanner.classList.toggle("hidden", false);
+    }
+    if (statusEl) {
+      statusEl.textContent = "Updates available. Select Load updates to refresh this view.";
+    }
+  }
+
+  function shouldDeferBackgroundRender() {
+    if (contentDirty) return true;
+    var activeEl = document.activeElement;
+    return Boolean(
+      activeEl &&
+      contentEl &&
+      typeof contentEl.contains === "function" &&
+      contentEl.contains(activeEl)
+    );
+  }
+
+  function payloadsEqual(a, b) {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch (e) {
+      return false;
+    }
+  }
 
   function getCacheEntry(routePath) {
     var entry = responseCache[routePath];
@@ -241,6 +286,7 @@ const CLIENT_JS = `"use strict";
 
   function resetLocalSession(statusText) {
     renderSeq += 1;
+    resetContentState();
     if (activeAbortController) {
       try { activeAbortController.abort(); } catch (e) {}
       activeAbortController = null;
@@ -633,6 +679,7 @@ const CLIENT_JS = `"use strict";
         invalidateCache("/clm-mobile/v1/messages?board=1");
         titleInput.value = "";
         bodyInput.value = "";
+        resetContentState();
         await renderTab("notices", { noticePosted: true });
       } catch (err) {
         if (err && err.status === 401) {
@@ -795,6 +842,7 @@ const CLIENT_JS = `"use strict";
             })
           );
           invalidateCache("/clm-mobile/v1/reports");
+          resetContentState();
           setStatusMsg(feedback, "Report saved.", false);
           metaEl.textContent = "Submitted";
         } catch (err) {
@@ -1058,6 +1106,14 @@ const CLIENT_JS = `"use strict";
         rememberGet(routePath, signedFetch("GET", routePath, undefined, signal))
           .then(function (freshData) {
             if (seq !== renderSeq) return;
+            if (payloadsEqual(cached.data, freshData)) return;
+            if (shouldDeferBackgroundRender()) {
+              showPendingUpdate(function () {
+                if (seq !== renderSeq) return;
+                renderFn(freshData);
+              });
+              return;
+            }
             renderFn(freshData);
           })
           .catch(function (err) {
@@ -1087,6 +1143,7 @@ const CLIENT_JS = `"use strict";
     var forceRefresh = Boolean(opts && opts.forceRefresh);
     renderSeq += 1;
     var seq = renderSeq;
+    resetContentState();
     if (activeAbortController) {
       try { activeAbortController.abort(); } catch (e) {}
       activeAbortController = null;
@@ -1136,20 +1193,32 @@ const CLIENT_JS = `"use strict";
                   handleUnauthorized(pushRes.reason);
                   return;
                 }
-                var updated = false;
+                var meChanged = false;
                 var nextMe = meCached.data;
                 if (meRes.status === "fulfilled") {
                   nextMe = meRes.value;
                   currentMe = nextMe;
-                  if (!meCached.isFresh) updated = true;
+                  if (!meCached.isFresh && !payloadsEqual(meCached.data, nextMe)) {
+                    meChanged = true;
+                  }
                 }
+                var pushChanged = false;
                 var nextPushOpts = { info: pushCached.data, signal: signal, seq: seq };
                 if (pushRes.status === "fulfilled") {
                   nextPushOpts = { info: pushRes.value, signal: signal, seq: seq };
-                  if (!pushCached.isFresh) updated = true;
+                  if (!pushCached.isFresh && !payloadsEqual(pushCached.data, pushRes.value)) {
+                    pushChanged = true;
+                  }
                 }
-                if (updated) {
-                  renderHomeView(nextMe, nextPushOpts);
+                if (meChanged || pushChanged) {
+                  if (shouldDeferBackgroundRender()) {
+                    showPendingUpdate(function () {
+                      if (seq !== renderSeq) return;
+                      renderHomeView(nextMe, nextPushOpts);
+                    });
+                  } else {
+                    renderHomeView(nextMe, nextPushOpts);
+                  }
                 }
               })
               .finally(function () {
@@ -1183,10 +1252,21 @@ const CLIENT_JS = `"use strict";
                 }
                 if (meRes.status === "fulfilled") {
                   currentMe = meRes.value;
+                  if (payloadsEqual(meCached.data, meRes.value)) {
+                    return;
+                  }
+                  var nextHomeMe = meRes.value;
                   var resolvedPushOpts = pushRes.status === "fulfilled"
                     ? { info: pushRes.value, signal: signal, seq: seq }
                     : { error: pushRes.reason, signal: signal, seq: seq };
-                  renderHomeView(currentMe, resolvedPushOpts);
+                  if (shouldDeferBackgroundRender()) {
+                    showPendingUpdate(function () {
+                      if (seq !== renderSeq) return;
+                      renderHomeView(nextHomeMe, resolvedPushOpts);
+                    });
+                  } else {
+                    renderHomeView(nextHomeMe, resolvedPushOpts);
+                  }
                 }
               })
               .finally(function () {
@@ -1456,12 +1536,38 @@ const CLIENT_JS = `"use strict";
     }
   });
 
+  if (contentEl && typeof contentEl.addEventListener === "function") {
+    contentEl.addEventListener("input", function () {
+      contentDirty = true;
+    });
+    contentEl.addEventListener("change", function () {
+      contentDirty = true;
+    });
+  }
+
+  if (loadUpdatesBtn) {
+    loadUpdatesBtn.addEventListener("click", function () {
+      var applyFn = pendingUpdateApply;
+      resetContentState();
+      if (typeof applyFn === "function") {
+        applyFn();
+        if (currentTab !== "home" && statusEl) {
+          statusEl.textContent = "View updated.";
+        }
+        focusElement(findFirstHeading(contentEl, "h2"), true);
+      } else {
+        renderTab(currentTab, { focusHeading: true });
+      }
+    });
+  }
+
   document.getElementById("refresh-btn").addEventListener("click", function () {
     renderTab(currentTab, { forceRefresh: true });
   });
 
   document.getElementById("disconnect-btn").addEventListener("click", async function () {
     renderSeq += 1;
+    resetContentState();
     clearCache();
     if (activeAbortController) {
       try { activeAbortController.abort(); } catch (e) {}

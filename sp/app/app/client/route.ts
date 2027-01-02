@@ -77,7 +77,13 @@ export async function GET(): Promise<RouteResponse> {
     </section>
 
     <section id="app-view" class="hidden">
-      <div id="content" class="card" aria-live="polite"></div>
+      <div id="update-banner" class="card hidden">
+        <div class="item-head">
+          <span id="update-banner-text">New updates are available.</span>
+          <button id="load-updates-btn" class="secondary" type="button">Load updates</button>
+        </div>
+      </div>
+      <div id="content" class="card"></div>
       <div class="row">
         <button id="refresh-btn" class="secondary" type="button">Refresh</button>
         <button id="disconnect-btn" class="danger" type="button">Disconnect device</button>

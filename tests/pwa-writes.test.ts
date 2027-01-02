@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GET as getClientHtml } from "../sp/app/app/client/route";
 import { GET as getClientJs } from "../sp/app/app/client.js/route";
 import { GET as getServiceWorker } from "../sp/app/app/sw.js/route";
@@ -297,7 +297,7 @@ class A11yElement {
     while (cur) {
       const fns = cur.listeners.get(type) ?? [];
       for (const fn of fns) fn(ev);
-      if (type !== "click") break;
+      if (type !== "click" && type !== "input" && type !== "change") break;
       cur = cur.parentNode;
     }
   }
@@ -370,6 +370,8 @@ function createA11ySandbox(
 
   register("app-view", "section", "hidden");
   const tabBar = register("tab-bar", "nav", "hidden");
+  register("update-banner", "div", "card hidden");
+  register("load-updates-btn", "button", "secondary");
   register("content", "div", "card");
   register("pair-error", "p", "err");
   register("app-error", "p", "err");
@@ -509,6 +511,10 @@ describe("Companion PWA accessibility: ARIA live regions, focus management, and 
   it("renders persistent live region markup and report fieldset CSS in client HTML", async () => {
     const html = String(asPlain(await getClientHtml()).body ?? "");
     expect(html).toContain('id="status" class="muted" aria-live="polite" role="status" aria-atomic="true"');
+    expect(html).toContain('<div id="content" class="card"></div>');
+    expect(html).not.toMatch(/id="content"[^>]*aria-live/i);
+    expect(html).toContain('id="update-banner" class="card hidden"');
+    expect(html).toContain('id="load-updates-btn" class="secondary" type="button">Load updates</button>');
     expect(html).toContain('id="pair-error" class="err" role="alert" aria-live="assertive" aria-atomic="true"');
     expect(html).toContain('id="app-error" class="err" role="alert" aria-live="assertive" aria-atomic="true"');
     expect(html).toContain(".err:empty, .ok:empty { margin:0; }");
@@ -803,5 +809,134 @@ describe("Companion PWA accessibility: ARIA live regions, focus management, and 
     expect(feedback.getAttribute("role")).toBe("status");
     expect(feedback.getAttribute("aria-live")).toBe("polite");
     expect(feedback.classList.contains("hidden")).toBe(false);
+  });
+
+  it("preserves unsaved admin notice and report form input during stale SWR refresh and announces updates via #status", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let nowMs = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+
+    let noticesVersion = 1;
+    let reportsVersion = 1;
+    let staleNoticesResolve: ((res: { ok: boolean; status: number; json: () => Promise<unknown> }) => void) | null = null;
+    let staleReportsResolve: ((res: { ok: boolean; status: number; json: () => Promise<unknown> }) => void) | null = null;
+
+    try {
+      const app = createA11ySandbox(js, {
+        paired: true,
+        fetchImpl: (url, init) => {
+          if (url === "/clm-mobile/v1/me") {
+            return Promise.resolve(
+              makeJsonRes(200, {
+                mode: "admin",
+                isAdministrator: true,
+                participant: { displayName: "Admin" },
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/web-push/subscription") {
+            return Promise.resolve(makeJsonRes(200, { vapidPublicKey: null, subscribed: false }));
+          }
+          if (url === "/clm-mobile/v1/messages?board=1") {
+            if (noticesVersion === 2) {
+              return new Promise((resolve) => {
+                staleNoticesResolve = resolve;
+              });
+            }
+            return Promise.resolve(
+              makeJsonRes(200, {
+                messages: [{ id: "m1", title: "Notice v1", body: "Initial", isPinned: false }],
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/reports" && (!init || init.method === "GET")) {
+            if (reportsVersion === 2) {
+              return new Promise((resolve) => {
+                staleReportsResolve = resolve;
+              });
+            }
+            return Promise.resolve(
+              makeJsonRes(200, {
+                months: [{ year: 2026, month: 11, label: "November 2026", due: true, report: null }],
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/reports" && init?.method === "PUT") {
+            return Promise.resolve(makeJsonRes(200, { ok: true }));
+          }
+          return Promise.resolve(makeJsonRes(404, {}));
+        },
+      });
+
+      await flushTurns();
+
+      // Prime notices and reports caches
+      app.clickTab("notices");
+      await flushTurns();
+      app.clickTab("reports");
+      await flushTurns();
+
+      // Make notices cache stale and return to Notices; type unsaved draft into textarea
+      nowMs += 35_000;
+      noticesVersion = 2;
+      app.clickTab("notices");
+      const draftBody = app.el("content").querySelector("textarea")!;
+      draftBody.value = "Unsaved congregation announcement";
+      draftBody.dispatch("input");
+
+      await flushTurns(4);
+      expect(staleNoticesResolve).not.toBeNull();
+      staleNoticesResolve!(
+        makeJsonRes(200, {
+          messages: [{ id: "m2", title: "Notice v2", body: "Updated", isPinned: false }],
+        }),
+      );
+      await flushTurns();
+
+      // Unsaved draft must stay intact, banner visible, #status announces update
+      expect(app.el("content").querySelector("textarea")).toBe(draftBody);
+      expect(draftBody.value).toBe("Unsaved congregation announcement");
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(false);
+      expect(app.el("status").textContent).toContain("Updates available");
+
+      // Clicking Load updates applies Notice v2, hides banner, updates #status, and focuses h2
+      app.el("load-updates-btn").dispatch("click");
+      await flushTurns();
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(true);
+      expect(app.el("content").textContent).toContain("Notice v2");
+      expect(app.el("status").textContent).toBe("View updated.");
+      expect(app.getActiveElement()).toBe(app.el("content").querySelector("h2"));
+
+      // Return to stale Reports tab; mark checkbox dirty before SWR resolves
+      reportsVersion = 2;
+      app.clickTab("reports");
+      const fieldset = app.el("content").querySelector("fieldset")!;
+      const [sharedInput] = fieldset.querySelectorAll("input");
+      sharedInput.checked = true;
+      sharedInput.dispatch("change");
+
+      await flushTurns(4);
+      expect(staleReportsResolve).not.toBeNull();
+      staleReportsResolve!(
+        makeJsonRes(200, {
+          months: [{ year: 2026, month: 12, label: "December 2026", due: true, report: null }],
+        }),
+      );
+      await flushTurns();
+
+      // Dirty report checkbox remains intact and banner is shown
+      expect(app.el("content").querySelector("fieldset")).toBe(fieldset);
+      expect(sharedInput.checked).toBe(true);
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(false);
+      expect(app.el("status").textContent).toContain("Updates available");
+
+      // Saving the report clears dirty state and hides the pending update banner
+      const saveBtn = fieldset.querySelector("button")!;
+      saveBtn.dispatch("click");
+      await flushTurns();
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
