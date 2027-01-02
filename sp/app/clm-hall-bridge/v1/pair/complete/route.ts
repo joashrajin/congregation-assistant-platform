@@ -93,33 +93,50 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     dataKey,
   );
 
+  try {
+    if (existing) {
+      await db.system.hall_bridge_peers.update(existing.id, {
+        hallUid: tokenRow.hallUid,
+        hallName: tokenRow.hallName,
+        displayName: partnerName,
+        role: "partner",
+        platform: partnerPlatform,
+        baseUrl: partnerBaseUrl !== "" ? partnerBaseUrl : null,
+        secretEncrypted,
+        pairingTokenId: tokenRow.id,
+        revokedAt: null,
+      });
+    } else {
+      await db.system.hall_bridge_peers.create({
+        peerId: partnerPeerId,
+        hallUid: tokenRow.hallUid,
+        hallName: tokenRow.hallName,
+        displayName: partnerName,
+        role: "partner",
+        platform: partnerPlatform,
+        baseUrl: partnerBaseUrl !== "" ? partnerBaseUrl : null,
+        secretEncrypted,
+        pairingTokenId: tokenRow.id,
+      });
+    }
+  } catch (err) {
+    const raw: unknown = err;
+    if (typeof raw === "object" && raw !== null) {
+      const candidate = raw as { status?: unknown; code?: unknown };
+      if (candidate.status === 409 && candidate.code === "unique_violation") {
+        return bridgeError(
+          401,
+          "clm_bridge_pairing_invalid",
+          "Pairing token is invalid or already used.",
+        );
+      }
+    }
+    throw err;
+  }
+
   await db.system.hall_bridge_pairing_tokens.update(tokenRow.id, {
     consumedAt: nowIso,
   });
-
-  if (existing) {
-    await db.system.hall_bridge_peers.update(existing.id, {
-      hallUid: tokenRow.hallUid,
-      hallName: tokenRow.hallName,
-      displayName: partnerName,
-      role: "partner",
-      platform: partnerPlatform,
-      baseUrl: partnerBaseUrl !== "" ? partnerBaseUrl : null,
-      secretEncrypted,
-      revokedAt: null,
-    });
-  } else {
-    await db.system.hall_bridge_peers.create({
-      peerId: partnerPeerId,
-      hallUid: tokenRow.hallUid,
-      hallName: tokenRow.hallName,
-      displayName: partnerName,
-      role: "partner",
-      platform: partnerPlatform,
-      baseUrl: partnerBaseUrl !== "" ? partnerBaseUrl : null,
-      secretEncrypted,
-    });
-  }
 
   return bridgeJson(200, {
     version: BRIDGE_VERSION,
