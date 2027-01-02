@@ -8,7 +8,6 @@ import {
 import {
   SHEPHERDING_NOTE_PURPOSE,
   decryptProtectedText,
-  encryptProtectedText,
   isElderAuthorized,
 } from "../../../../lib/mobile-care-and-witnessing";
 import { isValidIsoDate } from "../../../../lib/mobile-pioneers";
@@ -17,6 +16,7 @@ import {
   findShepherdingPerson,
   loadShepherdingPeople,
   loadShepherdingView,
+  planShepherdingNotes,
 } from "../../../../lib/mobile-shepherding";
 import { generateUid, isValidRequestId } from "../../../../lib/mobile-requests";
 
@@ -109,10 +109,6 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "householdParticipantId must be a publisher id.");
   }
   const requestedUid = typeof visitedRaw === "string" ? visitedRaw.trim() : "";
-  // A change that leaves the notes out keeps them; empty notes clear them.
-  const notesValue = body.notes;
-  const notesSent = typeof notesValue === "string" || notesValue === null;
-  const notesRaw = typeof notesValue === "string" ? notesValue.trim().slice(0, 2000) : "";
 
   const [existing, people, view] = await Promise.all([
     db.system.shepherding_calls.list({ where: { callUid }, limit: 1 }),
@@ -157,46 +153,17 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  let storedNotes = "";
-  if (existingRow) {
-    storedNotes = existingRow.notesEncrypted ?? "";
+  const notes = planShepherdingNotes({
+    callUid,
+    sent: body.notes,
+    stored: existingRow ? (existingRow.notesEncrypted ?? "") : "",
+    previousUid: storedPerson ? storedPerson.uid : "",
+    visitedUid: visited ? visited.uid : "",
+  });
+  if (notes.errorCode !== "") {
+    return mobileError(notes.errorStatus, notes.errorCode, notes.errorMessage);
   }
-  const previousUid = storedPerson ? storedPerson.uid : "";
-  const visitedUid = visited ? visited.uid : "";
-  const keepsNotes = !notesSent && storedNotes !== "";
-  // The stored notes are about the person visited until now, who may see the call afterwards.
-  if (keepsNotes && previousUid !== "" && previousUid !== visitedUid) {
-    return mobileError(
-      409,
-      "shepherding_notes_required",
-      "Send the notes again, or empty notes, when the publisher to visit changes.",
-    );
-  }
-  let notesAfterSave = notesRaw;
-  let notesEncrypted: string | null = null;
-  if (keepsNotes) {
-    const stored = decryptProtectedText(SHEPHERDING_NOTE_PURPOSE, callUid, storedNotes);
-    if (!stored.ok) {
-      return mobileError(
-        503,
-        "encryption_unavailable",
-        "Encryption keys must be configured to read shepherding notes.",
-      );
-    }
-    notesAfterSave = stored.plaintext;
-    notesEncrypted = storedNotes;
-  }
-  if (notesRaw !== "") {
-    const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, callUid, notesRaw);
-    if (!enc.ok) {
-      return mobileError(
-        503,
-        "encryption_unavailable",
-        "Encryption keys must be configured to store shepherding notes.",
-      );
-    }
-    notesEncrypted = enc.ciphertext;
-  }
+  const notesEncrypted = notes.encrypted;
 
   const nowIso = new Date().toISOString();
   if (existingRow) {
@@ -235,7 +202,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     status,
     elderOneName: elderOneName ?? null,
     elderTwoName: elderTwoName ?? null,
-    notes: notesAfterSave,
+    notes: notes.plaintext,
     skipReason: skipReason ?? null,
   });
 }

@@ -1,4 +1,9 @@
 import type { Db } from "spacepress/server";
+import {
+  SHEPHERDING_NOTE_PURPOSE,
+  decryptProtectedText,
+  encryptProtectedText,
+} from "./mobile-care-and-witnessing";
 import { parseStringListJson } from "./mobile-requests";
 
 export interface ShepherdingReader {
@@ -84,4 +89,74 @@ export function findShepherdingPerson(
 ): ShepherdingPerson | null {
   if (participantId === null || participantId === undefined) return null;
   return people[String(participantId)] ?? null;
+}
+
+export interface ShepherdingNotesInput {
+  callUid: string;
+  /** `notes` as the request sent it; undefined when it was left out. */
+  sent: unknown;
+  /** The stored ciphertext, or "" when there is none. */
+  stored: string;
+  previousUid: string;
+  visitedUid: string;
+}
+
+export interface ShepherdingNotesPlan {
+  /** What to store: null clears the notes. */
+  encrypted: string | null;
+  plaintext: string;
+  /** "" when the notes can be saved. */
+  errorCode: string;
+  errorStatus: number;
+  errorMessage: string;
+}
+
+function refuseNotes(status: number, code: string, message: string): ShepherdingNotesPlan {
+  return {
+    encrypted: null,
+    plaintext: "",
+    errorCode: code,
+    errorStatus: status,
+    errorMessage: message,
+  };
+}
+
+function acceptNotes(encrypted: string | null, plaintext: string): ShepherdingNotesPlan {
+  return { encrypted, plaintext, errorCode: "", errorStatus: 200, errorMessage: "" };
+}
+
+/** Kept apart from the route: the SpacePress compiler runs out of memory with this inside it. */
+export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingNotesPlan {
+  const sent = input.sent;
+  if (typeof sent === "string") {
+    const plaintext = sent.trim().slice(0, 2000);
+    if (plaintext === "") return acceptNotes(null, "");
+    const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, input.callUid, plaintext);
+    if (!enc.ok) {
+      return refuseNotes(
+        503,
+        "encryption_unavailable",
+        "Encryption keys must be configured to store shepherding notes.",
+      );
+    }
+    return acceptNotes(enc.ciphertext, plaintext);
+  }
+  if (sent === null || input.stored === "") return acceptNotes(null, "");
+  // The stored notes are about the person visited until now, who may see the call afterwards.
+  if (input.previousUid !== "" && input.previousUid !== input.visitedUid) {
+    return refuseNotes(
+      409,
+      "shepherding_notes_required",
+      "Send the notes again, or empty notes, when the publisher to visit changes.",
+    );
+  }
+  const stored = decryptProtectedText(SHEPHERDING_NOTE_PURPOSE, input.callUid, input.stored);
+  if (!stored.ok) {
+    return refuseNotes(
+      503,
+      "encryption_unavailable",
+      "Encryption keys must be configured to read shepherding notes.",
+    );
+  }
+  return acceptNotes(input.stored, stored.plaintext);
 }
