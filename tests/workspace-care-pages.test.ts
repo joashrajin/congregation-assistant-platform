@@ -294,10 +294,24 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
   const fnNameMatch = /async function (\w+)/.exec(body);
   const fnName = fnNameMatch?.[1] ?? "Page";
 
+  const dataTablePath = resolve(process.cwd(), "sp/components/DataTable.tsx");
+  const dataTableSource = readFileSync(dataTablePath, "utf8");
+  const dataTableTransformed = await transformWithOxc(dataTableSource, dataTablePath, {
+    jsx: { runtime: "classic", pragma: "__h", pragmaFrag: "__Fragment" },
+  });
+  const dataTableBody = dataTableTransformed.code
+    .replace(/import\s+[\s\S]*?from\s+["'][^"']+["'];?/g, "")
+    .replace("export function DataTable", "function DataTable");
+  const DataTable = new Function("__h", "__Fragment", `${dataTableBody}\nreturn DataTable;`)(
+    h,
+    FRAGMENT,
+  );
+
   const factory = new Function(
     "__h",
     "__Fragment",
     "AppShell",
+    "DataTable",
     "Link",
     "useFormState",
     "WorkspaceSubnav",
@@ -326,6 +340,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     h,
     FRAGMENT,
     (props: Record<string, unknown>) => h(FRAGMENT, null, props.children),
+    DataTable,
     (props: Record<string, unknown>) => h("a", { href: props.href }, props.children),
     (action: unknown) =>
       formStates.get(action) ?? { pending: false, error: null, result: null, values: {} },

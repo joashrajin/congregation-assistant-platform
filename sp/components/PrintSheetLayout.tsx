@@ -1,5 +1,6 @@
 import { Link, type ReactNode } from "spacepress/app";
 import { csvDataUri, type PrintableTableData } from "../lib/print-exports";
+import { DataTable } from "./DataTable";
 
 export interface PrintSheetLayoutProps {
   tableData: PrintableTableData;
@@ -7,6 +8,7 @@ export interface PrintSheetLayoutProps {
   metaSummary: string;
   csvFilename: string;
   rowKeyPrefix: string;
+  rowHeaderColumnIndex?: number;
   emptyMessage?: string;
   toolbarActions?: ReactNode;
   beforeTable?: ReactNode;
@@ -18,6 +20,7 @@ export function PrintSheetLayout({
   metaSummary,
   csvFilename,
   rowKeyPrefix,
+  rowHeaderColumnIndex = 0,
   emptyMessage,
   toolbarActions,
   beforeTable,
@@ -27,6 +30,15 @@ export function PrintSheetLayout({
   const hasBeforeTable = beforeTable !== undefined && beforeTable !== null;
   const showEmptyState =
     emptyMessage !== undefined && emptyMessage !== "" && tableData.rows.length === 0;
+  const columns = tableData.headers.map((header, colIdx) => ({
+    key: `${rowKeyPrefix}-col-${String(colIdx)}`,
+    header,
+    isRowHeader: colIdx === rowHeaderColumnIndex,
+  }));
+  const rows = tableData.rows.map((row, rowIdx) => ({
+    key: `${rowKeyPrefix}-${String(rowIdx)}`,
+    cells: row,
+  }));
 
   return (
     <>
@@ -52,31 +64,15 @@ export function PrintSheetLayout({
         {showEmptyState ? (
           <p className="eyebrow-note">{emptyMessage}</p>
         ) : (
-          <div
-            className="print-table-wrap"
+          <DataTable
+            variant="print"
+            id={rowKeyPrefix}
+            caption={tableData.title}
+            captionHidden
             style={hasBeforeTable ? { marginTop: "1rem" } : undefined}
-          >
-            <table className="print-table">
-              <thead>
-                <tr>
-                  {tableData.headers.map((header) => (
-                    <th key={header} scope="col">
-                      {header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {tableData.rows.map((row, rowIdx) => (
-                  <tr key={`${rowKeyPrefix}-${String(rowIdx)}`}>
-                    {row.map((cell, cellIdx) => (
-                      <td key={`${rowKeyPrefix}-${String(rowIdx)}-${String(cellIdx)}`}>{cell}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            columns={columns}
+            rows={rows}
+          />
         )}
       </section>
     </>

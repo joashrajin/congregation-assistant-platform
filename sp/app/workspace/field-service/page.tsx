@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { DataTable } from "../../../components/DataTable";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -160,28 +161,26 @@ export default async function WorkspaceFieldServicePage({ db, user }: PageProps)
       {dates.length > 0 && (
         <section className="section">
           <h2>Upcoming date overrides ({dates.length})</h2>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Status</th>
-                  <th>Conductor</th>
-                  <th>Location</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dates.map((d) => (
-                  <tr key={d.dateUid}>
-                    <td>{d.meetingDate}</td>
-                    <td>{d.status}</td>
-                    <td>{d.conductorName ?? "—"}</td>
-                    <td>{d.locationOverride ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            id="upcoming-date-overrides"
+            caption="Upcoming date overrides"
+            captionHidden
+            columns={[
+              { key: "date", header: "Date", isRowHeader: true },
+              { key: "status", header: "Status" },
+              { key: "conductor", header: "Conductor" },
+              { key: "location", header: "Location" },
+            ]}
+            rows={dates.map((d) => ({
+              key: d.dateUid,
+              cells: [
+                d.meetingDate,
+                d.status,
+                d.conductorName ?? "—",
+                d.locationOverride ?? "—",
+              ],
+            }))}
+          />
         </section>
       )}
 

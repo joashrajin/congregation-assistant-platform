@@ -65,7 +65,8 @@ function renderToHtml(node: unknown): string {
     ) {
       continue;
     }
-    const attrName = key === "className" ? "class" : key;
+    const attrName =
+      key === "className" ? "class" : key === "tabIndex" ? "tabindex" : key;
     if (key === "style" && typeof value === "object") {
       const cssText = formatStyleObject(value as Record<string, unknown>);
       if (cssText !== "") {
@@ -81,39 +82,36 @@ function renderToHtml(node: unknown): string {
   return `<${tag}${attrs.length > 0 ? ` ${attrs.join(" ")}` : ""}>${inner}</${tag}>`;
 }
 
-function collectVNodesByTag(node: unknown, targetTag: string, out: VNode[] = []): VNode[] {
-  if (node === null || node === undefined || typeof node !== "object") return out;
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      collectVNodesByTag(child, targetTag, out);
-    }
-    return out;
-  }
-  if (!("tag" in node)) return out;
-  const vnode = node as VNode;
-  if (vnode.tag === targetTag) {
-    out.push(vnode);
-  }
-  for (const child of vnode.children) {
-    collectVNodesByTag(child, targetTag, out);
-  }
-  return out;
-}
-
 interface PrintSheetLayoutRenderProps {
   tableData: PrintableTableData;
   congregationName: string;
   metaSummary: string;
   csvFilename: string;
   rowKeyPrefix: string;
+  rowHeaderColumnIndex?: number;
   emptyMessage?: string;
   toolbarActions?: unknown;
   beforeTable?: unknown;
 }
 
+async function loadDataTable(): Promise<(props: Record<string, unknown>) => unknown> {
+  const fullPath = resolve(process.cwd(), "sp/components/DataTable.tsx");
+  const source = readFileSync(fullPath, "utf8");
+  const transformed = await transformWithOxc(source, fullPath, {
+    jsx: { runtime: "classic", pragma: "__h", pragmaFrag: "__Fragment" },
+  });
+  const body = transformed.code
+    .replace(/import\s+[\s\S]*?from\s+["'][^"']+["'];?/g, "")
+    .replace("export function DataTable", "function DataTable");
+
+  const factory = new Function("__h", "__Fragment", `${body}\nreturn DataTable;`);
+  return factory(h, FRAGMENT) as (props: Record<string, unknown>) => unknown;
+}
+
 async function loadPrintSheetLayout(): Promise<
   (props: PrintSheetLayoutRenderProps) => unknown
 > {
+  const DataTable = await loadDataTable();
   const fullPath = resolve(process.cwd(), "sp/components/PrintSheetLayout.tsx");
   const source = readFileSync(fullPath, "utf8");
   const transformed = await transformWithOxc(source, fullPath, {
@@ -138,10 +136,11 @@ async function loadPrintSheetLayout(): Promise<
     "__Fragment",
     "Link",
     "csvDataUri",
+    "DataTable",
     `${body}\nreturn PrintSheetLayout;`,
   );
 
-  return factory(h, FRAGMENT, Link, csvDataUri) as (
+  return factory(h, FRAGMENT, Link, csvDataUri, DataTable) as (
     props: PrintSheetLayoutRenderProps,
   ) => unknown;
 }
@@ -190,7 +189,7 @@ describe("PrintSheetLayout", () => {
     );
   });
 
-  it("renders table headers with scope='col', rows, cells, and rowKeyPrefix keys without top margin when beforeTable is omitted", async () => {
+  it("renders table through DataTable with print variant, caption, col/row scopes, and rowKeyPrefix keys without top margin when beforeTable is omitted", async () => {
     const PrintSheetLayout = await loadPrintSheetLayout();
     const tree = PrintSheetLayout({
       tableData: SAMPLE_TABLE,
@@ -201,28 +200,38 @@ describe("PrintSheetLayout", () => {
     });
     const html = renderToHtml(tree);
 
-    expect(html).toContain('<div class="print-table-wrap"><table class="print-table">');
+    expect(html).toContain(
+      '<div class="print-table-wrap" tabindex="0" role="region" aria-labelledby="sched-caption"><table class="print-table">',
+    );
+    expect(html).toContain(
+      '<caption id="sched-caption" class="sr-only">Meeting Schedule</caption>',
+    );
     expect(html).not.toContain("margin-top: 1rem");
     expect(html).toContain('<th scope="col">Week</th>');
     expect(html).toContain('<th scope="col">Part</th>');
     expect(html).toContain('<th scope="col">Assignee</th>');
+    expect(html).toContain('<th scope="row">JAN 4-10</th>');
+    expect(html).toContain('<th scope="row">JAN 11-17</th>');
     expect(html).toContain("<td>Alex Example</td>");
     expect(html).toContain("<td>Sam Sample</td>");
+  });
 
-    const tbodyRows = collectVNodesByTag(tree, "tr").filter(
-      (tr) => typeof tr.props.key === "string",
+  it("supports custom rowHeaderColumnIndex for identifying columns other than index 0", async () => {
+    const PrintSheetLayout = await loadPrintSheetLayout();
+    const html = renderToHtml(
+      PrintSheetLayout({
+        tableData: SAMPLE_TABLE,
+        congregationName: "North Congregation",
+        metaSummary: "2 week(s)",
+        csvFilename: "meeting-schedule.csv",
+        rowKeyPrefix: "sched",
+        rowHeaderColumnIndex: 1,
+      }),
     );
-    expect(tbodyRows.map((tr) => tr.props.key)).toEqual(["sched-0", "sched-1"]);
 
-    const cells = collectVNodesByTag(tree, "td");
-    expect(cells.map((td) => td.props.key)).toEqual([
-      "sched-0-0",
-      "sched-0-1",
-      "sched-0-2",
-      "sched-1-0",
-      "sched-1-1",
-      "sched-1-2",
-    ]);
+    expect(html).toContain("<td>JAN 4-10</td>");
+    expect(html).toContain('<th scope="row">Bible Reading</th>');
+    expect(html).toContain('<th scope="row">Talk</th>');
   });
 
   it("renders beforeTable above .print-table-wrap and applies marginTop: 1rem", async () => {
@@ -238,7 +247,9 @@ describe("PrintSheetLayout", () => {
     const html = renderToHtml(tree);
 
     expect(html).toContain('<div class="stat-grid">Summary cards</div>');
-    expect(html).toContain('<div class="print-table-wrap" style="margin-top: 1rem">');
+    expect(html).toContain(
+      '<div class="print-table-wrap" style="margin-top: 1rem" tabindex="0" role="region" aria-labelledby="s1-caption">',
+    );
     expect(html.indexOf("stat-grid")).toBeLessThan(html.indexOf("print-table-wrap"));
   });
 
@@ -285,7 +296,9 @@ describe("PrintSheetLayout", () => {
       }),
     );
 
-    expect(html).toContain('<div class="print-table-wrap"><table class="print-table">');
+    expect(html).toContain(
+      '<div class="print-table-wrap" tabindex="0" role="region" aria-labelledby="s1-caption"><table class="print-table">',
+    );
     expect(html).not.toContain('class="eyebrow-note"');
   });
 });

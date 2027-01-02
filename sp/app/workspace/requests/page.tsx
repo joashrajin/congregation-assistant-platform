@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { DataTable } from "../../../components/DataTable";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -166,41 +167,34 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
         {awayDates.length === 0 ? (
           <p className="eyebrow-note">No away dates recorded.</p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Publisher</th>
-                  <th>Dates</th>
-                  <th>Note</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {awayDates.map((away) => {
-                  const name = lookupParticipantDisplayName(participantIndex, away.participantId);
-                  return (
-                    <tr key={away.awayKey}>
-                      <td>{name}</td>
-                      <td>
-                        {away.startDate}
-                        {away.endDate !== away.startDate ? ` – ${away.endDate}` : ""}
-                      </td>
-                      <td>{away.note}</td>
-                      <td>
-                        <form action={removeAwayDate}>
-                          <input type="hidden" name="awayKey" value={away.awayKey} />
-                          <button type="submit" className="btn btn-secondary">
-                            Remove
-                          </button>
-                        </form>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            id="upcoming-away-dates"
+            caption="Upcoming away dates"
+            captionHidden
+            columns={[
+              { key: "publisher", header: "Publisher", isRowHeader: true },
+              { key: "dates", header: "Dates" },
+              { key: "note", header: "Note" },
+              { key: "action", header: "Action" },
+            ]}
+            rows={awayDates.map((away) => {
+              const name = lookupParticipantDisplayName(participantIndex, away.participantId);
+              return {
+                key: away.awayKey,
+                cells: [
+                  name,
+                  `${away.startDate}${away.endDate !== away.startDate ? ` – ${away.endDate}` : ""}`,
+                  away.note,
+                  <form action={removeAwayDate}>
+                    <input type="hidden" name="awayKey" value={away.awayKey} />
+                    <button type="submit" className="btn btn-secondary">
+                      Remove
+                    </button>
+                  </form>,
+                ],
+              };
+            })}
+          />
         )}
       </section>
     </AppShell>

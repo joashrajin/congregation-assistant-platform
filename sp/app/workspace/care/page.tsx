@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { DataTable } from "../../../components/DataTable";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -288,40 +289,33 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
         {families.length === 0 ? (
           <p className="eyebrow-note">No emergency households stored.</p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Household</th>
-                  <th>Group</th>
-                  <th>Members</th>
-                  <th>Encrypted record</th>
-                </tr>
-              </thead>
-              <tbody>
-                {families.map((fam) => {
-                  const memberCount = parseStringListJson(fam.memberParticipantUidsJson).length;
-                  const recordUpdatedAt = fam.recordUpdatedAt;
-                  const hasRecord =
-                    typeof recordUpdatedAt === "string" && recordUpdatedAt.trim() !== "";
-                  let recordStatus = "None";
-                  if (hasRecord) {
-                    recordStatus = encryptionReady
-                      ? "Stored (encrypted)"
-                      : "Stored (key unavailable)";
-                  }
-                  return (
-                    <tr key={fam.familyUid}>
-                      <td>{fam.householdName}</td>
-                      <td>{fam.groupLabel}</td>
-                      <td>{memberCount}</td>
-                      <td>{recordStatus}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            id="emergency-households"
+            caption="Emergency households"
+            captionHidden
+            columns={[
+              { key: "household", header: "Household", isRowHeader: true },
+              { key: "group", header: "Group" },
+              { key: "members", header: "Members" },
+              { key: "encryptedRecord", header: "Encrypted record" },
+            ]}
+            rows={families.map((fam) => {
+              const memberCount = parseStringListJson(fam.memberParticipantUidsJson).length;
+              const recordUpdatedAt = fam.recordUpdatedAt;
+              const hasRecord =
+                typeof recordUpdatedAt === "string" && recordUpdatedAt.trim() !== "";
+              let recordStatus = "None";
+              if (hasRecord) {
+                recordStatus = encryptionReady
+                  ? "Stored (encrypted)"
+                  : "Stored (key unavailable)";
+              }
+              return {
+                key: fam.familyUid,
+                cells: [fam.householdName, fam.groupLabel, memberCount, recordStatus],
+              };
+            })}
+          />
         )}
       </section>
     </AppShell>

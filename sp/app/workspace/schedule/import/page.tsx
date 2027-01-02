@@ -1,4 +1,5 @@
 import { AppShell } from "../../../../components/AppShell";
+import { DataTable } from "../../../../components/DataTable";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../../components/WorkspaceSubnav";
 import {
@@ -108,40 +109,38 @@ export default function WorkspaceScheduleImportPage({ user }: PageProps) {
             </div>
           </div>
 
-          <div className="print-table-wrap" style={{ marginTop: "0.85rem" }}>
-            <table className="print-table">
-              <thead>
-                <tr>
-                  <th scope="col">Action</th>
-                  <th scope="col">Week</th>
-                  <th scope="col">Midweek</th>
-                  <th scope="col">Weekend</th>
-                  <th scope="col">Parts</th>
-                </tr>
-              </thead>
-              <tbody>
-                {previewResult.weeks.map((week) => (
-                  <tr key={week.weekUid}>
-                    <td>
-                      <span
-                        className={
-                          week.action === "create"
-                            ? "status-pill status-ok"
-                            : "status-pill status-warn"
-                        }
-                      >
-                        {week.action}
-                      </span>
-                    </td>
-                    <td>{week.weekDate}</td>
-                    <td>{week.meetingDate}</td>
-                    <td>{week.weekendDate}</td>
-                    <td>{week.partCount}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            variant="print"
+            id="schedule-import-preview"
+            caption="Schedule import preview"
+            captionHidden
+            style={{ marginTop: "0.85rem" }}
+            columns={[
+              { key: "action", header: "Action" },
+              { key: "week", header: "Week", isRowHeader: true },
+              { key: "midweek", header: "Midweek" },
+              { key: "weekend", header: "Weekend" },
+              { key: "parts", header: "Parts" },
+            ]}
+            rows={previewResult.weeks.map((week) => ({
+              key: week.weekUid,
+              cells: [
+                <span
+                  className={
+                    week.action === "create"
+                      ? "status-pill status-ok"
+                      : "status-pill status-warn"
+                  }
+                >
+                  {week.action}
+                </span>,
+                week.weekDate,
+                week.meetingDate,
+                week.weekendDate,
+                week.partCount,
+              ],
+            }))}
+          />
         </section>
       ) : null}
 
