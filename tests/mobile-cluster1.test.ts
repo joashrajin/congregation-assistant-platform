@@ -1962,6 +1962,7 @@ describe("Cluster 1 mobile parity modules", () => {
       where: { status: { in: ["approved", "declined"] }, authorParticipantId: 3 },
       orderBy: { updatedAt: "desc" },
       limit: 20,
+    });
   });
 
   it("handles mobile notice proposal updates and 409 conflict responses without audit_events or decisionNote", async () => {

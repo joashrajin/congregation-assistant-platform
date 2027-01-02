@@ -11,6 +11,7 @@ import WorkspaceTerritoriesPage from "../sp/app/workspace/territories/page";
 import WorkspaceTalksPage from "../sp/app/workspace/talks/page";
 import WorkspaceHallPage from "../sp/app/workspace/hall/page";
 import WorkspaceNoticesPage from "../sp/app/workspace/notices/page";
+import { PrintSheetLayout } from "../sp/components/PrintSheetLayout";
 import PrintBranchReportPage from "../sp/app/workspace/prints/branch-report/page";
 import PrintSchedulePage from "../sp/app/workspace/prints/schedule/page";
 import PrintHallRotaPage from "../sp/app/workspace/prints/hall-rota/page";
@@ -179,6 +180,7 @@ function collectJsxText(node: unknown): string {
   if (Array.isArray(node)) return node.map(collectJsxText).join(" ");
   if (typeof node === "object") {
     const obj = node as { type?: unknown; props?: Record<string, unknown> };
+    if (obj.type === PrintSheetLayout) return collectJsxText(PrintSheetLayout(obj.props as never));
     const parts: string[] = [];
     if (obj.props) {
       if (typeof obj.props.value === "string") parts.push(obj.props.value);
