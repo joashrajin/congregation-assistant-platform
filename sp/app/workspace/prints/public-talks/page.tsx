@@ -1,8 +1,9 @@
 import { AppShell } from "../../../../components/AppShell";
-import { Link, type PageProps } from "spacepress/app";
+import { PrintSheetLayout } from "../../../../components/PrintSheetLayout";
+import type { PageProps } from "spacepress/app";
 import {
-  csvDataUri,
   formatPublicTalksPrintExport,
+  resolveCongregationName,
 } from "../../../../lib/print-exports";
 
 export const access = "admin";
@@ -26,60 +27,19 @@ export default async function PrintPublicTalksPage({ db, user }: PageProps) {
     }),
   ]);
 
-  const settings = settingsRows[0];
-  const congregationName = settings ? settings.congregationName : "Congregation";
+  const congregationName = resolveCongregationName(settingsRows);
   const tableData = formatPublicTalksPrintExport(talks, awayTalks);
-  const downloadHref = csvDataUri(tableData.csv);
 
   return (
     <AppShell currentPath="/workspace/prints/public-talks" user={user}>
-      <div className="print-toolbar no-print">
-        <Link className="pill-link" href="/workspace/prints">
-          ← Printable sheets
-        </Link>
-        <a
-          className="button button-secondary"
-          href={downloadHref}
-          download="public-talk-programme.csv"
-        >
-          Download CSV
-        </a>
-      </div>
-
-      <section className="print-sheet">
-        <h1>{tableData.title}</h1>
-        <p className="print-meta">
-          {congregationName} · {talks.length} home talk(s), {awayTalks.length} away talk(s) · Use
-          browser Print (<code>Ctrl+P</code> / <code>⌘+P</code>) to print or save as PDF.
-        </p>
-
-        {tableData.rows.length === 0 ? (
-          <p className="eyebrow-note">No public talks or away talks scheduled yet.</p>
-        ) : (
-          <div className="print-table-wrap">
-            <table className="print-table">
-              <thead>
-                <tr>
-                  {tableData.headers.map((header) => (
-                    <th key={header} scope="col">
-                      {header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {tableData.rows.map((row, rowIdx) => (
-                  <tr key={`talks-${String(rowIdx)}`}>
-                    {row.map((cell, cellIdx) => (
-                      <td key={`talks-${String(rowIdx)}-${String(cellIdx)}`}>{cell}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <PrintSheetLayout
+        tableData={tableData}
+        congregationName={congregationName}
+        metaSummary={`${String(talks.length)} home talk(s), ${String(awayTalks.length)} away talk(s)`}
+        csvFilename="public-talk-programme.csv"
+        rowKeyPrefix="talks"
+        emptyMessage="No public talks or away talks scheduled yet."
+      />
     </AppShell>
   );
 }
