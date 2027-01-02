@@ -111,6 +111,9 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const requestedUid = typeof visitedRaw === "string" ? visitedRaw.trim() : "";
   // A change that leaves the notes out keeps them; empty notes clear them.
   const notesSent = body.notes !== undefined;
+  if (notesSent && typeof body.notes !== "string") {
+    return mobileError(400, "invalid_request", "notes must be a string.");
+  }
   const notesRaw = typeof body.notes === "string" ? body.notes.trim().slice(0, 2000) : "";
 
   const [existing, people, view] = await Promise.all([

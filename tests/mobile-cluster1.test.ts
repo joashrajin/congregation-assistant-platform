@@ -1197,6 +1197,11 @@ describe("Cluster 1 mobile parity modules", () => {
     expect((await save({ status: "completed" })).body.notes).toBe("Private about the elder");
     expect(row().notesEncrypted).toBe(stored);
 
+    // Non-string (e.g. null): refused, and stored notes remain intact.
+    const invalidNotes = await save({ notes: null });
+    expect(invalidNotes.status).toBe(400);
+    expect(row().notesEncrypted).toBe(stored);
+
     // Another person without saying what happens to the notes: refused, and nothing changes.
     const moved = await save({ householdParticipantId: "part-pub" });
     expect(moved.status).toBe(409);
