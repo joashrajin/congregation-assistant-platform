@@ -274,6 +274,7 @@ interface DeviceRow {
   accessExpiresAt: string;
   refreshTokenHash: string;
   refreshExpiresAt: string;
+  previousRefreshTokenHash?: string | null;
   inboxVersionTokenHash: string;
   revokedAt: string | null;
   lastSeenAt: string | null;
@@ -1009,6 +1010,106 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
     expect(response.status).toBe(200);
     expect(mock.getDeviceUpdateCalls()).toBe(1);
     expect(mock.devices[0]?.lastSeenAt).not.toBeNull();
+  });
+
+  describe("a renewal whose answer never reached the phone", () => {
+    function setupPhone() {
+      const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+      const fixture = makeSignedRequestFixture({ tokenKey });
+      const firstRefresh = realRandomBytes(32).toString("base64url");
+      fixture.device.publicKeySpkiB64 = publicKey
+        .export({ format: "der", type: "spki" })
+        .toString("base64");
+      fixture.device.refreshTokenHash = hashMobileSecret("mobile.refresh", firstRefresh, tokenKey);
+      const mock = makeMockDb({ devices: [fixture.device], participants: [fixture.participant] });
+
+      const headersFor = (method: string, route: string, token: string) => {
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const nonce = `nonce_${realRandomBytes(12).toString("hex")}`;
+        const signer = createSign("sha256");
+        signer.update(
+          buildCanonicalRequest({ method, route, query: {}, body: "", timestamp, nonce, token }),
+          "utf8",
+        );
+        return {
+          authorization: `Bearer ${token}`,
+          "x-clm-device-id": fixture.device.deviceUid,
+          "x-clm-timestamp": timestamp,
+          "x-clm-nonce": nonce,
+          "x-clm-signature": signer.sign(privateKey).toString("base64url"),
+        };
+      };
+      const renew = async (token: string) => {
+        const route = "/clm-mobile/v1/token/refresh";
+        const response = await tokenRefreshPost(
+          { headers: headersFor("POST", route, token), query: makeQuery(), body: "" } as never,
+          { db: mock.db } as never,
+        );
+        const body = JSON.parse(String((response as unknown as { body: string }).body)) as {
+          accessToken: string;
+          refreshToken: string;
+        };
+        return { status: response.status, ...body };
+      };
+      const useLogin = async (token: string) => {
+        const routePath = "/clm-mobile/v1/schedule";
+        const result = await authenticateMobileRequest({
+          method: "GET",
+          routePath,
+          headers: headersFor("GET", routePath, token),
+          query: makeQuery(),
+          body: "",
+          db: mock.db,
+          requiredScopes: ["schedule:read"],
+        });
+        return result.ok;
+      };
+      return { mock, firstRefresh, renew, useLogin };
+    }
+
+    it("renews again with the same token, however often the answer is lost", async () => {
+      const { firstRefresh, renew, useLogin } = setupPhone();
+      const lostOnce = await renew(firstRefresh);
+      const lostTwice = await renew(firstRefresh);
+      const received = await renew(firstRefresh);
+      expect([lostOnce.status, lostTwice.status, received.status]).toEqual([200, 200, 200]);
+      // Only the login of the last answer counts.
+      expect(await useLogin(lostOnce.accessToken)).toBe(false);
+      expect(await useLogin(received.accessToken)).toBe(true);
+    });
+
+    it("retires the token before it as soon as the phone uses the new login", async () => {
+      const { mock, firstRefresh, renew, useLogin } = setupPhone();
+      const received = await renew(firstRefresh);
+      expect(mock.devices[0]?.previousRefreshTokenHash).toBe(
+        hashMobileSecret("mobile.refresh", firstRefresh, tokenKey),
+      );
+      expect(await useLogin(received.accessToken)).toBe(true);
+      expect(mock.devices[0]?.previousRefreshTokenHash).toBeNull();
+      expect((await renew(firstRefresh)).status).toBe(401);
+
+      // Cleared once: later requests write nothing extra.
+      const writes = mock.getDeviceUpdateCalls();
+      expect(await useLogin(received.accessToken)).toBe(true);
+      expect(mock.getDeviceUpdateCalls()).toBe(writes);
+      expect((await renew(received.refreshToken)).status).toBe(200);
+    });
+
+    it("keeps only one token back, and none for a phone that was disconnected", async () => {
+      const { mock, firstRefresh, renew } = setupPhone();
+      const second = await renew(firstRefresh);
+      expect((await renew(second.refreshToken)).status).toBe(200);
+      expect((await renew(firstRefresh)).status).toBe(401);
+
+      mock.devices[0]!.revokedAt = new Date().toISOString();
+      expect((await renew(second.refreshToken)).status).toBe(401);
+    });
+
+    it("never accepts the token before it as an access token", async () => {
+      const { firstRefresh, renew, useLogin } = setupPhone();
+      await renew(firstRefresh);
+      expect(await useLogin(firstRefresh)).toBe(false);
+    });
   });
 
   it("performs only 1 mobile_devices.update in POST /clm-mobile/v1/disconnect and records revokedAt + lastSeenAt", async () => {

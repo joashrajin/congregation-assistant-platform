@@ -239,6 +239,7 @@ export interface AuthenticatedMobileDevice {
   scopes: string[];
   accessExpiresAt: string;
   refreshExpiresAt: string;
+  presentedTokenHash: string;
   tokenKey: Buffer;
 }
 
@@ -477,7 +478,14 @@ export async function authenticateMobileRequest(params: {
     keys.tokenKey,
   );
   const storedHash = isRefresh ? device.refreshTokenHash : device.accessTokenHash;
-  if (!constantTimeEqualHex(presentedHash, storedHash)) {
+  const previousRefreshHash = device.previousRefreshTokenHash ?? "";
+  // A phone that never received the answer to its last renewal still holds the
+  // token before it. That token may renew again until the new login is used.
+  const isRecovery =
+    isRefresh &&
+    previousRefreshHash !== "" &&
+    constantTimeEqualHex(presentedHash, previousRefreshHash);
+  if (!isRecovery && !constantTimeEqualHex(presentedHash, storedHash)) {
     return {
       ok: false,
       device: null,
@@ -617,7 +625,13 @@ export async function authenticateMobileRequest(params: {
       const lastSeenMs = parseMobileDateTimeMs(device.lastSeenAt);
       shouldUpdateLastSeen = !Number.isFinite(lastSeenMs) || nowMs - lastSeenMs >= MOBILE_LAST_SEEN_THROTTLE_MS;
     }
-    if (shouldUpdateLastSeen) {
+    if (previousRefreshHash !== "") {
+      // The phone holds the current login, so the token before it is never needed again.
+      await params.db.system.mobile_devices.update(device.id, {
+        lastSeenAt: nowIso,
+        previousRefreshTokenHash: null,
+      });
+    } else if (shouldUpdateLastSeen) {
       await params.db.system.mobile_devices.update(device.id, {
         lastSeenAt: nowIso,
       });
@@ -665,6 +679,7 @@ export async function authenticateMobileRequest(params: {
       scopes,
       accessExpiresAt,
       refreshExpiresAt,
+      presentedTokenHash: presentedHash,
       tokenKey: keys.tokenKey,
     },
     query: verifiedQuery,

@@ -5,6 +5,7 @@ import {
   createShepherdingCall,
   deleteShepherdingCall,
   resolveEmergencyDeletionRequest,
+  setShepherdingCallPerson,
 } from "../../../care-actions";
 import { readValidConfiguredKeys } from "../../../lib/crypto";
 import {
@@ -12,6 +13,10 @@ import {
   decryptProtectedText,
 } from "../../../lib/mobile-care-and-witnessing";
 import { parseStringListJson } from "../../../lib/mobile-requests";
+import {
+  indexParticipantsById,
+  lookupParticipantDisplayName,
+} from "../../../lib/participant-lookup";
 
 export const access = "admin";
 
@@ -32,12 +37,13 @@ function formatElders(one: string | null | undefined, two: string | null | undef
 export default async function WorkspaceCarePage({ db, user }: PageProps) {
   const createCallState = useFormState(createShepherdingCall);
   const deleteCallState = useFormState(deleteShepherdingCall);
+  const setPersonState = useFormState(setShepherdingCallPerson);
   const resolveState = useFormState(resolveEmergencyDeletionRequest);
 
   const keys = readValidConfiguredKeys();
   const encryptionReady = keys !== null;
 
-  const [calls, families, deletionRequests] = await Promise.all([
+  const [calls, families, deletionRequests, participants] = await Promise.all([
     db.system.shepherding_calls.list({
       orderBy: { scheduledDate: "desc" },
       limit: 120,
@@ -53,13 +59,21 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
       },
     }),
     db.system.emergency_deletion_requests.list({ limit: 100 }),
+    db.system.participants.list({
+      orderBy: { displayName: "asc" },
+      limit: 2000,
+      columns: { id: true, participantUid: true, displayName: true, active: true },
+    }),
   ]);
+  const participantsById = indexParticipantsById(participants);
+  const activePeople = participants.filter((p) => p.active);
 
   const openRequests = deletionRequests.filter((r) => r.status === "open");
   const resolvedRequests = deletionRequests.filter((r) => r.status !== "open");
   const errorMessage =
     createCallState.error?.message ??
     deleteCallState.error?.message ??
+    setPersonState.error?.message ??
     resolveState.error?.message ??
     "";
 
@@ -94,6 +108,11 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
           <p>Shepherding call entry saved.</p>
         </div>
       )}
+      {setPersonState.result && (
+        <div className="notice notice-ok" role="status">
+          <p>Visited person saved.</p>
+        </div>
+      )}
       {deleteCallState.result && (
         <div className="notice notice-ok" role="status">
           <p>Shepherding call entry deleted.</p>
@@ -108,6 +127,22 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
       <section className="section">
         <h2>Add shepherding call</h2>
         <form className="card" action={createShepherdingCall}>
+          <div className="field">
+            <label htmlFor="callPerson">Person to visit</label>
+            <select id="callPerson" name="participantUid" required defaultValue="">
+              <option value="" disabled>
+                Choose publisher&hellip;
+              </option>
+              {activePeople.map((p) => (
+                <option key={p.participantUid} value={p.participantUid}>
+                  {p.displayName}
+                </option>
+              ))}
+            </select>
+            <p className="eyebrow-note">
+              Elders do not see calls on themselves or their family in the app.
+            </p>
+          </div>
           <div className="field-grid">
             <div className="field">
               <label htmlFor="callDate">Scheduled date</label>
@@ -164,6 +199,10 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
               const hasCiphertext =
                 typeof call.notesEncrypted === "string" && call.notesEncrypted.trim() !== "";
               const eldersLabel = formatElders(call.elderOneName, call.elderTwoName);
+              const visitedName =
+                typeof call.participantId === "number"
+                  ? lookupParticipantDisplayName(participantsById, call.participantId)
+                  : null;
               let notesDisplay = "";
               let notesLocked = false;
               if (hasCiphertext) {
@@ -201,6 +240,7 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
                           {call.groupLabel}
                         </span>
                       )}
+                      {visitedName !== null && <p>Visit to {visitedName}</p>}
                       {eldersLabel !== "" && <p className="eyebrow-note">{eldersLabel}</p>}
                     </div>
                     <form action={deleteShepherdingCall}>
@@ -210,6 +250,35 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
                       </button>
                     </form>
                   </div>
+                  {visitedName === null && (
+                    <form action={setShepherdingCallPerson} style={{ marginTop: "0.5rem" }}>
+                      <input type="hidden" name="callUid" value={call.callUid} />
+                      <div className="field">
+                        <label htmlFor={`person-${call.callUid}`}>
+                          Who does this call visit? Until this is filled in, only the Coordinator
+                          sees it in the app.
+                        </label>
+                        <select
+                          id={`person-${call.callUid}`}
+                          name="participantUid"
+                          required
+                          defaultValue=""
+                        >
+                          <option value="" disabled>
+                            Choose publisher&hellip;
+                          </option>
+                          {activePeople.map((p) => (
+                            <option key={p.participantUid} value={p.participantUid}>
+                              {p.displayName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button type="submit" className="btn btn-secondary">
+                        Save person
+                      </button>
+                    </form>
+                  )}
                   {call.skipReason && (
                     <p className="eyebrow-note" style={{ marginTop: "0.35rem" }}>
                       Skip reason: {call.skipReason}

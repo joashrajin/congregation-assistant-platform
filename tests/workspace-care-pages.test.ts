@@ -130,6 +130,7 @@ interface CareActionsModule {
   cancelWitnessingBooking: ActionFn;
   createShepherdingCall: ActionFn;
   deleteShepherdingCall: ActionFn;
+  setShepherdingCallPerson: ActionFn;
   resolveEmergencyDeletionRequest: ActionFn;
   decideNoticeProposal: ActionFn;
   markAssignmentNoticeHandled: ActionFn;
@@ -290,6 +291,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     "cancelWitnessingBooking",
     "createShepherdingCall",
     "deleteShepherdingCall",
+    "setShepherdingCallPerson",
     "resolveEmergencyDeletionRequest",
     "decideNoticeProposal",
     "markAssignmentNoticeHandled",
@@ -321,6 +323,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     careActions.cancelWitnessingBooking,
     careActions.createShepherdingCall,
     careActions.deleteShepherdingCall,
+    careActions.setShepherdingCallPerson,
     careActions.resolveEmergencyDeletionRequest,
     careActions.decideNoticeProposal,
     careActions.markAssignmentNoticeHandled,
@@ -661,6 +664,46 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     expect(html).not.toContain("Top secret pastoral note");
     expect(html).not.toContain(ciphertext);
     expect(html).toContain('href="/workspace"');
+  });
+
+  it("records who a shepherding call visits, and asks for it on calls that have nobody yet", async () => {
+    setValidKeys();
+    const db = makeDb({
+      participants: new MockTable([
+        { id: 5, participantUid: "part_five", displayName: "Publisher Five", active: true },
+      ]),
+    });
+    await expect(
+      actions.createShepherdingCall(
+        { db, user: ADMIN_USER },
+        { scheduledDate: "2027-01-21", participantUid: "part_gone" },
+      ),
+    ).rejects.toThrow(/not found/);
+    await actions.createShepherdingCall(
+      { db, user: ADMIN_USER },
+      { scheduledDate: "2027-01-21", participantUid: "part_five" },
+    );
+    const old = (await actions.createShepherdingCall(
+      { db, user: ADMIN_USER },
+      { scheduledDate: "2027-01-22" },
+    )) as { callUid: string };
+    expect(db.system.shepherding_calls.rows.map((r) => r.participantId)).toEqual([5, null]);
+
+    const CarePage = await loadPageFn("sp/app/workspace/care/page.tsx");
+    const before = renderToHtml(await CarePage({ db }));
+    expect(before).toContain("Visit to Publisher Five");
+    expect(before.split("Who does this call visit?")).toHaveLength(2);
+
+    await actions.setShepherdingCallPerson(
+      { db, user: ADMIN_USER },
+      { callUid: old.callUid, participantUid: "part_five" },
+    );
+    expect(db.system.shepherding_calls.rows[1]!.participantId).toBe(5);
+    expect(renderToHtml(await CarePage({ db }))).not.toContain("Who does this call visit?");
+
+    const audit = JSON.stringify(db.system.audit_events.rows);
+    expect(audit).not.toContain("Publisher Five");
+    expect(audit).not.toContain("part_five");
   });
 
   it("renders /workspace/witnessing and /workspace/requests with back link to /workspace", async () => {

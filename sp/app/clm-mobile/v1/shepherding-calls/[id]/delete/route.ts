@@ -1,6 +1,6 @@
 import type { RouteCtx, RouteRequest, RouteResponse } from "spacepress/server";
 import { mobileError, mobileJson, requireMobileAuth } from "../../../../../../lib/mobile-http";
-import { isElderAuthorized } from "../../../../../../lib/mobile-care-and-witnessing";
+import { isShepherdingCoordinator } from "../../../../../../lib/mobile-shepherding";
 
 export const access = "anyone";
 
@@ -13,8 +13,12 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
   });
   if (!auth.ok) return auth.response!;
   const device = auth.device!;
-  if (!isElderAuthorized(device.mode, device.participantRoleKind)) {
-    return mobileError(403, "forbidden", "Shepherding records are restricted to elders.");
+  if (!isShepherdingCoordinator(device.mode, device.participantRoleKind)) {
+    return mobileError(
+      403,
+      "shepherding_forbidden",
+      "Only the Coordinator can delete shepherding calls.",
+    );
   }
   const rows = await db.system.shepherding_calls.list({ where: { callUid: id }, limit: 1 });
   const row = rows[0];
