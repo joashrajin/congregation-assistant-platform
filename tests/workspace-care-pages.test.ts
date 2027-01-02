@@ -142,7 +142,12 @@ class MockTable {
   rows: MockRow[] = [];
   nextId = 1;
   deletedIds: number[] = [];
-  listCalls: Array<{ columns?: Record<string, boolean>; bytes: number }> = [];
+  listCalls: Array<{
+    where?: Record<string, unknown>;
+    limit?: number;
+    columns?: Record<string, boolean>;
+    bytes: number;
+  }> = [];
   getCalls: Array<{ id: number; columns?: Record<string, boolean>; bytes: number }> = [];
 
   constructor(seed: MockRow[] = []) {
@@ -176,6 +181,14 @@ class MockTable {
     let items = [...this.rows];
     if (opts?.where) {
       for (const [k, v] of Object.entries(opts.where)) {
+        if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+          const ops = v as Record<string, unknown>;
+          if ("in" in ops && Array.isArray(ops.in)) {
+            const allowed = ops.in;
+            items = items.filter((r) => allowed.includes(r[k]));
+            continue;
+          }
+        }
         items = items.filter((r) => r[k] === v);
       }
     }
@@ -184,6 +197,8 @@ class MockTable {
     }
     const projected = items.map((r) => this.projectRow(r, opts?.columns));
     this.listCalls.push({
+      where: opts?.where,
+      limit: opts?.limit,
       columns: opts?.columns,
       bytes: Buffer.byteLength(JSON.stringify(projected), "utf8"),
     });
@@ -274,6 +289,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
   const careWitnessing = await import("../sp/lib/mobile-care-and-witnessing");
   const requestsLib = await import("../sp/lib/mobile-requests");
   const lookupLib = await import("../sp/lib/participant-lookup");
+  const witnessingBookingsLib = await import("../sp/lib/witnessing-bookings");
 
   const fnNameMatch = /async function (\w+)/.exec(body);
   const fnName = fnNameMatch?.[1] ?? "Page";
@@ -300,6 +316,9 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     "parseStringListJson",
     "indexParticipantsById",
     "lookupParticipantDisplayName",
+    "getMergedShiftBookedParticipants",
+    "loadWitnessingBookingsByShift",
+    "participantUidKey",
     `${body}\nreturn ${fnName};`,
   );
 
@@ -331,6 +350,9 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     requestsLib.parseStringListJson,
     lookupLib.indexParticipantsById,
     lookupLib.lookupParticipantDisplayName,
+    witnessingBookingsLib.getMergedShiftBookedParticipants,
+    witnessingBookingsLib.loadWitnessingBookingsByShift,
+    witnessingBookingsLib.participantUidKey,
   ) as (props: { db: MockDb }) => Promise<unknown>;
 }
 
@@ -747,5 +769,199 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     const htmlNoKeys = renderToHtml(await CarePage({ db: dbNoKeys }));
     expect(htmlNoKeys).toContain("Stored (key unavailable)");
     expect(dbNoKeys.system.emergency_families.listCalls[0]!.columns?.recordEncrypted).toBeUndefined();
+  });
+
+  it("scopes /workspace/witnessing queries to active shifts past 2,000 historical bookings, projects participants, and resolves names in O(1)", async () => {
+    const historicalShifts: MockRow[] = [];
+    const historicalBookings: MockRow[] = [];
+    let bookingId = 1;
+
+    // 220 inactive shifts with 10 historical bookings each = 2,200 inactive bookings (>2,000 cap)
+    for (let s = 0; s < 220; s += 1) {
+      const shiftUid = `shift_old_${String(s).padStart(4, "0")}`;
+      historicalShifts.push({
+        id: s + 1,
+        shiftUid,
+        shiftDate: "2026-01-01",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: `Archived Location ${s}`,
+        capacity: 10,
+        bookedJson: "[]",
+        active: false,
+      });
+      for (let slot = 0; slot < 10; slot += 1) {
+        historicalBookings.push({
+          id: bookingId,
+          shiftUid,
+          slotIndex: slot,
+          participantUid: `part_old_${slot}`,
+          bookedAt: "2026-01-01T08:00:00.000Z",
+        });
+        bookingId += 1;
+      }
+    }
+
+    // Active shift added AFTER 220 inactive shifts and 2,200 historical bookings
+    historicalShifts.push({
+      id: 9001,
+      shiftUid: "shift_active_live",
+      shiftDate: "2027-02-15",
+      startTime: "10:00",
+      endTime: "12:00",
+      locationLabel: "Central Station Plaza",
+      capacity: 4,
+      bookedJson: JSON.stringify(["part_missing_fallback"]),
+      active: true,
+    });
+    historicalBookings.push(
+      {
+        id: bookingId++,
+        shiftUid: "shift_active_live",
+        slotIndex: 0,
+        participantUid: "part_active_1",
+        bookedAt: "2027-02-01T09:00:00.000Z",
+      },
+      {
+        id: bookingId++,
+        shiftUid: "shift_active_live",
+        slotIndex: 1,
+        participantUid: "constructor",
+        bookedAt: "2027-02-01T09:05:00.000Z",
+      },
+    );
+
+    const participantRows: MockRow[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      participantRows.push({
+        id: i + 1,
+        participantUid: `part_extra_${i}`,
+        displayName: `Extra Publisher ${i}`,
+        email: `extra${i}@example.test`,
+        phone: "555-0199",
+        notes: "sensitive-unused-column",
+      });
+    }
+    participantRows.push(
+      {
+        id: 1001,
+        participantUid: "part_active_1",
+        displayName: "Active Publisher One",
+        email: "active1@example.test",
+        notes: "unused",
+      },
+      {
+        id: 1002,
+        participantUid: "constructor",
+        displayName: "Proto Safe Publisher",
+        email: "proto@example.test",
+        notes: "unused",
+      },
+    );
+
+    // Track participantUid property reads to verify O(1) indexing instead of linear scans
+    let participantUidReads = 0;
+    const participantsTable = new MockTable(participantRows);
+    const origParticipantsList = participantsTable.list.bind(participantsTable);
+    participantsTable.list = async (opts) => {
+      const rows = await origParticipantsList(opts);
+      return rows.map((row) => {
+        const uidVal = row.participantUid;
+        const wrapped: MockRow = { ...row };
+        Object.defineProperty(wrapped, "participantUid", {
+          enumerable: true,
+          get() {
+            participantUidReads += 1;
+            return uidVal;
+          },
+        });
+        return wrapped;
+      });
+    };
+
+    const db = makeDb({
+      public_witnessing_shifts: new MockTable(historicalShifts),
+      public_witnessing_bookings: new MockTable(historicalBookings),
+      participants: participantsTable,
+    });
+
+    const WitnessingPage = await loadPageFn("sp/app/workspace/witnessing/page.tsx");
+    const html = renderToHtml(await WitnessingPage({ db }));
+
+    // Active shift and all three booked participants (scoped booking rows + prototype-like key + fallback) render
+    expect(html).toContain("Upcoming shifts (1)");
+    expect(html).toContain("Central Station Plaza");
+    expect(html).toContain("3/4 booked");
+    expect(html).toContain("Active Publisher One");
+    expect(html).toContain("Proto Safe Publisher");
+    expect(html).toContain("part_missing_fallback");
+    expect(html).not.toContain("Archived Location");
+
+    // Verify active filter on shifts, scoped chunked query on bookings, and column projection on participants
+    expect(db.system.public_witnessing_shifts.listCalls).toHaveLength(1);
+    expect(db.system.public_witnessing_shifts.listCalls[0]!.where).toEqual({ active: true });
+
+    expect(db.system.public_witnessing_bookings.listCalls).toHaveLength(1);
+    expect(db.system.public_witnessing_bookings.listCalls[0]!.where).toEqual({
+      shiftUid: { in: ["shift_active_live"] },
+    });
+    expect(db.system.public_witnessing_bookings.listCalls[0]!.columns).toEqual({
+      shiftUid: true,
+      participantUid: true,
+    });
+    expect(db.system.public_witnessing_bookings.listCalls[0]!.limit).toBeGreaterThanOrEqual(10);
+
+    expect(db.system.participants.listCalls).toHaveLength(1);
+    expect(db.system.participants.listCalls[0]!.columns).toEqual({
+      participantUid: true,
+      displayName: true,
+    });
+
+    // O(P) single pass to index participants rather than O(S * C * P) linear scans
+    expect(participantUidReads).toBe(participantRows.length);
+  });
+
+  it("skips booking and participant queries on /workspace/witnessing when no active shifts exist and chunks >250 shifts", async () => {
+    const dbEmpty = makeDb({
+      public_witnessing_shifts: new MockTable([
+        {
+          id: 1,
+          shiftUid: "shift_inactive_only",
+          shiftDate: "2026-05-01",
+          startTime: "09:00",
+          endTime: "11:00",
+          locationLabel: "Inactive Spot",
+          capacity: 2,
+          bookedJson: "[]",
+          active: false,
+        },
+      ]),
+    });
+
+    const WitnessingPage = await loadPageFn("sp/app/workspace/witnessing/page.tsx");
+    const emptyHtml = renderToHtml(await WitnessingPage({ db: dbEmpty }));
+    expect(emptyHtml).toContain("No public witnessing shifts scheduled yet.");
+    expect(dbEmpty.system.public_witnessing_shifts.listCalls).toHaveLength(1);
+    expect(dbEmpty.system.public_witnessing_bookings.listCalls).toHaveLength(0);
+    expect(dbEmpty.system.participants.listCalls).toHaveLength(0);
+
+    // Verify chunking of >250 shiftUids in loadWitnessingBookingsByShift
+    const { loadWitnessingBookingsByShift, witnessingShiftKey } = await import(
+      "../sp/lib/witnessing-bookings"
+    );
+    const shiftUids = Array.from({ length: 300 }, (_, i) => `shift_chunk_${i}`);
+    const dbChunk = makeDb({
+      public_witnessing_bookings: new MockTable([
+        { id: 1, shiftUid: "shift_chunk_0", slotIndex: 0, participantUid: "part_first" },
+        { id: 2, shiftUid: "shift_chunk_299", slotIndex: 0, participantUid: "part_last" },
+      ]),
+    });
+
+    const grouped = await loadWitnessingBookingsByShift(dbChunk as never, shiftUids);
+    expect(dbChunk.system.public_witnessing_bookings.listCalls).toHaveLength(2);
+    expect(dbChunk.system.public_witnessing_bookings.listCalls[0]!.limit).toBe(2500);
+    expect(dbChunk.system.public_witnessing_bookings.listCalls[1]!.limit).toBe(500);
+    expect(grouped[witnessingShiftKey("shift_chunk_0")]).toEqual(["part_first"]);
+    expect(grouped[witnessingShiftKey("shift_chunk_299")]).toEqual(["part_last"]);
   });
 });
