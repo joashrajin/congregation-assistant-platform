@@ -267,11 +267,14 @@ describe("Workspace card headings and outline across all 13 routes", () => {
       CardHeader,
       createShepherdingCall: stubAction("createShepherdingCall"),
       deleteShepherdingCall: stubAction("deleteShepherdingCall"),
+      setShepherdingCallPerson: stubAction("setShepherdingCallPerson"),
       resolveEmergencyDeletionRequest: stubAction("resolveEmergencyDeletionRequest"),
       readValidConfiguredKeys: () => null,
       SHEPHERDING_NOTE_PURPOSE: "shepherding_note",
       decryptProtectedText: () => ({ ok: false }),
       parseStringListJson,
+      indexParticipantsById,
+      lookupParticipantDisplayName,
     });
 
     const html = renderToHtml(
@@ -279,16 +282,32 @@ describe("Workspace card headings and outline across all 13 routes", () => {
         db: {
           system: {
             shepherding_calls: {
+              list: vi.fn(async (opts?: { where?: { participantId?: { isNull?: boolean } } }) => {
+                if (opts?.where?.participantId?.isNull) {
+                  return [];
+                }
+                return [
+                  {
+                    callUid: "call-1",
+                    participantId: 1,
+                    scheduledDate: "2026-07-05",
+                    status: "planned",
+                    groupLabel: "Group 1",
+                    elderOneName: "Alex",
+                    elderTwoName: "Jordan",
+                    skipReason: "",
+                    notesEncrypted: "",
+                  },
+                ];
+              }),
+            },
+            participants: {
               list: vi.fn(async () => [
                 {
-                  callUid: "call-1",
-                  scheduledDate: "2026-07-05",
-                  status: "planned",
-                  groupLabel: "Group 1",
-                  elderOneName: "Alex",
-                  elderTwoName: "Jordan",
-                  skipReason: "",
-                  notesEncrypted: "",
+                  id: 1,
+                  participantUid: "part-1",
+                  displayName: "Pat Publisher",
+                  active: true,
                 },
               ]),
             },
@@ -314,6 +333,7 @@ describe("Workspace card headings and outline across all 13 routes", () => {
     assertNoStrongInCardHeaders(html);
     expect(html).toContain('<article class="card">');
     expect(html).toContain("<h3>2026-07-05</h3>");
+    expect(html).toContain("Visit to Pat Publisher");
     expect(html).toContain("<h3>Request req-1</h3>");
   });
 

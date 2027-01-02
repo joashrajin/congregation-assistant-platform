@@ -2570,4 +2570,383 @@ describe("mobile hall duties & maintenance parity", () => {
     expect(fetchCalls).toHaveLength(2);
     expect(fetchCalls[0]?.body.hallDuties).toHaveLength(260);
   });
+
+  describe("applyBridgeBatchToDb cleared cleaning-week tombstones", () => {
+    it("deletes an existing row on pull sync (trackConflicts: false) with rowVersion: 1 tombstone", async () => {
+      const mock = createMockDb({
+        hall_bridge_duties: [
+          {
+            id: 7001,
+            dutyKey: "2026-12-28:gardening",
+            hallUid: "hall_riverside",
+            weekStart: "2026-12-28",
+            duty: "gardening",
+            holderPeerId: "riverside",
+            localGroupLabel: null,
+            rowVersion: 1,
+            updatedAtIso: "2026-12-20T09:00:00Z",
+          },
+        ],
+      });
+
+      const res = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "gardening",
+              holderPeerId: null,
+              rowVersion: 1,
+              updatedAt: "2026-12-20T09:15:30Z",
+            },
+          ],
+        },
+        { trackConflicts: false },
+      );
+
+      expect(res).toEqual({ applied: 1, skipped: 0, conflicts: [] });
+      expect(mock.tables.hall_bridge_duties).toHaveLength(0);
+    });
+
+    it("treats a tombstone for a non-existent dutyKey as an idempotent no-op", async () => {
+      const mock = createMockDb();
+
+      const res = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 1,
+              updatedAt: "2026-12-20T09:15:30Z",
+            },
+          ],
+        },
+        { trackConflicts: false },
+      );
+
+      expect(res).toEqual({ applied: 0, skipped: 1, conflicts: [] });
+      expect(mock.tables.hall_bridge_duties).toHaveLength(0);
+    });
+
+    it("continues to skip malformed holderPeerId values", async () => {
+      const mock = createMockDb({
+        hall_bridge_duties: [
+          {
+            id: 7002,
+            dutyKey: "2026-12-28:cleaning",
+            hallUid: "hall_riverside",
+            weekStart: "2026-12-28",
+            duty: "cleaning",
+            holderPeerId: "riverside",
+            localGroupLabel: null,
+            rowVersion: 1,
+            updatedAtIso: "2026-12-20T09:00:00Z",
+          },
+        ],
+      });
+
+      const res = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: "",
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: "   ",
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: undefined,
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: 123,
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: "INVALID!",
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+          ],
+        },
+        { trackConflicts: false },
+      );
+
+      expect(res).toEqual({ applied: 0, skipped: 5, conflicts: [] });
+      expect(mock.tables.hall_bridge_duties).toHaveLength(1);
+    });
+
+    it("enforces rowVersion conflict semantics for tombstones when trackConflicts is true", async () => {
+      const mock = createMockDb({
+        hall_bridge_duties: [
+          {
+            id: 7003,
+            dutyKey: "2026-12-28:cleaning",
+            hallUid: "hall_riverside",
+            weekStart: "2026-12-28",
+            duty: "cleaning",
+            holderPeerId: "riverside",
+            localGroupLabel: null,
+            rowVersion: 2,
+            updatedAtIso: "2026-12-20T10:00:00Z",
+          },
+        ],
+      });
+
+      const staleRes = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 1,
+              updatedAt: "2026-12-20T09:00:00Z",
+            },
+          ],
+        },
+        { trackConflicts: true },
+      );
+      expect(staleRes.applied).toBe(0);
+      expect(staleRes.conflicts).toHaveLength(1);
+      expect(staleRes.conflicts[0]?.resource).toBe("hallDuties");
+      expect(staleRes.conflicts[0]?.key).toBe("2026-12-28:cleaning");
+      expect(mock.tables.hall_bridge_duties).toHaveLength(1);
+
+      const equalRes = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:30:00Z",
+            },
+          ],
+        },
+        { trackConflicts: true },
+      );
+      expect(equalRes).toEqual({ applied: 0, skipped: 1, conflicts: [] });
+      expect(mock.tables.hall_bridge_duties).toHaveLength(1);
+
+      const newerRes = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 3,
+              updatedAt: "2026-12-20T11:00:00Z",
+            },
+          ],
+        },
+        { trackConflicts: true },
+      );
+      expect(newerRes).toEqual({ applied: 1, skipped: 0, conflicts: [] });
+      expect(mock.tables.hall_bridge_duties).toHaveLength(0);
+    });
+
+    it("coalesces same-batch assign->tombstone (new & existing) and tombstone->assign cleanly", async () => {
+      const mock = createMockDb({
+        hall_bridge_duties: [
+          {
+            id: 7004,
+            dutyKey: "2026-12-28:cleaning",
+            hallUid: "hall_riverside",
+            weekStart: "2026-12-28",
+            duty: "cleaning",
+            holderPeerId: "riverside",
+            localGroupLabel: null,
+            rowVersion: 1,
+            updatedAtIso: "2026-12-20T09:00:00Z",
+          },
+          {
+            id: 7005,
+            dutyKey: "2027-01-04:gardening",
+            hallUid: "hall_riverside",
+            weekStart: "2027-01-04",
+            duty: "gardening",
+            holderPeerId: "riverside",
+            localGroupLabel: null,
+            rowVersion: 1,
+            updatedAtIso: "2026-12-20T09:00:00Z",
+          },
+        ],
+      });
+
+      const sys = mock.system as {
+        hall_bridge_duties: {
+          create: (data: Record<string, unknown>) => Promise<Row>;
+          update: (id: number, patch: Record<string, unknown>) => Promise<Row>;
+          purge: (id: number) => Promise<void>;
+        };
+      };
+      const createSpy = vi.spyOn(sys.hall_bridge_duties, "create");
+      const updateSpy = vi.spyOn(sys.hall_bridge_duties, "update");
+      const purgeSpy = vi.spyOn(sys.hall_bridge_duties, "purge");
+
+      const res = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            // New assign -> tombstone (net 0 DB writes)
+            {
+              weekStart: "2027-01-11",
+              duty: "cleaning",
+              holderPeerId: "lakeside-south",
+              rowVersion: 1,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+            {
+              weekStart: "2027-01-11",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:05:00Z",
+            },
+            // Existing assign -> tombstone (purges id 7004, no update)
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: "lakeside-south",
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 3,
+              updatedAt: "2026-12-20T10:05:00Z",
+            },
+            // Existing tombstone -> assign (restores id 7005, updates instead of duplicate create, no purge)
+            {
+              weekStart: "2027-01-04",
+              duty: "gardening",
+              holderPeerId: null,
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+            {
+              weekStart: "2027-01-04",
+              duty: "gardening",
+              holderPeerId: "lakeside-south",
+              rowVersion: 3,
+              updatedAt: "2026-12-20T10:05:00Z",
+            },
+          ],
+        },
+        { trackConflicts: true },
+      );
+
+      expect(res).toEqual({ applied: 6, skipped: 0, conflicts: [] });
+      expect(createSpy).toHaveBeenCalledTimes(0);
+      expect(purgeSpy).toHaveBeenCalledTimes(1);
+      expect(purgeSpy).toHaveBeenCalledWith(7004);
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(updateSpy).toHaveBeenCalledWith(7005, {
+        holderPeerId: "lakeside-south",
+        rowVersion: 3,
+        updatedAtIso: "2026-12-20T10:05:00Z",
+      });
+      expect(mock.tables.hall_bridge_duties).toHaveLength(1);
+      expect(mock.tables.hall_bridge_duties[0]?.id).toBe(7005);
+      expect(mock.tables.hall_bridge_duties[0]?.holderPeerId).toBe("lakeside-south");
+    });
+
+    it("forbids partner tombstones and cross-hall host tombstones with clm_bridge_forbidden", async () => {
+      const mock = createMockDb({
+        hall_bridge_duties: [
+          {
+            id: 7006,
+            dutyKey: "2026-12-28:cleaning",
+            hallUid: "hall_other",
+            weekStart: "2026-12-28",
+            duty: "cleaning",
+            holderPeerId: "lakeside-south",
+            localGroupLabel: null,
+            rowVersion: 1,
+            updatedAtIso: "2026-12-20T09:00:00Z",
+          },
+        ],
+      });
+
+      const partnerRes = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_other",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+          ],
+        },
+        {
+          trackConflicts: true,
+          actor: { role: "partner", peerId: "riverside" },
+        },
+      );
+      expect(partnerRes.forbidden?.code).toBe("clm_bridge_forbidden");
+      expect(mock.tables.hall_bridge_duties).toHaveLength(1);
+
+      const crossHallHostRes = await applyBridgeBatchToDb(
+        mock.system,
+        "hall_riverside",
+        {
+          hallDuties: [
+            {
+              weekStart: "2026-12-28",
+              duty: "cleaning",
+              holderPeerId: null,
+              rowVersion: 2,
+              updatedAt: "2026-12-20T10:00:00Z",
+            },
+          ],
+        },
+        {
+          trackConflicts: true,
+          actor: { role: "host", peerId: "riverside" },
+        },
+      );
+      expect(crossHallHostRes.forbidden?.code).toBe("clm_bridge_forbidden");
+      expect(mock.tables.hall_bridge_duties).toHaveLength(1);
+    });
+  });
 });

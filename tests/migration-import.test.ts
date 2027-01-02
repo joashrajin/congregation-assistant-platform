@@ -476,6 +476,8 @@ describe("migration import device revocation preservation", () => {
     const activeUpdateCall = db.system.mobile_devices.updateCalls.find((c) => c.id === 11);
     expect(activeUpdateCall).toBeDefined();
     expect("revokedAt" in (activeUpdateCall?.data ?? {})).toBe(false);
+    // The imported login replaces the stored one, so no older token may renew it
+    expect(activeUpdateCall?.data.previousRefreshTokenHash).toBeNull();
 
     // After import: revoked device still receives HTTP 401
     const postRevokedRes = await getMobileMe(

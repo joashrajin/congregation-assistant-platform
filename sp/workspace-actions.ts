@@ -1679,6 +1679,7 @@ export const applyMigrationBundle = mutation(
             accessExpiresAt: d.accessExpiresAt,
             refreshTokenHash: d.refreshTokenHash,
             refreshExpiresAt: d.refreshExpiresAt,
+            previousRefreshTokenHash: null,
             inboxVersionTokenHash,
             lastSeenAt: d.lastSeenAt,
           });

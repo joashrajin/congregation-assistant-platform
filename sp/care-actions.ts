@@ -194,6 +194,7 @@ export const cancelWitnessingBooking = mutation(
 
 export interface CreateShepherdingCallInput {
   scheduledDate: string;
+  participantUid?: string;
   groupLabel?: string;
   status?: string;
   elderOneName?: string;
@@ -214,6 +215,21 @@ export const createShepherdingCall = mutation(
     const statusRaw = (input.status ?? "planned").trim();
     const status: "planned" | "completed" | "skipped" =
       statusRaw === "completed" ? "completed" : statusRaw === "skipped" ? "skipped" : "planned";
+
+    const participantUid = (input.participantUid ?? "").trim();
+    let participantId: number | null = null;
+    if (participantUid !== "") {
+      const people = await db.system.participants.list({
+        where: { participantUid },
+        limit: 1,
+        columns: { id: true },
+      });
+      const person = people[0];
+      if (!person) {
+        throw new HttpError(404, "not_found", "The person to visit was not found.");
+      }
+      participantId = person.id;
+    }
 
     const groupRaw = (input.groupLabel ?? "").trim();
     const groupLabel = groupRaw !== "" ? groupRaw.slice(0, 60) : undefined;
@@ -242,6 +258,7 @@ export const createShepherdingCall = mutation(
     const nowIso = new Date().toISOString();
     const created = await db.system.shepherding_calls.create({
       callUid,
+      participantId,
       groupLabel,
       scheduledDate,
       status,
@@ -259,6 +276,55 @@ export const createShepherdingCall = mutation(
       actorUserId: user.id,
       outcome: "ok",
       summary: `Shepherding call entry created (${status}).`,
+      createdAt: nowIso,
+    });
+
+    return { ok: true, callUid };
+  },
+);
+
+export interface SetShepherdingCallPersonInput {
+  callUid: string;
+  participantUid: string;
+}
+
+/** Record who an existing call visits, so elders' phones know whose call it is. */
+export const setShepherdingCallPerson = mutation(
+  { access: "admin", rateLimit: "60/min" },
+  async ({ db, user }, input: SetShepherdingCallPersonInput) => {
+    if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
+    const callUid = input.callUid.trim();
+    const participantUid = input.participantUid.trim();
+    if (!isValidRequestId(callUid) || participantUid === "") {
+      throw new HttpError(422, "invalid_input", "Choose the person this call visits.");
+    }
+    const rows = await db.system.shepherding_calls.list({ where: { callUid }, limit: 1 });
+    const row = rows[0];
+    if (!row) {
+      throw new HttpError(404, "not_found", "Shepherding call not found.");
+    }
+    const people = await db.system.participants.list({
+      where: { participantUid },
+      limit: 1,
+      columns: { id: true },
+    });
+    const person = people[0];
+    if (!person) {
+      throw new HttpError(404, "not_found", "The person to visit was not found.");
+    }
+
+    const nowIso = new Date().toISOString();
+    await db.system.shepherding_calls.update(row.id, {
+      participantId: person.id,
+      updatedAt: nowIso,
+    });
+    await db.system.audit_events.create({
+      action: "care.shepherding_call_person_set",
+      targetType: "shepherding_call",
+      targetId: row.id,
+      actorUserId: user.id,
+      outcome: "ok",
+      summary: "Visited person recorded on a shepherding call.",
       createdAt: nowIso,
     });
 

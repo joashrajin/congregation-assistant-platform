@@ -34,6 +34,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     accessExpiresAt: accessEndDate.toISOString(),
     refreshTokenHash: hashMobileSecret("mobile.refresh", refreshToken, device.tokenKey),
     refreshExpiresAt: MOBILE_NEVER_EXPIRES_ISO,
+    previousRefreshTokenHash: device.presentedTokenHash,
     lastSeenAt: now.toISOString(),
   });
 

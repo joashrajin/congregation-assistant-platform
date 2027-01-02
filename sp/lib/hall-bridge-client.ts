@@ -195,7 +195,7 @@ interface NormalizedDutyInput {
   dutyKey: string;
   weekStart: string;
   duty: BridgeDutyKind;
-  holderPeerId: string;
+  holderPeerId: string | null;
   rowVersion: number;
   updatedAt: string;
 }
@@ -341,7 +341,19 @@ export async function applyBridgeBatchToDb(
     const item = raw as Record<string, unknown>;
     const weekStart = typeof item.weekStart === "string" ? item.weekStart.trim() : "";
     const dutyRaw = typeof item.duty === "string" ? item.duty.trim() : "";
-    const holderPeerId = typeof item.holderPeerId === "string" ? item.holderPeerId.trim() : "";
+    const rawHolderPeerId = item.holderPeerId;
+    let holderPeerId: string | null = null;
+    let isValidHolder = false;
+    if (rawHolderPeerId === null) {
+      holderPeerId = null;
+      isValidHolder = true;
+    } else if (typeof rawHolderPeerId === "string") {
+      const trimmedHolder = rawHolderPeerId.trim();
+      if (isValidPeerId(trimmedHolder)) {
+        holderPeerId = trimmedHolder;
+        isValidHolder = true;
+      }
+    }
     const rowVersion =
       typeof item.rowVersion === "number" ? Math.floor(item.rowVersion) : trackConflicts ? 0 : 1;
     const updatedAtRaw = typeof item.updatedAt === "string" ? item.updatedAt.trim() : "";
@@ -351,7 +363,7 @@ export async function applyBridgeBatchToDb(
     if (
       !isValidBridgeDate(weekStart) ||
       (dutyRaw !== "cleaning" && dutyRaw !== "gardening") ||
-      !isValidPeerId(holderPeerId) ||
+      !isValidHolder ||
       rowVersion < 1 ||
       updatedAt === ""
     ) {
@@ -866,13 +878,60 @@ export async function applyBridgeBatchToDb(
 
   // Phase 3: Evaluate version rules, conflicts, merges, and coalesce writes per unique key.
   const plannedDutyOrder: string[] = [];
+  const plannedDutyWriteAdded: Record<string, true> = {};
   const plannedDutyWrites: Record<string, DutyMemoryState> = {};
+  const plannedDutyDeleteOrder: string[] = [];
+  const plannedDutyDeleteAdded: Record<string, true> = {};
+  const plannedDutyDeletes: Record<string, number> = {};
 
   for (let i = 0; i < validDuties.length; i += 1) {
     const item = validDuties[i];
     if (!item) continue;
     const mapKey = bridgeMapKey(item.dutyKey);
     const existing = Object.hasOwn(dutyStateByKey, mapKey) ? dutyStateByKey[mapKey] : undefined;
+    const incomingHolder = item.holderPeerId;
+
+    if (incomingHolder === null) {
+      if (!existing) {
+        skipped += 1;
+        continue;
+      }
+      if (existing.hallUid !== hallUid) {
+        skipped += 1;
+        continue;
+      }
+      if (trackConflicts) {
+        if (item.rowVersion === existing.rowVersion) {
+          skipped += 1;
+          continue;
+        }
+        if (item.rowVersion < existing.rowVersion) {
+          conflicts.push({
+            resource: "hallDuties",
+            key: item.dutyKey,
+            current: serializeDutyRow(existing),
+          });
+          continue;
+        }
+      } else if (item.rowVersion < existing.rowVersion) {
+        skipped += 1;
+        continue;
+      }
+      if (Object.hasOwn(plannedDutyWrites, mapKey)) {
+        delete plannedDutyWrites[mapKey];
+      }
+      if (existing.id !== null) {
+        if (!Object.hasOwn(plannedDutyDeleteAdded, mapKey)) {
+          plannedDutyDeleteAdded[mapKey] = true;
+          plannedDutyDeleteOrder.push(mapKey);
+        }
+        plannedDutyDeletes[mapKey] = existing.id;
+      }
+      delete dutyStateByKey[mapKey];
+      applied += 1;
+      continue;
+    }
+
     if (existing) {
       if (existing.hallUid !== hallUid) {
         skipped += 1;
@@ -898,12 +957,15 @@ export async function applyBridgeBatchToDb(
         }
         if (
           item.rowVersion === existing.rowVersion &&
-          existing.holderPeerId === item.holderPeerId &&
+          existing.holderPeerId === incomingHolder &&
           existing.updatedAtIso >= item.updatedAt
         ) {
           skipped += 1;
           continue;
         }
+      }
+      if (Object.hasOwn(plannedDutyDeletes, mapKey)) {
+        delete plannedDutyDeletes[mapKey];
       }
       const nextState: DutyMemoryState = {
         id: existing.id,
@@ -911,28 +973,38 @@ export async function applyBridgeBatchToDb(
         dutyKey: item.dutyKey,
         weekStart: item.weekStart,
         duty: item.duty,
-        holderPeerId: item.holderPeerId,
+        holderPeerId: incomingHolder,
         rowVersion: item.rowVersion,
         updatedAtIso: item.updatedAt,
       };
       dutyStateByKey[mapKey] = nextState;
-      if (!Object.hasOwn(plannedDutyWrites, mapKey)) {
+      if (!Object.hasOwn(plannedDutyWriteAdded, mapKey)) {
+        plannedDutyWriteAdded[mapKey] = true;
         plannedDutyOrder.push(mapKey);
       }
       plannedDutyWrites[mapKey] = nextState;
     } else {
+      let restoredId: number | null = null;
+      if (Object.hasOwn(plannedDutyDeletes, mapKey)) {
+        const deletedId = plannedDutyDeletes[mapKey];
+        if (typeof deletedId === "number") {
+          restoredId = deletedId;
+        }
+        delete plannedDutyDeletes[mapKey];
+      }
       const nextState: DutyMemoryState = {
-        id: null,
+        id: restoredId,
         hallUid,
         dutyKey: item.dutyKey,
         weekStart: item.weekStart,
         duty: item.duty,
-        holderPeerId: item.holderPeerId,
+        holderPeerId: incomingHolder,
         rowVersion: item.rowVersion,
         updatedAtIso: item.updatedAt,
       };
       dutyStateByKey[mapKey] = nextState;
-      if (!Object.hasOwn(plannedDutyWrites, mapKey)) {
+      if (!Object.hasOwn(plannedDutyWriteAdded, mapKey)) {
+        plannedDutyWriteAdded[mapKey] = true;
         plannedDutyOrder.push(mapKey);
       }
       plannedDutyWrites[mapKey] = nextState;
@@ -1122,7 +1194,7 @@ export async function applyBridgeBatchToDb(
     applied += 1;
   }
 
-  // Phase 4: Execute all coalesced create/update operations in bounded parallel write waves.
+  // Phase 4: Execute all coalesced create/update/purge operations in bounded parallel write waves.
   const writeTasks: (() => Promise<unknown>)[] = [];
 
   for (let i = 0; i < plannedDutyOrder.length; i += 1) {
@@ -1152,6 +1224,14 @@ export async function applyBridgeBatchToDb(
         }),
       );
     }
+  }
+
+  for (let i = 0; i < plannedDutyDeleteOrder.length; i += 1) {
+    const mapKey = plannedDutyDeleteOrder[i];
+    if (!mapKey || !Object.hasOwn(plannedDutyDeletes, mapKey)) continue;
+    const deleteId = plannedDutyDeletes[mapKey];
+    if (typeof deleteId !== "number") continue;
+    writeTasks.push(() => db.hall_bridge_duties.purge(deleteId));
   }
 
   for (let i = 0; i < plannedCardOrder.length; i += 1) {

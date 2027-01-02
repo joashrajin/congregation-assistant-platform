@@ -43,6 +43,7 @@ import {
   GET as getShepherding,
   PUT as putShepherding,
 } from "../sp/app/clm-mobile/v1/shepherding-calls/route";
+import { POST as deleteShepherding } from "../sp/app/clm-mobile/v1/shepherding-calls/[id]/delete/route";
 import { GET as getShepherdingOverview } from "../sp/app/clm-mobile/v1/shepherding-calls/overview/route";
 import { GET as getWitnessing } from "../sp/app/clm-mobile/v1/public-witnessing/route";
 import { POST as postBookShift } from "../sp/app/clm-mobile/v1/public-witnessing/shifts/[id]/book/route";
@@ -216,7 +217,9 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         const list = tables[name] ?? [];
         const idx = list.findIndex((r) => r.id === id);
         if (idx < 0) throw new Error(`Missing row ${name}#${id}`);
-        const updated = { ...list[idx], ...patch } as Row;
+        // As in SpacePress: undefined leaves a column untouched, null clears it.
+        const written = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+        const updated = { ...list[idx], ...written } as Row;
         list[idx] = updated;
         return updated;
       },
@@ -1027,7 +1030,225 @@ describe("Cluster 1 mobile parity modules", () => {
     });
   });
 
-  it("projects only status on shepherding-calls overview and preserves tally fallback", async () => {
+  function addElderDevice(
+    db: ReturnType<typeof setupEnvAndDevices>["db"],
+    deviceId: string,
+    rowId: number,
+    participantId: number,
+    mode: "participant" | "admin" = "participant",
+  ) {
+    const keys = makeKeypair();
+    const token = randomBytes(24).toString("base64url");
+    db.tables.mobile_devices.push({
+      id: rowId,
+      deviceUid: deviceId,
+      participantId,
+      mode,
+      platform: "android",
+      scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+      publicKeySpkiB64: keys.spkiB64,
+      accessTokenHash: hashMobileSecret(
+        "mobile.access",
+        token,
+        Buffer.from(process.env.CLM_TOKEN_KEY ?? "", "hex"),
+      ),
+      accessExpiresAt: "2099-01-01T00:00:00.000Z",
+      refreshExpiresAt: "2099-01-01T00:00:00.000Z",
+      revokedAt: null,
+    });
+    return { deviceId, token, privateKey: keys.privateKey };
+  }
+
+  function setupShepherding() {
+    const env = setupEnvAndDevices();
+    const { db } = env;
+    const person = (id: number, uid: string, displayName: string, roleKind: string) => ({
+      id,
+      participantUid: uid,
+      displayName,
+      roleKind,
+      active: true,
+      privacyNoticeRevisionAck: 0,
+    });
+    db.tables.participants.push(
+      person(3, "part-elder", "Ben Elder", "elder"),
+      person(4, "part-spouse", "Dora Elder", "publisher"),
+      person(5, "part-secretary", "Carl Secretary", "secretary"),
+    );
+    db.tables.emergency_families.push({
+      id: 50,
+      familyUid: "fam-1",
+      groupLabel: "Group 1",
+      householdName: "Elder household",
+      memberParticipantUidsJson: JSON.stringify(["part-elder", "part-spouse"]),
+    });
+    const call = (id: number, callUid: string, participantId: number | null, status: string) => ({
+      id,
+      callUid,
+      participantId,
+      scheduledDate: "2027-01-15",
+      status,
+    });
+    db.tables.shepherding_calls.push(
+      call(1, "call-publisher", 2, "planned"),
+      call(2, "call-elder", 3, "completed"),
+      call(3, "call-spouse", 4, "completed"),
+      call(4, "call-nobody", null, "skipped"),
+      call(5, "call-secretary", 5, "planned"),
+    );
+    return {
+      ...env,
+      elder: addElderDevice(db, "dev-elder", 12, 3),
+      secretary: addElderDevice(db, "dev-secretary", 13, 5, "admin"),
+    };
+  }
+
+  it("leaves calls about an elder, their family, or nobody on record out of that elder's app", async () => {
+    const { db, coord, elder, secretary } = setupShepherding();
+    const ctx = { db } as never;
+    const list = async (who: typeof elder) => {
+      const res = await getShepherding(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/shepherding-calls", ...who }) as never,
+        ctx,
+      );
+      expect(res.status).toBe(200);
+      return parseBody(res).calls.map((c: { id: string }) => c.id);
+    };
+    const totals = async (who: typeof elder) =>
+      parseBody(
+        await getShepherdingOverview(
+          signRequest({ method: "GET", routePath: "/clm-mobile/v1/shepherding-calls/overview", ...who }) as never,
+          ctx,
+        ),
+      ).totals;
+
+    expect(await list(coord)).toEqual([
+      "call-publisher",
+      "call-elder",
+      "call-spouse",
+      "call-nobody",
+      "call-secretary",
+    ]);
+    expect(await list(elder)).toEqual(["call-publisher", "call-secretary"]);
+    expect(await list(secretary)).toEqual(["call-publisher", "call-elder", "call-spouse"]);
+    expect(await totals(elder)).toEqual({ total: 2, planned: 2, completed: 0, skipped: 0 });
+    expect((await totals(coord)).total).toBe(5);
+  });
+
+  it("refuses an elder's save on a call about them, and keeps the visited person on a change", async () => {
+    const { db, coord, elder } = setupShepherding();
+    const ctx = { db } as never;
+    const save = (who: typeof elder, body: Record<string, unknown>) =>
+      putShepherding(
+        signRequest({
+          method: "PUT",
+          routePath: "/clm-mobile/v1/shepherding-calls",
+          body: JSON.stringify({ scheduledDate: "2027-02-01", ...body }),
+          ...who,
+        }) as never,
+        ctx,
+      );
+    const before = JSON.stringify(db.tables.shepherding_calls);
+
+    for (const body of [
+      { id: "call-elder" },
+      { id: "call-spouse", householdParticipantId: "part-pub" },
+      { id: "call-nobody", householdParticipantId: "part-pub" },
+      { id: "call-publisher", householdParticipantId: "part-elder" },
+      { householdParticipantId: "part-spouse" },
+    ]) {
+      const res = await save(elder, body);
+      expect(res.status).toBe(409);
+      expect(parseBody(res).code).toBe("clm_shepherding_own_call");
+    }
+    expect((await save(elder, {})).status).toBe(400);
+    expect((await save(elder, { householdParticipantId: "part-unknown" })).status).toBe(404);
+    expect(JSON.stringify(db.tables.shepherding_calls)).toBe(before);
+
+    const changed = await save(elder, { id: "call-publisher", status: "completed" });
+    expect(changed.status).toBe(200);
+    expect(parseBody(changed).householdParticipantId).toBe("part-pub");
+    expect(db.tables.shepherding_calls[0]?.participantId).toBe(2);
+
+    expect((await save(coord, { id: "call-nobody", householdParticipantId: "part-pub" })).status).toBe(200);
+    expect(db.tables.shepherding_calls[3]?.participantId).toBe(2);
+  });
+
+  it("does not carry a call's old notes to another visited person, and clears or keeps notes as asked", async () => {
+    const { db, coord, elder } = setupShepherding();
+    const ctx = { db } as never;
+    const save = async (body: Record<string, unknown>) => {
+      const res = await putShepherding(
+        signRequest({
+          method: "PUT",
+          routePath: "/clm-mobile/v1/shepherding-calls",
+          body: JSON.stringify({ id: "call-elder", scheduledDate: "2027-02-01", ...body }),
+          ...coord,
+        }) as never,
+        ctx,
+      );
+      return { status: res.status, body: parseBody(res) };
+    };
+    const row = () => db.tables.shepherding_calls.find((r) => r.callUid === "call-elder")!;
+
+    expect((await save({ notes: "Private about the elder" })).body.notes).toBe("Private about the elder");
+    const stored = row().notesEncrypted;
+    expect(stored).toBeTruthy();
+
+    // Left out: kept, and the answer says so.
+    expect((await save({ status: "completed" })).body.notes).toBe("Private about the elder");
+    expect(row().notesEncrypted).toBe(stored);
+
+    // Non-string (e.g. null): refused, and stored notes remain intact.
+    const invalidNotes = await save({ notes: null });
+    expect(invalidNotes.status).toBe(400);
+    expect(row().notesEncrypted).toBe(stored);
+
+    // Another person without saying what happens to the notes: refused, and nothing changes.
+    const moved = await save({ householdParticipantId: "part-pub" });
+    expect(moved.status).toBe(409);
+    expect(moved.body.code).toBe("clm_shepherding_notes_required");
+    expect(row().participantId).toBe(3);
+
+    const cleared = await save({ householdParticipantId: "part-pub", notes: "" });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.notes).toBe("");
+    expect(row().participantId).toBe(2);
+    expect(row().notesEncrypted).toBe("");
+
+    const list = parseBody(
+      await getShepherding(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/shepherding-calls", ...elder }) as never,
+        ctx,
+      ),
+    );
+    expect(JSON.stringify(list)).not.toContain("Private about the elder");
+  });
+
+  it("lets only the Coordinator delete a shepherding call", async () => {
+    const { db, coord, elder, secretary, pub } = setupShepherding();
+    const ctx = { db } as never;
+    const remove = (who: typeof elder) =>
+      deleteShepherding(
+        signRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/shepherding-calls/call-publisher/delete",
+          params: { id: "call-publisher" },
+          ...who,
+        }) as never,
+        ctx,
+      );
+    for (const who of [pub, elder, secretary]) {
+      const res = await remove(who);
+      expect(res.status).toBe(403);
+      expect(parseBody(res).code).toBe("clm_shepherding_forbidden");
+    }
+    expect(db.tables.shepherding_calls).toHaveLength(5);
+    expect((await remove(coord)).status).toBe(200);
+    expect(db.tables.shepherding_calls.map((r) => r.callUid)).not.toContain("call-publisher");
+  });
+
+  it("projects only status and the visited person on shepherding-calls overview and preserves tally fallback", async () => {
     const { db, coord, pub } = setupEnvAndDevices();
     db.tables.shepherding_calls.push(
       { id: 1, status: "planned", notesEncrypted: "c".repeat(4000) },
@@ -1060,7 +1281,7 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(shepQuery).toEqual({
       table: "shepherding_calls",
       method: "list",
-      opts: { limit: 500, columns: { status: true } },
+      opts: { limit: 500, columns: { status: true, participantId: true } },
     });
   });
 
