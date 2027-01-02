@@ -59,26 +59,47 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
   };
   let nextId = 5000;
 
+  function matchesWhere(r: Row, where?: Record<string, unknown>): boolean {
+    if (!where) return true;
+    return Object.entries(where).every(([k, v]) => {
+      if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+        const ops = v as Record<string, unknown>;
+        if ("isNull" in ops) {
+          const isMissing = r[k] === null || r[k] === undefined;
+          if (ops.isNull === true && !isMissing) return false;
+          if (ops.isNull === false && isMissing) return false;
+        }
+        if ("in" in ops && Array.isArray(ops.in)) {
+          if (!ops.in.includes(r[k])) return false;
+        }
+        const val = String(r[k] ?? "");
+        if ("gte" in ops && typeof ops.gte === "string" && val < ops.gte) return false;
+        if ("lte" in ops && typeof ops.lte === "string" && val > ops.lte) return false;
+        if ("lt" in ops && typeof ops.lt === "string" && !(val < ops.lt)) return false;
+        return true;
+      }
+      return r[k] === v;
+    });
+  }
+
+  function projectRow(r: Row, columns?: Record<string, boolean>): Row {
+    if (!columns) return r;
+    const selectedKeys = Object.entries(columns)
+      .filter(([, include]) => include)
+      .map(([key]) => key);
+    const projected: Record<string, unknown> = {};
+    for (const key of selectedKeys) {
+      if (key in r) {
+        projected[key] = r[key];
+      }
+    }
+    return projected as Row;
+  }
+
   function makeTable(name: string) {
     return {
       list: async (opts?: ListOpts) => {
-        let rows = (tables[name] ?? []).filter((r) => {
-          if (!opts?.where) return true;
-          return Object.entries(opts.where).every(([k, v]) => {
-            if (v !== null && typeof v === "object" && !Array.isArray(v)) {
-              const ops = v as Record<string, unknown>;
-              if ("in" in ops && Array.isArray(ops.in)) {
-                if (!ops.in.includes(r[k])) return false;
-              }
-              const val = String(r[k] ?? "");
-              if ("gte" in ops && typeof ops.gte === "string" && val < ops.gte) return false;
-              if ("lte" in ops && typeof ops.lte === "string" && val > ops.lte) return false;
-              if ("lt" in ops && typeof ops.lt === "string" && !(val < ops.lt)) return false;
-              return true;
-            }
-            return r[k] === v;
-          });
-        });
+        let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
         if (opts?.orderBy) {
           const entries = Object.entries(opts.orderBy);
           rows = [...rows].sort((a, b) => {
@@ -93,22 +114,17 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         }
         const sliced = rows.slice(0, opts?.limit ?? rows.length);
         if (opts?.columns) {
-          const selectedKeys = Object.entries(opts.columns)
-            .filter(([, include]) => include)
-            .map(([key]) => key);
-          return sliced.map((r) => {
-            const projected: Record<string, unknown> = {};
-            for (const key of selectedKeys) {
-              if (key in r) {
-                projected[key] = r[key];
-              }
-            }
-            return projected as Row;
-          });
+          return sliced.map((r) => projectRow(r, opts.columns));
         }
         return sliced;
       },
-      get: async (id: number) => (tables[name] ?? []).find((r) => r.id === id) ?? null,
+      count: async (opts?: { where?: Record<string, unknown> }) =>
+        (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where)).length,
+      get: async (id: number, opts?: { columns?: Record<string, boolean> }) => {
+        const found = (tables[name] ?? []).find((r) => r.id === id) ?? null;
+        if (!found) return null;
+        return projectRow(found, opts?.columns);
+      },
       create: async (data: Record<string, unknown>) => {
         const row: Row = { id: ++nextId, ...data };
         if (!tables[name]) tables[name] = [];
@@ -1765,6 +1781,477 @@ describe("Phase 2 mobile admin/pairing parity routes and /hall-rota", () => {
       );
       expect(secRevoke.status).toBe(404);
       expect(mock.tables.mobile_pairing_grants[0]?.revokedAt).toBeNull();
+    });
+  });
+
+  describe("query optimization regressions (targeted lookups, SQL count, column projections, chunked IN)", () => {
+    it("resolves target participants without 500-row scans on POST /mobile/pairings, /connect-links, and /mobile/connect-links", async () => {
+      const mock = seedBase();
+      const participantListCalls: ListOpts[] = [];
+      const participantGetCalls: { id: number; columns?: Record<string, boolean> }[] = [];
+
+      const origList = mock.db.system.participants.list;
+      mock.db.system.participants.list = async (opts?: ListOpts) => {
+        participantListCalls.push(opts ?? {});
+        return origList(opts);
+      };
+      const origGet = mock.db.system.participants.get;
+      mock.db.system.participants.get = async (id: number, opts?: { columns?: Record<string, boolean> }) => {
+        participantGetCalls.push({ id, columns: opts?.columns });
+        return origGet(id, opts);
+      };
+
+      // 1) POST /mobile/pairings with participantUid string
+      const uidRes = await postMobilePairing(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/mobile/pairings",
+          body: JSON.stringify({ mode: "auto", clientType: "android", participantId: "part_pub_01" }),
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(uidRes.status).toBe(201);
+
+      // 2) POST /mobile/pairings with numeric wpUserId
+      const wpRes = await postMobilePairing(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/mobile/pairings",
+          body: JSON.stringify({ mode: "auto", clientType: "android", wpUserId: 2 }),
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(wpRes.status).toBe(201);
+
+      // 3) POST /connect-links with numeric-string fallback ("3" -> id 3)
+      const numericStrRes = await postDeviceConnectLink(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/connect-links",
+          body: JSON.stringify({ participantId: "3", clientType: "android" }),
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(numericStrRes.status).toBe(201);
+      expect(readJson(numericStrRes).participantName).toBe("Jordan Ellis");
+
+      // 4) POST /mobile/connect-links with participantUid string
+      const mobileLinkRes = await postMobileConnectLink(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/mobile/connect-links",
+          body: JSON.stringify({ participantId: "part_pub_01" }),
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(mobileLinkRes.status).toBe(201);
+
+      // None of the calls performed a 500-row participant scan
+      expect(participantListCalls.some((c) => c.limit === 500)).toBe(false);
+      // Every participant list lookup was a targeted participantUid lookup with limit 1 and explicit columns
+      expect(participantListCalls.length).toBeGreaterThan(0);
+      for (const call of participantListCalls) {
+        expect(call.limit).toBe(1);
+        expect(call.where).toHaveProperty("participantUid");
+        expect(call.columns).toEqual({
+          id: true,
+          participantUid: true,
+          displayName: true,
+          groupLabel: true,
+          roleKind: true,
+          active: true,
+        });
+      }
+      // Targeted get() lookups for wpUserId=2 and numeric-string fallback "3" used explicit columns
+      const projectedGets = participantGetCalls.filter((c) => c.columns !== undefined);
+      expect(projectedGets.map((c) => c.id)).toEqual([2, 3]);
+      for (const call of projectedGets) {
+        expect(call.columns).toEqual({
+          id: true,
+          participantUid: true,
+          displayName: true,
+          groupLabel: true,
+          roleKind: true,
+          active: true,
+        });
+      }
+    });
+
+    it("uses SQL count() with isNull/gte filters in countWaitingGrantsForMaker even with >500 historical grants", async () => {
+      const futureIso = new Date(Date.now() + 3600 * 1000).toISOString();
+      const pastIso = new Date(Date.now() - 3600 * 1000).toISOString();
+      const grants: Row[] = [];
+
+      // 520 historical (consumed / revoked / expired) grants for Coordinator (-1)
+      for (let i = 0; i < 520; i += 1) {
+        grants.push({
+          id: 1000 + i,
+          grantUid: `grant_hist_${i}`,
+          participantId: 3,
+          mode: "participant",
+          clientType: "android",
+          scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+          tokenHash: `h${String(i).padStart(3, "0")}${"a".repeat(60)}`,
+          createdByUserId: -1,
+          expiresAt: i % 3 === 2 ? pastIso : futureIso,
+          consumedAt: i % 3 === 0 ? pastIso : null,
+          revokedAt: i % 3 === 1 ? pastIso : null,
+          createdAt: pastIso,
+        });
+      }
+      // Plus 50 active waiting grants (total 570 grants for this maker)
+      for (let i = 0; i < 50; i += 1) {
+        grants.push({
+          id: 2000 + i,
+          grantUid: `grant_wait_over500_${i}`,
+          participantId: 3,
+          mode: "participant",
+          clientType: "android",
+          scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+          tokenHash: `w${String(i).padStart(3, "0")}${"b".repeat(60)}`,
+          createdByUserId: -1,
+          expiresAt: futureIso,
+          consumedAt: null,
+          revokedAt: null,
+          createdAt: new Date().toISOString(),
+        });
+      }
+
+      const mock = seedBase({ mobile_pairing_grants: grants });
+      const grantListCalls: ListOpts[] = [];
+      const grantCountCalls: { where?: Record<string, unknown> }[] = [];
+
+      const origGrantList = mock.db.system.mobile_pairing_grants.list;
+      mock.db.system.mobile_pairing_grants.list = async (opts?: ListOpts) => {
+        grantListCalls.push(opts ?? {});
+        return origGrantList(opts);
+      };
+      const origGrantCount = mock.db.system.mobile_pairing_grants.count;
+      mock.db.system.mobile_pairing_grants.count = async (opts?: { where?: Record<string, unknown> }) => {
+        grantCountCalls.push(opts ?? {});
+        return origGrantCount(opts);
+      };
+
+      const rateRes = await postMobilePairing(
+        makeSignedRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/mobile/pairings",
+          body: JSON.stringify({ mode: "auto", clientType: "android", participantId: "part_pub_01" }),
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(rateRes.status).toBe(429);
+      expect(readJson(rateRes).code).toBe("clm_rate_limited");
+      expect(grantListCalls).toHaveLength(0);
+      expect(grantCountCalls).toHaveLength(1);
+      expect(grantCountCalls[0]?.where).toMatchObject({
+        createdByUserId: -1,
+        consumedAt: { isNull: true },
+        revokedAt: { isNull: true },
+      });
+      expect(typeof (grantCountCalls[0]?.where?.expiresAt as Record<string, unknown>)?.gte).toBe("string");
+    });
+
+    it("pushes waiting filters and projections to GET /mobile/pairings and loads only referenced participants", async () => {
+      const futureIso = new Date(Date.now() + 3600 * 1000).toISOString();
+      const pastIso = new Date(Date.now() - 3600 * 1000).toISOString();
+      const mock = seedBase({
+        mobile_pairing_grants: [
+          {
+            id: 3001,
+            grantUid: "grant_waiting_01",
+            participantId: 3,
+            mode: "participant",
+            clientType: "android",
+            scopesJson: JSON.stringify(["schedule:read"]),
+            tokenHash: "c".repeat(64),
+            createdByUserId: -2, // Created by Secretary (participant id 2)
+            expiresAt: futureIso,
+            consumedAt: null,
+            revokedAt: null,
+            createdAt: "2026-10-10T10:00:00.000Z",
+          },
+          {
+            id: 3002,
+            grantUid: "grant_consumed_01",
+            participantId: 4,
+            mode: "participant",
+            clientType: "android",
+            scopesJson: JSON.stringify(["schedule:read"]),
+            tokenHash: "d".repeat(64),
+            createdByUserId: -1,
+            expiresAt: futureIso,
+            consumedAt: pastIso,
+            revokedAt: null,
+            createdAt: "2026-10-09T10:00:00.000Z",
+          },
+        ],
+      });
+
+      const grantListCalls: ListOpts[] = [];
+      const participantListCalls: ListOpts[] = [];
+
+      const origGrantList = mock.db.system.mobile_pairing_grants.list;
+      mock.db.system.mobile_pairing_grants.list = async (opts?: ListOpts) => {
+        grantListCalls.push(opts ?? {});
+        return origGrantList(opts);
+      };
+      const origParticipantList = mock.db.system.participants.list;
+      mock.db.system.participants.list = async (opts?: ListOpts) => {
+        participantListCalls.push(opts ?? {});
+        return origParticipantList(opts);
+      };
+
+      const res = await getMobilePairings(
+        makeSignedRequest({
+          method: "GET",
+          routePath: "/clm-mobile/v1/mobile/pairings",
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(res.status).toBe(200);
+      const codes = readJson(res).codes as Record<string, unknown>[];
+      expect(codes).toHaveLength(1);
+      expect(codes[0]?.id).toBe("grant_waiting_01");
+      expect(codes[0]?.participantName).toBe("Jordan Ellis");
+      expect(codes[0]?.createdByName).toBe("Sam Secretary");
+
+      expect(grantListCalls).toHaveLength(1);
+      expect(grantListCalls[0]?.where).toMatchObject({
+        consumedAt: { isNull: true },
+        revokedAt: { isNull: true },
+      });
+      expect(typeof (grantListCalls[0]?.where?.expiresAt as Record<string, unknown>)?.gte).toBe("string");
+      expect(grantListCalls[0]?.columns).toBeDefined();
+      expect(grantListCalls[0]?.columns?.scopesJson).toBeUndefined();
+      expect(grantListCalls[0]?.columns?.tokenHash).toBeUndefined();
+
+      expect(participantListCalls).toHaveLength(1);
+      const inIds = ((participantListCalls[0]?.where?.id as Record<string, unknown>)?.in as number[]) ?? [];
+      expect([...inIds].sort((a, b) => a - b)).toEqual([2, 3]);
+      expect(participantListCalls[0]?.columns).toBeDefined();
+    });
+
+    it("projects mobile_devices columns and chunks participant IN lookups to <=250 on admin and legacy device routes", async () => {
+      const extraParticipants: Row[] = [];
+      const extraDevices: Row[] = [];
+      const nowIso = new Date().toISOString();
+      const futureAccessIso = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const neverRefreshIso = "9999-12-31T23:59:59.000Z";
+
+      // Create 260 distinct participants + devices to verify chunking at <= 250
+      for (let i = 0; i < 260; i += 1) {
+        const pid = 100 + i;
+        extraParticipants.push({
+          id: pid,
+          participantUid: `part_bulk_${String(i).padStart(3, "0")}`,
+          displayName: `Bulk Publisher ${i}`,
+          groupLabel: "Group 3",
+          roleKind: "publisher",
+          active: true,
+          privacyNoticeRevisionAck: 1,
+        });
+        extraDevices.push({
+          id: 4000 + i,
+          deviceUid: `dev_bulk_${String(i).padStart(3, "0")}`,
+          participantId: pid,
+          mode: "participant",
+          platform: "android",
+          deviceName: `Bulk Phone ${i}`,
+          appVersion: "1.2.0",
+          publicKeySpkiB64: pubKey.spkiB64,
+          scopesJson: JSON.stringify(["schedule:read"]),
+          accessTokenHash: hashMobileSecret("mobile.access", `bulk_tok_${i}`, tokenKeyBuf),
+          accessExpiresAt: futureAccessIso,
+          refreshTokenHash: hashMobileSecret("mobile.refresh", `bulk_ref_${i}`, tokenKeyBuf),
+          refreshExpiresAt: neverRefreshIso,
+          inboxVersionTokenHash: hashMobileSecret("mobile.inbox-check", `bulk_ibx_${i}`, tokenKeyBuf),
+          revokedAt: null,
+          lastSeenAt: nowIso,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+      }
+
+      const mock = seedBase({
+        participants: extraParticipants,
+        mobile_devices: extraDevices,
+      });
+
+      const deviceListCalls: ListOpts[] = [];
+      const participantListCalls: ListOpts[] = [];
+      const origDevList = mock.db.system.mobile_devices.list;
+      mock.db.system.mobile_devices.list = async (opts?: ListOpts) => {
+        if (opts?.orderBy) {
+          deviceListCalls.push(opts);
+        }
+        return origDevList(opts);
+      };
+      const origPartList = mock.db.system.participants.list;
+      mock.db.system.participants.list = async (opts?: ListOpts) => {
+        participantListCalls.push(opts ?? {});
+        return origPartList(opts);
+      };
+
+      // Admin format: GET /clm-mobile/v1/mobile/devices
+      const adminRes = await getMobileDevices(
+        makeSignedRequest({
+          method: "GET",
+          routePath: "/clm-mobile/v1/mobile/devices",
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(adminRes.status).toBe(200);
+      const adminDevices = readJsonAny(adminRes) as { id: string; participantName: string | null }[];
+      expect(adminDevices).toHaveLength(264);
+      expect(adminDevices.find((d) => d.id === "dev_bulk_259")?.participantName).toBe("Bulk Publisher 259");
+
+      expect(deviceListCalls).toHaveLength(1);
+      const adminCols = deviceListCalls[0]?.columns ?? {};
+      expect(adminCols.publicKeySpkiB64).toBeUndefined();
+      expect(adminCols.accessTokenHash).toBeUndefined();
+      expect(adminCols.refreshTokenHash).toBeUndefined();
+      expect(adminCols.inboxVersionTokenHash).toBeUndefined();
+      expect(adminCols.pairingGrantId).toBeUndefined();
+      expect(adminCols.scopesJson).toBe(true);
+      expect(adminCols.appVersion).toBe(true);
+
+      // 263 unique participant IDs -> 2 chunked IN queries, each <= 250
+      expect(participantListCalls).toHaveLength(2);
+      for (const call of participantListCalls) {
+        const chunk = ((call.where?.id as Record<string, unknown>)?.in as number[]) ?? [];
+        expect(chunk.length).toBeGreaterThan(0);
+        expect(chunk.length).toBeLessThanOrEqual(250);
+        expect(call.columns).toBeDefined();
+      }
+
+      // Legacy format: GET /clm-mobile/v1/devices
+      deviceListCalls.length = 0;
+      participantListCalls.length = 0;
+
+      const legacyRes = await getLegacyDevices(
+        makeSignedRequest({
+          method: "GET",
+          routePath: "/clm-mobile/v1/devices",
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(legacyRes.status).toBe(200);
+      const legacyBody = readJson(legacyRes);
+      const legacyDevices = legacyBody.devices as { id: string; participantName: string | null }[];
+      expect(legacyDevices).toHaveLength(264);
+      expect(legacyDevices.find((d) => d.id === "dev_bulk_259")?.participantName).toBe("Bulk Publisher 259");
+
+      expect(deviceListCalls).toHaveLength(1);
+      const legacyCols = deviceListCalls[0]?.columns ?? {};
+      expect(legacyCols.publicKeySpkiB64).toBeUndefined();
+      expect(legacyCols.accessTokenHash).toBeUndefined();
+      expect(legacyCols.refreshTokenHash).toBeUndefined();
+      expect(legacyCols.inboxVersionTokenHash).toBeUndefined();
+      expect(legacyCols.pairingGrantId).toBeUndefined();
+      expect(legacyCols.scopesJson).toBeUndefined();
+      expect(legacyCols.appVersion).toBeUndefined();
+      expect(legacyCols.accessExpiresAt).toBeUndefined();
+      expect(legacyCols.createdAt).toBeUndefined();
+
+      expect(participantListCalls).toHaveLength(2);
+      for (const call of participantListCalls) {
+        const chunk = ((call.where?.id as Record<string, unknown>)?.in as number[]) ?? [];
+        expect(chunk.length).toBeGreaterThan(0);
+        expect(chunk.length).toBeLessThanOrEqual(250);
+        expect(call.columns).toBeDefined();
+      }
+    });
+
+    it("projects grants and loads active participants plus referenced inactive participants on GET connect-links", async () => {
+      const futureIso = new Date(Date.now() + 3600 * 1000).toISOString();
+      const mock = seedBase({
+        mobile_pairing_grants: [
+          {
+            id: 5001,
+            grantUid: "grant_for_inactive_01",
+            participantId: 5, // Inactive Person (active: false)
+            mode: "participant",
+            clientType: "android",
+            scopesJson: JSON.stringify(["schedule:read"]),
+            tokenHash: "e".repeat(64),
+            createdByUserId: -1,
+            expiresAt: futureIso,
+            consumedAt: null,
+            revokedAt: null,
+            createdAt: "2026-10-10T10:00:00.000Z",
+          },
+        ],
+      });
+
+      const grantListCalls: ListOpts[] = [];
+      const participantListCalls: ListOpts[] = [];
+      const origGrantList = mock.db.system.mobile_pairing_grants.list;
+      mock.db.system.mobile_pairing_grants.list = async (opts?: ListOpts) => {
+        grantListCalls.push(opts ?? {});
+        return origGrantList(opts);
+      };
+      const origPartList = mock.db.system.participants.list;
+      mock.db.system.participants.list = async (opts?: ListOpts) => {
+        participantListCalls.push(opts ?? {});
+        return origPartList(opts);
+      };
+
+      const res = await getMobileConnectLinks(
+        makeSignedRequest({
+          method: "GET",
+          routePath: "/clm-mobile/v1/mobile/connect-links",
+          deviceUid: "dev_coord_android",
+          accessToken: coordToken,
+          privateKey: coordKey.privateKey,
+        }) as never,
+        { db: mock.db } as never,
+      );
+      expect(res.status).toBe(200);
+      const data = readJson(res);
+      const people = data.people as { id: string }[];
+      const links = data.links as { id: string; participantName: string | null; participantId: string | null }[];
+
+      // Inactive person is NOT in active people list, but IS resolved on the historical grant
+      expect(people.some((p) => p.id === "part_inactive_01")).toBe(false);
+      expect(links).toHaveLength(1);
+      expect(links[0]?.id).toBe("grant_for_inactive_01");
+      expect(links[0]?.participantId).toBe("part_inactive_01");
+      expect(links[0]?.participantName).toBe("Inactive Person");
+
+      expect(grantListCalls).toHaveLength(1);
+      expect(grantListCalls[0]?.columns).toBeDefined();
+      expect(grantListCalls[0]?.columns?.scopesJson).toBeUndefined();
+      expect(grantListCalls[0]?.columns?.tokenHash).toBeUndefined();
+
+      expect(participantListCalls).toHaveLength(2);
+      expect(participantListCalls[0]?.where).toEqual({ active: true });
+      expect(participantListCalls[0]?.columns).toBeDefined();
+      expect(participantListCalls[1]?.where).toEqual({ id: { in: [5] } });
+      expect(participantListCalls[1]?.columns).toBeDefined();
     });
   });
 });

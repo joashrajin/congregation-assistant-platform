@@ -37,6 +37,8 @@ const ID_PARAM_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_WAITING_GRANTS_PER_MAKER = 50;
 export const MAX_PAIRING_LIST_LIMIT = 200;
 export const MAX_DISCONNECTED_SCAN_LIMIT = 500;
+const PARTICIPANT_IN_CHUNK_SIZE = 250;
+const PARTICIPANT_BATCH_CONCURRENCY = 4;
 const HALL_ROTA_WEEKS = 26;
 
 export const HALL_ROTA_HEADERS: Record<string, string> = {
@@ -64,12 +66,12 @@ export interface ParticipantRowLike {
 }
 
 export interface PairingGrantRowLike {
-  id: number;
+  id?: number;
   grantUid: string;
   participantId: number;
   mode: "participant" | "admin";
   clientType: "android" | "web";
-  scopesJson: string;
+  scopesJson?: string;
   createdByUserId: number;
   expiresAt: string;
   consumedAt: string | null;
@@ -77,19 +79,22 @@ export interface PairingGrantRowLike {
   createdAt: string;
 }
 
-export interface MobileDeviceRowLike {
-  id: number;
+export interface LegacyMobileDeviceRowLike {
+  id?: number;
   deviceUid: string;
   participantId: number;
   mode: "participant" | "admin";
   platform: "android" | "web";
   deviceName: string;
-  appVersion: string;
-  scopesJson: string;
-  accessExpiresAt: string;
   refreshExpiresAt: string;
   revokedAt: string | null;
   lastSeenAt: string | null;
+}
+
+export interface MobileDeviceRowLike extends LegacyMobileDeviceRowLike {
+  appVersion: string;
+  scopesJson: string;
+  accessExpiresAt: string;
   createdAt: string;
 }
 
@@ -489,23 +494,164 @@ export async function requireAdminDevice(
   return { ok: true, device, response: null };
 }
 
+export async function resolveParticipantByRef(
+  db: Db,
+  ref: string | number,
+): Promise<ParticipantRowLike | null> {
+  if (typeof ref === "number") {
+    if (!Number.isInteger(ref) || ref < 1) {
+      return null;
+    }
+    const row = await db.system.participants.get(ref, {
+      columns: {
+        id: true,
+        participantUid: true,
+        displayName: true,
+        groupLabel: true,
+        roleKind: true,
+        active: true,
+      },
+    });
+    return row ?? null;
+  }
+
+  const trimmed = ref.trim();
+  if (trimmed === "") {
+    return null;
+  }
+
+  const byUidRows = await db.system.participants.list({
+    where: { participantUid: trimmed },
+    limit: 1,
+    columns: {
+      id: true,
+      participantUid: true,
+      displayName: true,
+      groupLabel: true,
+      roleKind: true,
+      active: true,
+    },
+  });
+  const byUid = byUidRows[0];
+  if (byUid) {
+    return byUid;
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    const numericId = Number(trimmed);
+    if (Number.isInteger(numericId) && numericId >= 1) {
+      const byId = await db.system.participants.get(numericId, {
+        columns: {
+          id: true,
+          participantUid: true,
+          displayName: true,
+          groupLabel: true,
+          roleKind: true,
+          active: true,
+        },
+      });
+      if (byId) {
+        return byId;
+      }
+    }
+  }
+
+  return null;
+}
+
+export async function loadParticipantsByIds(
+  db: Db,
+  ids: readonly number[],
+): Promise<Record<string, ParticipantRowLike>> {
+  const seen: Record<string, boolean> = {};
+  const uniqueIds: number[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i];
+    if (typeof id !== "number" || !Number.isInteger(id) || id < 1) continue;
+    const key = String(id);
+    if (!Object.hasOwn(seen, key)) {
+      seen[key] = true;
+      uniqueIds.push(id);
+    }
+  }
+  if (uniqueIds.length === 0) {
+    return {};
+  }
+
+  const chunks: number[][] = [];
+  for (let start = 0; start < uniqueIds.length; start += PARTICIPANT_IN_CHUNK_SIZE) {
+    const end = Math.min(start + PARTICIPANT_IN_CHUNK_SIZE, uniqueIds.length);
+    const chunk: number[] = [];
+    for (let i = start; i < end; i += 1) {
+      const id = uniqueIds[i];
+      if (id !== undefined) {
+        chunk.push(id);
+      }
+    }
+    if (chunk.length > 0) {
+      chunks.push(chunk);
+    }
+  }
+
+  const out: Record<string, ParticipantRowLike> = {};
+  for (
+    let batchStart = 0;
+    batchStart < chunks.length;
+    batchStart += PARTICIPANT_BATCH_CONCURRENCY
+  ) {
+    const batchEnd = Math.min(batchStart + PARTICIPANT_BATCH_CONCURRENCY, chunks.length);
+    const promises: Promise<ParticipantRowLike[]>[] = [];
+    for (let c = batchStart; c < batchEnd; c += 1) {
+      const chunk = chunks[c];
+      if (!chunk || chunk.length === 0) continue;
+      promises.push(
+        db.system.participants.list({
+          where: { id: { in: chunk } },
+          limit: chunk.length,
+          columns: {
+            id: true,
+            participantUid: true,
+            displayName: true,
+            groupLabel: true,
+            roleKind: true,
+            active: true,
+          },
+        }),
+      );
+    }
+    if (promises.length > 0) {
+      const results = await Promise.all(promises);
+      for (let r = 0; r < results.length; r += 1) {
+        const rows = results[r];
+        if (!rows) continue;
+        for (let j = 0; j < rows.length; j += 1) {
+          const row = rows[j];
+          if (row) {
+            out[String(row.id)] = row;
+          }
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
 export async function countWaitingGrantsForMaker(
   db: Db,
   makerParticipantId: number,
   nowMs: number,
 ): Promise<number> {
-  const rows = await db.system.mobile_pairing_grants.list({
-    where: { createdByUserId: mobileMakerKey(makerParticipantId) },
-    limit: 500,
+  const nowDate = new Date(nowMs);
+  const nowIso = nowDate.toISOString();
+  return db.system.mobile_pairing_grants.count({
+    where: {
+      createdByUserId: mobileMakerKey(makerParticipantId),
+      consumedAt: { isNull: true },
+      revokedAt: { isNull: true },
+      expiresAt: { gte: nowIso },
+    },
   });
-  let count = 0;
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i];
-    if (row && isGrantWaiting(row, nowMs)) {
-      count += 1;
-    }
-  }
-  return count;
 }
 
 export function buildHallRotaViewResponse(params: {
@@ -570,18 +716,69 @@ export async function buildConnectLinksPayload(
   db: Db,
   caller: AuthenticatedMobileDevice,
 ): Promise<Record<string, unknown>> {
-  const [participantRows, grantRows] = await Promise.all([
-    db.system.participants.list({ limit: 500 }),
-    db.system.mobile_pairing_grants.list({ orderBy: { createdAt: "desc" }, limit: 200 }),
+  const [activeParticipantRows, grantRows] = await Promise.all([
+    db.system.participants.list({
+      where: { active: true },
+      limit: 500,
+      columns: {
+        id: true,
+        participantUid: true,
+        displayName: true,
+        groupLabel: true,
+        roleKind: true,
+        active: true,
+      },
+    }),
+    db.system.mobile_pairing_grants.list({
+      orderBy: { createdAt: "desc" },
+      limit: MAX_PAIRING_LIST_LIMIT,
+      columns: {
+        grantUid: true,
+        participantId: true,
+        mode: true,
+        clientType: true,
+        createdByUserId: true,
+        expiresAt: true,
+        consumedAt: true,
+        revokedAt: true,
+        createdAt: true,
+      },
+    }),
   ]);
 
-  const participantsById = indexParticipantsMap(participantRows);
-  const activeParticipants: ParticipantRowLike[] = [];
-  for (let i = 0; i < participantRows.length; i += 1) {
-    const p = participantRows[i];
-    if (p && p.active) activeParticipants.push(p);
+  const participantsById = indexParticipantsMap(activeParticipantRows);
+  const visibleGrants: PairingGrantRowLike[] = [];
+  const missingParticipantIds: number[] = [];
+  for (let i = 0; i < grantRows.length; i += 1) {
+    const g = grantRows[i];
+    if (!g) continue;
+    if (!canManageGrantRow(g, caller)) continue;
+    visibleGrants.push(g);
+    if (!Object.hasOwn(participantsById, String(g.participantId))) {
+      missingParticipantIds.push(g.participantId);
+    }
+    if (g.createdByUserId < 0) {
+      const creatorId = -g.createdByUserId;
+      if (!Object.hasOwn(participantsById, String(creatorId))) {
+        missingParticipantIds.push(creatorId);
+      }
+    }
   }
-  const sorted = sortParticipantsByName(activeParticipants);
+
+  if (missingParticipantIds.length > 0) {
+    const extraParticipants = await loadParticipantsByIds(db, missingParticipantIds);
+    const extraKeys = Object.keys(extraParticipants);
+    for (let i = 0; i < extraKeys.length; i += 1) {
+      const key = extraKeys[i];
+      if (key === undefined) continue;
+      const extraRow = extraParticipants[key];
+      if (extraRow) {
+        participantsById[key] = extraRow;
+      }
+    }
+  }
+
+  const sorted = sortParticipantsByName(activeParticipantRows);
   const people: Record<string, unknown>[] = [];
   for (let i = 0; i < sorted.length; i += 1) {
     const p = sorted[i];
@@ -592,12 +789,10 @@ export async function buildConnectLinksPayload(
 
   const nowMs = Date.now();
   const links: Record<string, unknown>[] = [];
-  for (let i = 0; i < grantRows.length; i += 1) {
-    const g = grantRows[i];
+  for (let i = 0; i < visibleGrants.length; i += 1) {
+    const g = visibleGrants[i];
     if (!g) continue;
-    if (canManageGrantRow(g, caller)) {
-      links.push(formatConnectLinkRow(g, participantsById, nowMs));
-    }
+    links.push(formatConnectLinkRow(g, participantsById, nowMs));
   }
 
   return {
@@ -652,8 +847,7 @@ export async function handleCreateConnectLinkRequest(params: {
     }
   }
 
-  const allParticipants = await params.db.system.participants.list({ limit: 500 });
-  const target = findParticipantByRef(allParticipants, rawParticipantId);
+  const target = await resolveParticipantByRef(params.db, rawParticipantId);
   if (!target || !target.active) {
     return mobileError(404, "not_found", "Selected person was not found or is inactive.");
   }
@@ -993,7 +1187,7 @@ export async function handleRevokeConnectLinkRoute(
 }
 
 export function formatLegacyDeviceRecord(
-  row: MobileDeviceRowLike,
+  row: LegacyMobileDeviceRowLike,
   participantsById: Record<string, ParticipantRowLike>,
   callerDeviceUid: string,
   nowMs: number,
@@ -1042,34 +1236,89 @@ export async function handleListDevicesRoute(
     return auth.response ?? mobileError(401, "mobile_auth_failed", "Unauthorized");
   }
   const caller = auth.device;
-
-  const [deviceRows, participantRows] = await Promise.all([
-    db.system.mobile_devices.list({ orderBy: { createdAt: "desc" }, limit: 500 }),
-    db.system.participants.list({ limit: 500 }),
-  ]);
-
-  const participantsById = indexParticipantsMap(participantRows);
   const nowMs = Date.now();
-  const out: Record<string, unknown>[] = [];
+
+  if (options.responseFormat === "legacy") {
+    const deviceRows = await db.system.mobile_devices.list({
+      orderBy: { createdAt: "desc" },
+      limit: 500,
+      columns: {
+        deviceUid: true,
+        participantId: true,
+        mode: true,
+        platform: true,
+        deviceName: true,
+        refreshExpiresAt: true,
+        revokedAt: true,
+        lastSeenAt: true,
+      },
+    });
+
+    const visibleDevices: LegacyMobileDeviceRowLike[] = [];
+    const participantIds: number[] = [];
+    for (let i = 0; i < deviceRows.length; i += 1) {
+      const row = deviceRows[i];
+      if (!row) continue;
+      if (options.enforceManageScope && !canManageDeviceRow(row, caller)) {
+        continue;
+      }
+      visibleDevices.push(row);
+      participantIds.push(row.participantId);
+    }
+
+    const participantsById = await loadParticipantsByIds(db, participantIds);
+    const out: Record<string, unknown>[] = [];
+    for (let i = 0; i < visibleDevices.length; i += 1) {
+      const row = visibleDevices[i];
+      if (!row) continue;
+      out.push(formatLegacyDeviceRecord(row, participantsById, caller.deviceUid, nowMs));
+    }
+
+    return mobileJson(200, {
+      contractVersion: 1,
+      devices: out,
+    });
+  }
+
+  const deviceRows = await db.system.mobile_devices.list({
+    orderBy: { createdAt: "desc" },
+    limit: 500,
+    columns: {
+      deviceUid: true,
+      participantId: true,
+      mode: true,
+      platform: true,
+      deviceName: true,
+      appVersion: true,
+      scopesJson: true,
+      accessExpiresAt: true,
+      refreshExpiresAt: true,
+      revokedAt: true,
+      lastSeenAt: true,
+      createdAt: true,
+    },
+  });
+
+  const visibleDevices: MobileDeviceRowLike[] = [];
+  const participantIds: number[] = [];
   for (let i = 0; i < deviceRows.length; i += 1) {
     const row = deviceRows[i];
     if (!row) continue;
     if (options.enforceManageScope && !canManageDeviceRow(row, caller)) {
       continue;
     }
-    if (options.responseFormat === "legacy") {
-      out.push(formatLegacyDeviceRecord(row, participantsById, caller.deviceUid, nowMs));
-    } else {
-      out.push(formatAdminDeviceRecord(row, participantsById, nowMs));
-    }
+    visibleDevices.push(row);
+    participantIds.push(row.participantId);
   }
 
-  if (options.responseFormat === "legacy") {
-    return mobileJson(200, {
-      contractVersion: 1,
-      devices: out,
-    });
+  const participantsById = await loadParticipantsByIds(db, participantIds);
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < visibleDevices.length; i += 1) {
+    const row = visibleDevices[i];
+    if (!row) continue;
+    out.push(formatAdminDeviceRecord(row, participantsById, nowMs));
   }
+
   return mobileJson(200, out);
 }
 
