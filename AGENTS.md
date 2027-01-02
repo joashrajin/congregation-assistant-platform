@@ -6,22 +6,22 @@ This repository holds **Congregation Assistant Platform**, built with **SpacePre
 
 Every change must pass all five local checks before commit, in the same dependency-safe order run by CI (`.github/workflows/ci.yml`):
 
-1. `npm run wp:build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/` and generates gitignored `sp/_generated/*.d.ts` and `sp/_generated/types/**/*.d.ts` required by TypeScript on clean checkouts)
-2. `npm run typecheck` (`tsc --noEmit` — run after `npm run wp:build` on clean checkouts)
-3. `npm run check` (`spacepress check`)
-4. `npm test` (Vitest unit tests)
+1. `npm test` (Vitest unit tests — runs first on clean checkouts for fast feedback before building WordPress plugins)
+2. `npm run wp:build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/` and generates gitignored `sp/_generated/*.d.ts` and `sp/_generated/types/**/*.d.ts` required by TypeScript on clean checkouts)
+3. `npm run typecheck` (`tsc --noEmit` — run after `npm run wp:build` on clean checkouts)
+4. `npm run check` (`spacepress check`)
 5. `npm run sf:check` (`sf check --api-url https://api.spacefast.com` — verifies Spacefast deployment readiness; requires outbound HTTPS access to `api.spacefast.com`)
 
-GitHub Actions runs this exact sequence in the `verify` job (`.github/workflows/ci.yml`) on every pull request and push to `main` using Node.js 22 and `npm ci`. Pull request runs cancel superseded in-progress runs for the same PR, while `main` push runs always finish. Keep `package-lock.json` in sync whenever `package.json` dependencies change so `npm ci` stays deterministic (and configure `main` branch protection in GitHub repository settings to require the `verify` check before merge).
+GitHub Actions runs `npm test`, `npm run wp:build`, and `npm run typecheck` in that order inside the `verify` job (alongside `spacepress-check` for `npm run check` and `spacefast-check` for `npm run sf:check` in `.github/workflows/ci.yml`) on every pull request and push to `main` using Node.js 22 and `npm ci`. Pull request runs cancel superseded in-progress runs for the same PR, while `main` push runs always finish. Keep `package-lock.json` in sync whenever `package.json` dependencies change so `npm ci` stays deterministic (and configure `main` branch protection in GitHub repository settings to require the `verify` check before merge).
 
 Do not add a top-level `"build"` script to `package.json`: Spacefast's publish detector interprets `"build"` as a generic static-site Node build expecting a static output folder instead of deploying `spacepress.config.ts` + `sp/` directly as a managed SpacePress app.
 
 ## WordPress release pipeline
 
 - Tag pushes matching `v*.*.*` trigger `.github/workflows/release-wordpress.yml` to build, verify, checksum, attest, and publish the four standalone WordPress plugin ZIPs (`spacepress-app-congregation-assistant.zip`, `spacepress-runtime.zip`, `spacepress-admin.zip`, and `spacepress-identity.zip`) plus `SHA256SUMS.txt` to GitHub Releases.
-- The workflow keeps `contents: read` at the workflow level and splits work into a read-only `build` job (`npm ci`, `npm run wp:build`, `npm run typecheck`, `npm run check`, `npm test`, archive verification, deterministic `SHA256SUMS.txt` generation, and run-unique artifact upload) followed by a `publish` job (`contents: write`, `id-token: write`, `attestations: write`) that verifies checksums, generates `actions/attest-build-provenance` attestations for all five files, and creates the GitHub Release (automatically marking tags containing a hyphen such as `v0.2.0-rc.1` as prereleases).
+- The workflow keeps `contents: read` at the workflow level and splits work into a read-only `build` job (`npm ci`, `npm test`, `npm run wp:build`, `npm run typecheck`, `npm run check`, archive verification, deterministic `SHA256SUMS.txt` generation, and run-unique artifact upload) followed by a `publish` job (`contents: write`, `id-token: write`, `attestations: write`) that verifies checksums, generates `actions/attest-build-provenance` attestations for all five files, and creates the GitHub Release (automatically marking tags containing a hyphen such as `v0.2.0-rc.1` as prereleases).
 - Always pass `github.ref_name` through `env:` mappings in workflow shell steps (never interpolate `${{ github.ref_name }}` directly inside `run:`) and validate tags against the strict semver regex before building or publishing.
-- To cut a release after `main` is green: `git tag vX.Y.Z && git push origin vX.Y.Z` (or `vX.Y.Z-rc.1` for a prerelease). Local verification parity commands before tagging: `npm run wp:build`, `npm run typecheck`, `npm run check`, `npm test`, and `npm run sf:check`; operators verify published bundles with `sha256sum -c SHA256SUMS.txt` and `gh attestation verify <file> --repo joashrajin/congregation-assistant-platform`.
+- To cut a release after `main` is green: `git tag vX.Y.Z && git push origin vX.Y.Z` (or `vX.Y.Z-rc.1` for a prerelease). Local verification parity commands before tagging: `npm test`, `npm run wp:build`, `npm run typecheck`, `npm run check`, and `npm run sf:check`; operators verify published bundles with `sha256sum -c SHA256SUMS.txt` and `gh attestation verify <file> --repo joashrajin/congregation-assistant-platform`.
 
 ## SpacePress compiler rules
 

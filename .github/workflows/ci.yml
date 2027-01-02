@@ -31,14 +31,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Unit tests
+        run: npm test
+
       - name: Build WordPress plugin and generate types
         run: npm run wp:build
 
       - name: Typecheck
         run: npm run typecheck
-
-      - name: Unit tests
-        run: npm test
 
   spacepress-check:
     runs-on: ubuntu-latest
