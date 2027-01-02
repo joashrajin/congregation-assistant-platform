@@ -24,6 +24,7 @@ import {
   tenthsToHours,
 } from "../sp/lib/mobile-field-service";
 import { addDaysIso } from "../sp/lib/mobile-hall-duties";
+import { indexParticipantsById, lookupParticipantDisplayName } from "../sp/lib/participant-lookup";
 import { AGREEMENT_VERSION } from "../sp/lib/validation";
 import { createParticipant, saveWorkspaceSettings } from "../sp/workspace-actions";
 
@@ -768,5 +769,90 @@ describe("rendered page accessibility attributes", () => {
     expect(html).toContain('value="1.5"');
     expect(html).toContain('value="Regular pioneer note"');
     expect(html).toContain('id="lateReportCount"');
+  });
+
+  it("renders unique paired label/input IDs for pending proposal decline notes on /workspace/requests", async () => {
+    const mockDecideNoticeProposal = { __action: "decideNoticeProposal" };
+    const mockMarkAssignmentNoticeHandled = { __action: "markAssignmentNoticeHandled" };
+    const mockRemoveAwayDate = { __action: "removeAwayDate" };
+
+    const WorkspaceRequestsPage = await loadPageRenderer(
+      "sp/app/workspace/requests/page.tsx",
+      "WorkspaceRequestsPage",
+      {
+        scopedFieldId,
+        WorkspaceSubnav: (props: Record<string, unknown>) =>
+          h("nav", { className: "subnav-pills", "data-active": props.active }),
+        useFormState: (action: unknown) => formStates.get(action) ?? emptyFormState(),
+        decideNoticeProposal: mockDecideNoticeProposal,
+        markAssignmentNoticeHandled: mockMarkAssignmentNoticeHandled,
+        removeAwayDate: mockRemoveAwayDate,
+        indexParticipantsById,
+        lookupParticipantDisplayName,
+      },
+    );
+
+    const proposals = [
+      {
+        proposalUid: "prop-001",
+        title: "Hall cleaning reminder",
+        category: "general",
+        audienceType: "congregation",
+        authorName: "Alice Example",
+        body: "Please meet at 9am Saturday.",
+        status: "waiting",
+      },
+      {
+        proposalUid: "prop:001",
+        title: "Parking update",
+        category: "logistics",
+        audienceType: "elders",
+        authorName: "Bob Colon",
+        body: "Overflow lot is open.",
+        status: "waiting",
+      },
+      {
+        proposalUid: "prop_001.a!~*'()",
+        title: "",
+        category: "field_service",
+        audienceType: "pioneers",
+        authorName: "Eve Punctuation",
+        body: "Special campaign starts Monday.",
+        status: "waiting",
+      },
+    ];
+
+    const db = {
+      system: {
+        notice_proposals: { list: vi.fn(async () => proposals) },
+        assignment_notices: { list: vi.fn(async () => []) },
+        away_dates: { list: vi.fn(async () => []) },
+        participants: { list: vi.fn(async () => []) },
+      },
+    };
+
+    const html = renderToHtml(await WorkspaceRequestsPage({ db }));
+
+    // Every id attribute on the page must be unique
+    const allIds = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    expect(allIds.length).toBe(proposals.length);
+    expect(new Set(allIds).size).toBe(allIds.length);
+
+    for (const prop of proposals) {
+      const expectedId = scopedFieldId(prop.proposalUid, "decisionNote");
+      expect(html).toContain(`<label for="${expectedId}">Decline note (optional)</label>`);
+      expect(html).toContain(
+        `<input id="${expectedId}" type="text" name="decisionNote" maxLength="300" />`,
+      );
+      expect(html).toContain(
+        `<input type="hidden" name="proposalUid" value="${prop.proposalUid}" />`,
+      );
+    }
+
+    // Preserve form actions, hidden decision inputs, and omit redundant placeholder
+    expect(html).toContain('action="decideNoticeProposal"');
+    expect(html).toContain('<input type="hidden" name="decision" value="approve" />');
+    expect(html).toContain('<input type="hidden" name="decision" value="decline" />');
+    expect(html).not.toContain('placeholder="Optional decline note"');
   });
 });
