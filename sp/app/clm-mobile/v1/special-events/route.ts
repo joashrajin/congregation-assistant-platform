@@ -191,11 +191,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     createdAt: nowIso,
   });
 
-  const settingsRows = await db.system.workspace_settings.list({
-    where: { singletonKey: "default" },
-    limit: 1,
-  });
-  const firstSettings = settingsRows[0];
+  const firstSettings = auth.workspaceSettings;
   const weekendDay = firstSettings ? firstSettings.weekendMeetingDay : "sunday";
 
   const responsePayload = formatFullSpecialEvent(created);

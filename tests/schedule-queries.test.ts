@@ -666,10 +666,10 @@ describe("indexed schedule where predicates", () => {
 
     const totalRows = scheduleRows + assignmentsRows + candidatesRows;
 
-    expect(scheduleRows).toBe(347);
-    expect(assignmentsRows).toBe(30);
+    expect(scheduleRows).toBe(346);
+    expect(assignmentsRows).toBe(29);
     expect(candidatesRows).toBe(226);
-    expect(totalRows).toBe(603);
+    expect(totalRows).toBe(601);
     expect(totalRows).toBeLessThanOrEqual(650);
   });
 });

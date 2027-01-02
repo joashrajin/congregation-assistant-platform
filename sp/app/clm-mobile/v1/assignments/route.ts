@@ -47,8 +47,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const { today, fromDate, toDate } = range;
   const overviewEnd = addDaysIso(today, SPECIAL_EVENT_OVERVIEW_DAYS);
 
-  const [settingsRows, allWeeks, specialEventRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [allWeeks, specialEventRows] = await Promise.all([
     db.system.meeting_weeks.list({
       where: { meetingDate: { gte: fromDate, lte: toDate } },
       orderBy: { meetingDate: "asc" },
@@ -84,7 +83,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
         })
       : [];
 
-  const terminology = buildMobileTerminology(settingsRows[0]);
+  const terminology = buildMobileTerminology(auth.workspaceSettings);
 
   const partsByWeekId = groupByWeekId(allParts) as GroupedRecords<IndexedMeetingPart>;
   const emptyParts: IndexedMeetingPart[] = [];
