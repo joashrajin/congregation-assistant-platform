@@ -43,20 +43,11 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
   const keys = readValidConfiguredKeys();
   const encryptionReady = keys !== null;
 
-  const [callLists, families, deletionRequests, participants] = await Promise.all([
-    Promise.all([
-      db.system.shepherding_calls.list({
-        orderBy: { scheduledDate: "desc" },
-        limit: 120,
-      }),
-      // Also those too old for the list below: elders' phones leave them out until this is filled in.
-      db.system.shepherding_calls.list({
-        where: { participantId: { isNull: true } },
-        orderBy: { scheduledDate: "desc" },
-        limit: 500,
-        columns: { callUid: true, scheduledDate: true, groupLabel: true },
-      }),
-    ]),
+  const [calls, families, deletionRequests, participants] = await Promise.all([
+    db.system.shepherding_calls.list({
+      orderBy: { scheduledDate: "desc" },
+      limit: 120,
+    }),
     db.system.emergency_families.list({
       limit: 200,
       columns: {
@@ -74,10 +65,38 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
       columns: { id: true, participantUid: true, displayName: true, active: true },
     }),
   ]);
-  const [calls, callsWithoutPerson] = callLists;
-  const callsWithPerson = calls.filter((c) => typeof c.participantId === "number");
+  // Also those too old for the list below: elders' phones leave them out until this is filled in.
+  const callsWithoutPerson = await db.system.shepherding_calls.list({
+    where: { participantId: { isNull: true } },
+    orderBy: { scheduledDate: "desc" },
+    limit: 500,
+    columns: { callUid: true, scheduledDate: true, groupLabel: true },
+  });
   const participantsById = indexParticipantsById(participants);
   const activePeople = participants.filter((p) => p.active);
+
+  const callChoices: { callUid: string; label: string }[] = [];
+  for (let i = 0; i < callsWithoutPerson.length; i += 1) {
+    const c = callsWithoutPerson[i];
+    if (!c) continue;
+    const group = c.groupLabel ? ` · ${c.groupLabel}` : "";
+    callChoices.push({
+      callUid: c.callUid,
+      label: `${c.scheduledDate}${group} · nobody recorded`,
+    });
+  }
+  for (let i = 0; i < calls.length; i += 1) {
+    const c = calls[i];
+    if (!c) continue;
+    const visitedId = c.participantId;
+    if (typeof visitedId !== "number") continue;
+    const name = lookupParticipantDisplayName(participantsById, visitedId) ?? "unknown";
+    const group = c.groupLabel ? ` · ${c.groupLabel}` : "";
+    callChoices.push({
+      callUid: c.callUid,
+      label: `${c.scheduledDate}${group} · visit to ${name}`,
+    });
+  }
 
   const openRequests = deletionRequests.filter((r) => r.status === "open");
   const resolvedRequests = deletionRequests.filter((r) => r.status !== "open");
@@ -201,7 +220,7 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
         </form>
       </section>
 
-      {callsWithoutPerson.length + callsWithPerson.length > 0 && (
+      {callChoices.length > 0 ? (
         <section className="section">
           <h2>Person visited ({callsWithoutPerson.length} not recorded)</h2>
           <form className="card" action={setShepherdingCallPerson}>
@@ -217,19 +236,9 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
                   <option value="" disabled>
                     Choose call&hellip;
                   </option>
-                  {callsWithoutPerson.map((c) => (
-                    <option key={c.callUid} value={c.callUid}>
-                      {c.scheduledDate}
-                      {c.groupLabel ? ` · ${c.groupLabel}` : ""} · nobody recorded
-                    </option>
-                  ))}
-                  {callsWithPerson.map((c) => (
-                    <option key={c.callUid} value={c.callUid}>
-                      {c.scheduledDate}
-                      {c.groupLabel ? ` · ${c.groupLabel}` : ""} · visit to{" "}
-                      {typeof c.participantId === "number"
-                        ? (lookupParticipantDisplayName(participantsById, c.participantId) ?? "unknown")
-                        : "unknown"}
+                  {callChoices.map((choice) => (
+                    <option key={choice.callUid} value={choice.callUid}>
+                      {choice.label}
                     </option>
                   ))}
                 </select>
@@ -253,7 +262,7 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
             </button>
           </form>
         </section>
-      )}
+      ) : null}
 
       <section className="section">
         <h2>Shepherding calls ({calls.length})</h2>
