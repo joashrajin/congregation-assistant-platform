@@ -110,8 +110,9 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const requestedUid = typeof visitedRaw === "string" ? visitedRaw.trim() : "";
   // A change that leaves the notes out keeps them; empty notes clear them.
-  const notesSent = body.notes !== undefined;
-  const notesRaw = typeof body.notes === "string" ? body.notes.trim().slice(0, 2000) : "";
+  const notesValue = body.notes;
+  const notesSent = typeof notesValue === "string" || notesValue === null;
+  const notesRaw = typeof notesValue === "string" ? notesValue.trim().slice(0, 2000) : "";
 
   const [existing, people, view] = await Promise.all([
     db.system.shepherding_calls.list({ where: { callUid }, limit: 1 }),
@@ -156,17 +157,24 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  const storedNotes = existingRow ? (existingRow.notesEncrypted ?? "") : "";
+  let storedNotes = "";
+  if (existingRow) {
+    storedNotes = existingRow.notesEncrypted ?? "";
+  }
+  const previousUid = storedPerson ? storedPerson.uid : "";
+  const visitedUid = visited ? visited.uid : "";
+  const keepsNotes = !notesSent && storedNotes !== "";
+  // The stored notes are about the person visited until now, who may see the call afterwards.
+  if (keepsNotes && previousUid !== "" && previousUid !== visitedUid) {
+    return mobileError(
+      409,
+      "shepherding_notes_required",
+      "Send the notes again, or empty notes, when the publisher to visit changes.",
+    );
+  }
   let notesAfterSave = notesRaw;
-  if (!notesSent && storedNotes !== "") {
-    // The stored notes are about the person visited until now, who may see the call afterwards.
-    if (storedPerson && (!visited || visited.uid !== storedPerson.uid)) {
-      return mobileError(
-        409,
-        "shepherding_notes_required",
-        "Send the notes again, or empty notes, when the publisher to visit changes.",
-      );
-    }
+  let notesEncrypted: string | null = null;
+  if (keepsNotes) {
     const stored = decryptProtectedText(SHEPHERDING_NOTE_PURPOSE, callUid, storedNotes);
     if (!stored.ok) {
       return mobileError(
@@ -176,9 +184,8 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       );
     }
     notesAfterSave = stored.plaintext;
+    notesEncrypted = storedNotes;
   }
-
-  let notesEncrypted: string | null = notesSent || storedNotes === "" ? null : storedNotes;
   if (notesRaw !== "") {
     const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, callUid, notesRaw);
     if (!enc.ok) {
