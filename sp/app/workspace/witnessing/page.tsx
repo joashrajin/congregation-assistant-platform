@@ -6,7 +6,11 @@ import {
   createWitnessingShift,
   deleteWitnessingShift,
 } from "../../../care-actions";
-import { parseStringListJson } from "../../../lib/mobile-requests";
+import {
+  getMergedShiftBookedParticipants,
+  loadWitnessingBookingsByShift,
+  participantUidKey,
+} from "../../../lib/witnessing-bookings";
 
 export const access = "admin";
 
@@ -16,48 +20,47 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-function findParticipantName(
-  participants: Array<{ participantUid: string; displayName: string }>,
-  uid: string,
-): string {
-  for (let i = 0; i < participants.length; i += 1) {
-    const p = participants[i];
-    if (p && p.participantUid === uid) return p.displayName;
-  }
-  return uid;
-}
-
 export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
   const createState = useFormState(createWitnessingShift);
   const deleteState = useFormState(deleteWitnessingShift);
   const cancelState = useFormState(cancelWitnessingBooking);
 
-  const [shifts, bookings, participants] = await Promise.all([
-    db.system.public_witnessing_shifts.list({
-      orderBy: { shiftDate: "asc" },
-      limit: 150,
-    }),
-    db.system.public_witnessing_bookings.list({
-      limit: 2000,
-    }),
-    db.system.participants.list({ limit: 500 }),
-  ]);
+  const activeShifts = await db.system.public_witnessing_shifts.list({
+    where: { active: true },
+    orderBy: { shiftDate: "asc" },
+    limit: 150,
+  });
 
-  const bookingsByShift: Record<string, string[]> = {};
-  for (let i = 0; i < bookings.length; i += 1) {
-    const b = bookings[i];
-    if (!b) continue;
-    const list = bookingsByShift[b.shiftUid];
-    if (list) {
-      if (!list.includes(b.participantUid)) {
-        list.push(b.participantUid);
-      }
-    } else {
-      bookingsByShift[b.shiftUid] = [b.participantUid];
+  const activeShiftUids: string[] = [];
+  for (let i = 0; i < activeShifts.length; i += 1) {
+    const shift = activeShifts[i];
+    if (shift) {
+      activeShiftUids.push(shift.shiftUid);
     }
   }
 
-  const activeShifts = shifts.filter((s) => s.active);
+  let bookingsByShift: Record<string, string[]> = {};
+  let participants: Array<{ participantUid: string; displayName: string }> = [];
+  if (activeShiftUids.length > 0) {
+    const [loadedBookingsByShift, loadedParticipants] = await Promise.all([
+      loadWitnessingBookingsByShift(db, activeShiftUids),
+      db.system.participants.list({
+        columns: { participantUid: true, displayName: true },
+        limit: 500,
+      }),
+    ]);
+    bookingsByShift = loadedBookingsByShift;
+    participants = loadedParticipants;
+  }
+
+  const participantNamesByUid: Record<string, string> = {};
+  for (let i = 0; i < participants.length; i += 1) {
+    const p = participants[i];
+    if (p) {
+      participantNamesByUid[participantUidKey(p.participantUid)] = p.displayName;
+    }
+  }
+
   const errorMessage =
     createState.error?.message ?? deleteState.error?.message ?? cancelState.error?.message ?? "";
 
@@ -147,15 +150,11 @@ export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
         ) : (
           <div className="card-stack">
             {activeShifts.map((shift) => {
-              const rowBooked = bookingsByShift[shift.shiftUid] ?? [];
-              const legacyBooked = parseStringListJson(shift.bookedJson);
-              const booked: string[] = [...rowBooked];
-              for (let i = 0; i < legacyBooked.length; i += 1) {
-                const uid = legacyBooked[i];
-                if (uid && !booked.includes(uid)) {
-                  booked.push(uid);
-                }
-              }
+              const booked = getMergedShiftBookedParticipants(
+                bookingsByShift,
+                shift.shiftUid,
+                shift.bookedJson,
+              );
               const isFull = booked.length >= shift.capacity;
               return (
                 <div key={shift.shiftUid} className="card">
@@ -187,7 +186,9 @@ export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
                   {booked.length > 0 && (
                     <div style={{ marginTop: "0.75rem" }}>
                       {booked.map((participantUid) => {
-                        const label = findParticipantName(participants, participantUid);
+                        const label =
+                          participantNamesByUid[participantUidKey(participantUid)] ??
+                          participantUid;
                         return (
                           <div
                             key={`${shift.shiftUid}-${participantUid}`}

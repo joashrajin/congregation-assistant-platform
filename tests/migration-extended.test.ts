@@ -48,6 +48,20 @@ function makeInMemoryDb(seed: Record<string, Row[]> = {}) {
           });
           return rows.slice(0, opts?.limit ?? rows.length).map((r) => ({ ...r }));
         },
+        count: async (opts?: { where?: Record<string, unknown> }) => {
+          queriedTables.push(table);
+          const rows = (store[table] ?? []).filter((r) => {
+            if (!opts?.where) return true;
+            return Object.entries(opts.where).every(([k, v]) => {
+              if (v !== null && typeof v === "object" && "in" in v) {
+                const list = (v as { in: unknown[] }).in;
+                return list.includes(r[k]);
+              }
+              return r[k] === v;
+            });
+          });
+          return rows.length;
+        },
         create: async (data: Record<string, unknown>) => {
           const list = store[table] ?? [];
           const id = nextId[table] ?? 1;
@@ -457,6 +471,7 @@ interface ExtendedDbMetrics {
   maxInFlightReads: number;
   maxInFlightWrites: number;
   listCalls: ListCallRecord[];
+  countCalls: { table: string; where?: Record<string, unknown> }[];
   writeCalls: { table: string; op: "create" | "update"; wave: number }[];
 }
 
@@ -483,13 +498,14 @@ function makeInstrumentedExtendedDb(seed: Record<string, Row[]> = {}) {
     maxInFlightReads: 0,
     maxInFlightWrites: 0,
     listCalls: [],
+    countCalls: [],
     writeCalls: [],
   };
 
   async function runOp<T>(
     kind: "read" | "write",
     table: string,
-    op: "list" | "create" | "update",
+    op: "list" | "count" | "create" | "update",
     fn: () => T,
   ): Promise<T> {
     if (inFlight === 0) {
@@ -566,6 +582,21 @@ function makeInstrumentedExtendedDb(seed: Record<string, Row[]> = {}) {
               return projected;
             });
           }),
+        count: async (opts?: { where?: Record<string, unknown> }) =>
+          runOp("read", table, "count", () => {
+            metrics.countCalls.push({ table, where: opts?.where });
+            const rows = (store[table] ?? []).filter((r) => {
+              if (!opts?.where) return true;
+              return Object.entries(opts.where).every(([k, v]) => {
+                if (v !== null && typeof v === "object" && "in" in v) {
+                  const list = (v as { in: unknown[] }).in;
+                  return list.includes(r[k]);
+                }
+                return r[k] === v;
+              });
+            });
+            return rows.length;
+          }),
         create: async (data: Record<string, unknown>) =>
           runOp("write", table, "create", () => {
             const list = store[table] ?? [];
@@ -600,6 +631,7 @@ function makeInstrumentedExtendedDb(seed: Record<string, Row[]> = {}) {
       metrics.maxInFlightReads = 0;
       metrics.maxInFlightWrites = 0;
       metrics.listCalls = [];
+      metrics.countCalls = [];
       metrics.writeCalls = [];
     },
   };
@@ -1025,5 +1057,74 @@ describe("applyMigrationExtendedModules batched lookup & upsert waves", () => {
     expect(mock.metrics.listCalls).toHaveLength(0);
     expect(mock.metrics.writeCalls).toHaveLength(0);
     expect(counts.fieldServiceReports).toEqual({ created: 0, updated: 0, skipped: 0 });
+  });
+
+  it("exports extended modules while counting deferred tables in a single parallel read wave", async () => {
+    const mock = makeInstrumentedExtendedDb({
+      participants: [
+        {
+          id: 1,
+          participantUid: "part_alpha_01",
+          displayName: "Alex Example",
+          groupLabel: "Group 1",
+          roleKind: "coordinator",
+          active: true,
+          privacyNoticeRevisionAck: 1,
+        },
+      ],
+      notices: [
+        {
+          id: 1,
+          noticeUid: "not_0001",
+          title: "Schedule Notice",
+          body: "Updated cleaning rota posted.",
+          category: "schedules",
+          isPinned: false,
+          isStanding: false,
+          audienceType: "all",
+          audienceGroupLabel: null,
+          authorParticipantId: 1,
+          authorName: "Alex Example",
+          expiresAt: "2027-12-31 23:59:59",
+          turnedOffAt: null,
+          revision: "rev_0001",
+        },
+      ],
+      push_subscriptions: Array.from({ length: 505 }, (_v, i) => ({
+        id: i + 1,
+        endpoint: `https://push.example/${i}`,
+        authSecret: "secret_push_auth",
+      })),
+      shepherding_calls: Array.from({ length: 510 }, (_v, i) => ({
+        id: i + 1,
+        notesEncrypted: "secret_shep_ciphertext",
+      })),
+      emergency_families: Array.from({ length: 515 }, (_v, i) => ({
+        id: i + 1,
+        recordEncrypted: "secret_emerg_ciphertext",
+      })),
+    });
+
+    const exported = await buildMigrationBundleFromDb(mock.db, "2026-12-31T18:00:00.000Z");
+
+    expect(mock.metrics.readWaves).toBe(1);
+    expect(mock.metrics.maxInFlightReads).toBe(16);
+    expect(mock.metrics.listCalls).toHaveLength(13);
+    expect(mock.metrics.countCalls.map((c) => c.table).sort()).toEqual([
+      "emergency_families",
+      "push_subscriptions",
+      "shepherding_calls",
+    ]);
+    expect(mock.metrics.listCalls.some((c) => c.table === "push_subscriptions")).toBe(false);
+    expect(mock.metrics.listCalls.some((c) => c.table === "shepherding_calls")).toBe(false);
+    expect(mock.metrics.listCalls.some((c) => c.table === "emergency_families")).toBe(false);
+
+    expect(exported.bundle.extended?.notices).toHaveLength(1);
+    expect(exported.bundle.deferredModules).toEqual([
+      { module: "notices", count: 1 },
+      { module: "web_push_subscriptions", count: 505 },
+      { module: "shepherding_calls_encrypted", count: 510 },
+      { module: "emergency_records_encrypted", count: 515 },
+    ]);
   });
 });

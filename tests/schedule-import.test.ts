@@ -592,6 +592,92 @@ describe("schedule-import actions", () => {
 
     expect(fake.audits).toHaveLength(0);
   });
+
+  it("maintains multi-chunk lookup parity between preview and apply for partial overlaps", async () => {
+    const fake = makeInstrumentedFakeDb();
+    const previewFn = previewScheduleImport as unknown as (
+      ctx: { db: unknown; user: { id: number } },
+      input: { scheduleJson: string },
+    ) => Promise<{
+      weekCount: number;
+      partCount: number;
+      weeksToCreate: number;
+      weeksToUpdate: number;
+      partsToCreate: number;
+      partsToUpdate: number;
+    }>;
+    const applyFn = applyScheduleImport as unknown as (
+      ctx: { db: unknown; user: { id: number } },
+      input: { scheduleJson: string; confirmImport?: string },
+    ) => Promise<{
+      totalWeeks: number;
+      totalParts: number;
+      weeksCreated: number;
+      weeksUpdated: number;
+      partsCreated: number;
+      partsUpdated: number;
+    }>;
+
+    // Seed 10 weeks x 15 parts = 150 existing parts (more than 25 parts).
+    const initialPayload = buildSchedulePayload(10, 15, "seed");
+    const seeded = await applyFn(
+      { db: fake.db, user: { id: 7 } },
+      { scheduleJson: initialPayload, confirmImport: "on" },
+    );
+    expect(seeded.weeksCreated).toBe(10);
+    expect(seeded.partsCreated).toBe(150);
+
+    // Assign a participant on an existing part to verify preservation during partial-overlap apply.
+    const existingPart = fake.parts[0];
+    expect(existingPart).toBeDefined();
+    if (existingPart) {
+      existingPart.assignedParticipantId = 77;
+    }
+
+    // Import 20 weeks x 15 parts = 300 parts (2 chunks: 250 + 50), overlapping the first 10 weeks.
+    const expandedPayload = buildSchedulePayload(20, 15, "expanded");
+
+    fake.resetMetrics();
+    const preview = await previewFn(
+      { db: fake.db, user: { id: 7 } },
+      { scheduleJson: expandedPayload },
+    );
+    expect(preview).toEqual({
+      weekCount: 20,
+      partCount: 300,
+      weeksToCreate: 10,
+      weeksToUpdate: 10,
+      partsToCreate: 150,
+      partsToUpdate: 150,
+      weeks: expect.any(Array),
+    });
+    expect(fake.metrics.weekLookupChunkSizes).toEqual([20]);
+    expect(fake.metrics.weekLookupLimits).toEqual([20]);
+    expect(fake.metrics.partLookupChunkSizes).toEqual([250, 50]);
+    expect(fake.metrics.partLookupLimits).toEqual([250, 50]);
+    expect(fake.metrics.sequentialWaves).toBe(1);
+
+    fake.resetMetrics();
+    const applied = await applyFn(
+      { db: fake.db, user: { id: 7 } },
+      { scheduleJson: expandedPayload, confirmImport: "on" },
+    );
+    expect(applied).toEqual({
+      totalWeeks: preview.weekCount,
+      totalParts: preview.partCount,
+      weeksCreated: preview.weeksToCreate,
+      weeksUpdated: preview.weeksToUpdate,
+      partsCreated: preview.partsToCreate,
+      partsUpdated: preview.partsToUpdate,
+    });
+    expect(fake.metrics.weekLookupChunkSizes).toEqual([20]);
+    expect(fake.metrics.weekLookupLimits).toEqual([20]);
+    expect(fake.metrics.partLookupChunkSizes).toEqual([250, 50]);
+    expect(fake.metrics.partLookupLimits).toEqual([250, 50]);
+    expect(fake.weeks).toHaveLength(20);
+    expect(fake.parts).toHaveLength(300);
+    expect(fake.parts[0]?.assignedParticipantId).toBe(77);
+  });
 });
 
 function buildSchedulePayload(weekCount: number, partsPerWeek: number, label: string): string {
@@ -633,7 +719,9 @@ function makeInstrumentedFakeDb(options?: { failOnPartWriteNumber?: number }) {
     sequentialWaves: 0,
     maxWritesInFlight: 0,
     weekLookupChunkSizes: [] as number[],
+    weekLookupLimits: [] as (number | undefined)[],
     partLookupChunkSizes: [] as number[],
+    partLookupLimits: [] as (number | undefined)[],
     partWrites: 0,
     partWriteStartedWhileWeekInFlight: false,
     weekWritesCompletedBeforeFirstPartWrite: null as number | null,
@@ -643,7 +731,9 @@ function makeInstrumentedFakeDb(options?: { failOnPartWriteNumber?: number }) {
     metrics.sequentialWaves = 0;
     metrics.maxWritesInFlight = 0;
     metrics.weekLookupChunkSizes = [];
+    metrics.weekLookupLimits = [];
     metrics.partLookupChunkSizes = [];
+    metrics.partLookupLimits = [];
     metrics.partWrites = 0;
     metrics.partWriteStartedWhileWeekInFlight = false;
     metrics.weekWritesCompletedBeforeFirstPartWrite = null;
@@ -715,9 +805,10 @@ function makeInstrumentedFakeDb(options?: { failOnPartWriteNumber?: number }) {
     db: {
       system: {
         meeting_weeks: {
-          async list(opts: { where?: { weekUid?: { in?: string[] } } }) {
+          async list(opts: { where?: { weekUid?: { in?: string[] } }; limit?: number }) {
             const ids = opts.where?.weekUid?.in;
             metrics.weekLookupChunkSizes.push(ids ? ids.length : 0);
+            metrics.weekLookupLimits.push(opts.limit);
             return runOp(() => {
               if (!ids) return [...weeks];
               return weeks.filter((w) => ids.includes(w.weekUid));
@@ -743,9 +834,10 @@ function makeInstrumentedFakeDb(options?: { failOnPartWriteNumber?: number }) {
           },
         },
         meeting_parts: {
-          async list(opts: { where?: { partUid?: { in?: string[] } } }) {
+          async list(opts: { where?: { partUid?: { in?: string[] } }; limit?: number }) {
             const ids = opts.where?.partUid?.in;
             metrics.partLookupChunkSizes.push(ids ? ids.length : 0);
+            metrics.partLookupLimits.push(opts.limit);
             return runOp(() => {
               if (!ids) return [...parts];
               return parts.filter((p) => ids.includes(p.partUid));

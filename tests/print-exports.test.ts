@@ -11,6 +11,7 @@ import {
   formatSchedulePrintExport,
   formatTerritoriesPrintExport,
   formatWeekdayLabel,
+  resolveCongregationName,
 } from "../sp/lib/print-exports";
 
 describe("escapeHtml", () => {
@@ -59,6 +60,21 @@ describe("buildCsv and csvDataUri", () => {
     const csv = buildCsv(["Name", "Formula"], [["Alice", "=1+1"]]);
     expect(csv).toBe("Name,Formula\nAlice,'=1+1");
     expect(csvDataUri(csv)).toBe(`data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`);
+  });
+});
+
+describe("resolveCongregationName", () => {
+  it("returns the first row congregationName or defaults to Congregation", () => {
+    expect(resolveCongregationName([])).toBe("Congregation");
+    expect(resolveCongregationName([{ congregationName: "North Congregation" }])).toBe(
+      "North Congregation",
+    );
+    expect(
+      resolveCongregationName([
+        { congregationName: "Primary Hall" },
+        { congregationName: "Secondary Hall" },
+      ]),
+    ).toBe("Primary Hall");
   });
 });
 

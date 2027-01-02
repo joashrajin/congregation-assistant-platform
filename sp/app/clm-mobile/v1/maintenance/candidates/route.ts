@@ -23,8 +23,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  const [settingsRows, participants, peerRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [participants, peerRows] = await Promise.all([
     db.system.participants.list({
       where: { active: true },
       orderBy: { displayName: "asc" },
@@ -34,7 +33,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.hall_bridge_peers.list({ limit: 20 }),
   ]);
 
-  const settings = settingsRows[0];
+  const settings = auth.workspaceSettings;
   const ownCongName = settings ? settings.congregationName : "Our congregation";
   const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
   const congIndex = buildHallCongregations(peerRows, ownPeerId);

@@ -20,6 +20,12 @@ function makeDb(seed: Record<string, Row[]>): SystemDb {
           );
           return rows.slice(0, opts?.limit ?? rows.length);
         },
+        count: async (opts?: { where?: Record<string, unknown> }) => {
+          const rows = (seed[table] ?? []).filter((r) =>
+            opts?.where ? Object.entries(opts.where).every(([k, v]) => r[k] === v) : true,
+          );
+          return rows.length;
+        },
       }),
     },
   ) as unknown as SystemDb;
@@ -151,5 +157,124 @@ describe("bi-directional clm-migration-v1 export & round-trip", () => {
       { module: "web_push_subscriptions", count: 1 },
       { module: "emergency_records_encrypted", count: 1 },
     ]);
+  });
+
+  it("uses scalar .count() for deferred tables without calling .list(), reports counts > 500, and runs all 16 reads in 1 parallel wave", async () => {
+    const pushCountTotal = 650;
+    const shepCountTotal = 525;
+    const emergCountTotal = 610;
+    const deferredTables = new Set([
+      "push_subscriptions",
+      "shepherding_calls",
+      "emergency_families",
+    ]);
+
+    const seed: Record<string, Row[]> = {
+      push_subscriptions: Array.from({ length: pushCountTotal }, (_v, i) => ({
+        id: i + 1,
+        endpoint: `https://push.example/${"e".repeat(900)}/${i}`,
+        p256dh: "p".repeat(256),
+        authSecret: "a".repeat(128),
+      })),
+      shepherding_calls: Array.from({ length: shepCountTotal }, (_v, i) => ({
+        id: i + 1,
+        notesEncrypted: "s".repeat(4000),
+      })),
+      emergency_families: Array.from({ length: emergCountTotal }, (_v, i) => ({
+        id: i + 1,
+        recordEncrypted: "r".repeat(16000),
+        memberParticipantUidsJson: "m".repeat(2000),
+      })),
+    };
+
+    let inFlight = 0;
+    let readWaves = 0;
+    let maxInFlightReads = 0;
+    const listTables: string[] = [];
+    const countTables: string[] = [];
+    let deferredRowsFetched = 0;
+    let deferredBytesFetched = 0;
+
+    async function trackRead<T>(fn: () => T): Promise<T> {
+      if (inFlight === 0) {
+        readWaves += 1;
+      }
+      inFlight += 1;
+      if (inFlight > maxInFlightReads) {
+        maxInFlightReads = inFlight;
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      try {
+        return fn();
+      } finally {
+        inFlight -= 1;
+      }
+    }
+
+    const db = new Proxy(
+      {},
+      {
+        get: (_t, table: string) => ({
+          list: async (opts?: { where?: Record<string, unknown>; limit?: number }) =>
+            trackRead(() => {
+              listTables.push(table);
+              const rows = (seed[table] ?? []).filter((r) =>
+                opts?.where ? Object.entries(opts.where).every(([k, v]) => r[k] === v) : true,
+              );
+              const sliced = rows.slice(0, opts?.limit ?? rows.length);
+              if (deferredTables.has(table)) {
+                deferredRowsFetched += sliced.length;
+                deferredBytesFetched += Buffer.byteLength(JSON.stringify(sliced), "utf8");
+              }
+              return sliced;
+            }),
+          count: async (opts?: { where?: Record<string, unknown> }) =>
+            trackRead(() => {
+              countTables.push(table);
+              const rows = (seed[table] ?? []).filter((r) =>
+                opts?.where ? Object.entries(opts.where).every(([k, v]) => r[k] === v) : true,
+              );
+              return rows.length;
+            }),
+        }),
+      },
+    ) as unknown as SystemDb;
+
+    const exported = await buildMigrationBundleFromDb(db, "2026-12-31T12:00:00.000Z");
+
+    // Deferred tables must never be listed (0 rows and 0 ciphertext bytes fetched)
+    expect(listTables).not.toContain("push_subscriptions");
+    expect(listTables).not.toContain("shepherding_calls");
+    expect(listTables).not.toContain("emergency_families");
+    expect(listTables).toHaveLength(13);
+    expect(countTables.sort()).toEqual([
+      "emergency_families",
+      "push_subscriptions",
+      "shepherding_calls",
+    ]);
+    expect(deferredRowsFetched).toBe(0);
+    expect(deferredBytesFetched).toBe(0);
+
+    // Exact counts above 500 must not be truncated
+    expect(exported.bundle.deferredModules).toEqual([
+      { module: "web_push_subscriptions", count: pushCountTotal },
+      { module: "shepherding_calls_encrypted", count: shepCountTotal },
+      { module: "emergency_records_encrypted", count: emergCountTotal },
+    ]);
+
+    // All 16 independent reads (13 list + 3 count) must launch concurrently in 1 wave
+    expect(readWaves).toBe(1);
+    expect(maxInFlightReads).toBe(16);
+  });
+
+  it("omits empty deferred tables when .count() returns 0", async () => {
+    const db = makeDb({
+      push_subscriptions: [],
+      shepherding_calls: [],
+      emergency_families: [],
+    });
+
+    const exported = await buildMigrationBundleFromDb(db, "2026-12-31T12:00:00.000Z");
+    expect(exported.bundle.deferredModules).toEqual([]);
   });
 });

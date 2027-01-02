@@ -220,6 +220,17 @@ export function csvDataUri(csv: string): string {
   return `data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`;
 }
 
+export interface WorkspaceSettingsNameRow {
+  congregationName: string;
+}
+
+export function resolveCongregationName(
+  settingsRows: readonly WorkspaceSettingsNameRow[],
+): string {
+  const settings = settingsRows[0];
+  return settings ? settings.congregationName : "Congregation";
+}
+
 export function formatWeekdayLabel(weekday: number): string {
   if (Number.isInteger(weekday) && weekday >= 0 && weekday <= 6) {
     const name = WEEKDAY_NAMES[weekday];

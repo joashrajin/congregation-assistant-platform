@@ -610,6 +610,7 @@ describe("indexed schedule where predicates", () => {
     expect(renderedText).not.toContain("Past Part 1");
 
     const weeksQuery = mock.queries.find((q) => q.table === "meeting_weeks" && q.op === "list");
+    expect(weeksQuery?.opts?.where).toEqual({ archived: false });
     expect(weeksQuery?.opts?.orderBy).toEqual({ meetingDate: "asc" });
     expect(weeksQuery?.opts?.limit).toBe(30);
 
@@ -665,10 +666,10 @@ describe("indexed schedule where predicates", () => {
 
     const totalRows = scheduleRows + assignmentsRows + candidatesRows;
 
-    expect(scheduleRows).toBe(347);
-    expect(assignmentsRows).toBe(30);
+    expect(scheduleRows).toBe(346);
+    expect(assignmentsRows).toBe(29);
     expect(candidatesRows).toBe(226);
-    expect(totalRows).toBe(603);
+    expect(totalRows).toBe(601);
     expect(totalRows).toBeLessThanOrEqual(650);
   });
 });

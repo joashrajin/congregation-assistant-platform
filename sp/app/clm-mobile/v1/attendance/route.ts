@@ -148,7 +148,7 @@ function computeMonthWindow(
 function resolveMonthSlots(params: {
   month: number;
   year: number;
-  settings: { midweekMeetingDay: string; weekendMeetingDay: string } | undefined;
+  settings: { midweekMeetingDay: string; weekendMeetingDay: string } | null | undefined;
   events: AttendanceEventLike[];
   records: AttendanceRecordLike[];
 }): { midweekDay: string; weekendDay: string; meetings: MeetingSlot[] } {
@@ -217,8 +217,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
   const { rangeStart, rangeEnd } = computeMonthWindow(parsed.month, parsed.year);
 
-  const [settingsRows, events, records, memorialRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [events, records, memorialRows] = await Promise.all([
     db.system.special_events.list({
       where: { startDate: { lte: rangeEnd }, endDate: { gte: rangeStart } },
       limit: 100,
@@ -233,7 +232,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const { meetings } = resolveMonthSlots({
     month: parsed.month,
     year: parsed.year,
-    settings: settingsRows[0],
+    settings: auth.workspaceSettings,
     events,
     records,
   });
@@ -284,8 +283,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
   const { monthPrefix, rangeStart, rangeEnd } = computeMonthWindow(parsed.month, parsed.year);
 
-  const [settingsRows, events, existingRecords] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [events, existingRecords] = await Promise.all([
     db.system.special_events.list({
       where: { startDate: { lte: rangeEnd }, endDate: { gte: rangeStart } },
       limit: 100,
@@ -299,7 +297,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const { midweekDay, weekendDay, meetings: slots } = resolveMonthSlots({
     month: parsed.month,
     year: parsed.year,
-    settings: settingsRows[0],
+    settings: auth.workspaceSettings,
     events,
     records: existingRecords,
   });

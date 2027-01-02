@@ -93,10 +93,12 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     memorial_attendance: [...(seed?.memorial_attendance ?? [])],
   };
   let nextId = 800;
+  const listCalls: { table: string; opts?: ListOpts }[] = [];
 
   function makeTable(name: string) {
     return {
       list: async (opts?: ListOpts) => {
+        listCalls.push({ table: name, opts });
         let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
         if (opts?.orderBy) {
           const [field, dir] = Object.entries(opts.orderBy)[0] ?? [];
@@ -139,6 +141,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
 
   return {
     tables,
+    listCalls,
     system: new Proxy(
       {},
       {
@@ -488,6 +491,200 @@ describe("notices, special events, and attendance mobile routes", () => {
       ctx,
     );
     expect(turnedOff.status).toBe(200);
+  });
+
+  it("filters active notices in SQL beyond 150 turned-off rows and defers participant fetches when groups are unused", async () => {
+    const { db, coordKeys, pubKeys, coordToken, pubToken } = setupActors();
+    const ctx = { db } as never;
+
+    for (let i = 0; i < 155; i += 1) {
+      db.tables.notices.push({
+        id: 2000 + i,
+        noticeUid: `notice_off_${String(i).padStart(3, "0")}`,
+        title: `Archived ${i}`,
+        body: "Old notice body",
+        category: "general",
+        isPinned: false,
+        isStanding: false,
+        audienceType: "all",
+        audienceGroupLabel: null,
+        authorParticipantId: 10,
+        authorName: "Alex Morgan",
+        expiresAt: "2099-01-01 00:00:00",
+        turnedOffAt: "2027-01-10T00:00:00.000Z",
+        revision: `rev_off_${i}`,
+        createdAt: `2027-01-${String(10 + Math.floor(i / 24)).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}:00:00.000Z`,
+        updatedAt: "2027-01-10T00:00:00.000Z",
+      });
+    }
+    db.tables.notices.push({
+      id: 1999,
+      noticeUid: "notice_active_old",
+      title: "Older Active Notice",
+      body: "Still active despite 155 newer turned-off rows.",
+      category: "general",
+      isPinned: false,
+      isStanding: true,
+      audienceType: "all",
+      audienceGroupLabel: null,
+      authorParticipantId: 10,
+      authorName: "Alex Morgan",
+      expiresAt: "9999-12-31 23:59:59",
+      turnedOffAt: null,
+      revision: "rev_active_old",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    // 1. Non-admin board GET without group notices filters in SQL and skips participants query
+    db.listCalls.length = 0;
+    const pubBoardRes = await getMessages(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/messages",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+        query: { board: "1" },
+      }) as never,
+      ctx,
+    );
+    expect(pubBoardRes.status).toBe(200);
+    const pubBoardBody = jsonBody(pubBoardRes);
+    const pubBoardMsgs = pubBoardBody.messages as Record<string, unknown>[];
+    expect(pubBoardMsgs).toHaveLength(1);
+    expect(pubBoardMsgs[0]?.id).toBe("notice_active_old");
+    expect(db.listCalls.find((c) => c.table === "notices")?.opts).toEqual({
+      where: { turnedOffAt: { isNull: true } },
+      orderBy: { createdAt: "desc" },
+      limit: 150,
+    });
+    expect(db.listCalls.filter((c) => c.table === "participants")).toHaveLength(0);
+
+    // 2. Legacy GET (!isBoard) skips participants query even for admin
+    db.listCalls.length = 0;
+    const legacyAdminRes = await getMessages(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/messages",
+        deviceId: "dev_coord",
+        token: coordToken,
+        privateKey: coordKeys.privateKey,
+      }) as never,
+      ctx,
+    );
+    expect(legacyAdminRes.status).toBe(200);
+    expect((jsonBody(legacyAdminRes).messages as unknown[])).toHaveLength(1);
+    expect(db.listCalls.filter((c) => c.table === "participants")).toHaveLength(0);
+
+    // 3. Admin board GET fetches participants for groups and matches unsigned version hash
+    db.listCalls.length = 0;
+    const adminBoardRes = await getMessages(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/messages",
+        deviceId: "dev_coord",
+        token: coordToken,
+        privateKey: coordKeys.privateKey,
+        query: { board: "1" },
+      }) as never,
+      ctx,
+    );
+    expect(adminBoardRes.status).toBe(200);
+    const adminBoardBody = jsonBody(adminBoardRes);
+    expect((adminBoardBody.groups as unknown[]).length).toBe(2);
+    expect(db.listCalls.filter((c) => c.table === "participants")).toHaveLength(1);
+
+    // 4. GET /messages/version filters turnedOffAt isNull and produces identical version hash
+    db.listCalls.length = 0;
+    const versionRes = await getMessagesVersion({ query: makeQuery() } as never, ctx);
+    expect(versionRes.status).toBe(200);
+    expect(jsonBody(versionRes).version).toBe(adminBoardBody.version);
+    expect(db.listCalls.find((c) => c.table === "notices")?.opts?.where).toEqual({
+      turnedOffAt: { isNull: true },
+    });
+
+    // 5. POST /messages with audienceType !== "group" skips participants query
+    db.listCalls.length = 0;
+    const postAllRes = await postMessages(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/messages",
+        deviceId: "dev_coord",
+        token: coordToken,
+        privateKey: coordKeys.privateKey,
+        query: { board: "1" },
+        body: JSON.stringify({ title: "General", body: "No groups needed", audienceType: "all" }),
+      }) as never,
+      ctx,
+    );
+    expect(postAllRes.status).toBe(201);
+    expect(db.listCalls.filter((c) => c.table === "participants")).toHaveLength(0);
+
+    // 6. POST /messages with audienceType === "group" fetches participants and resolves group
+    db.listCalls.length = 0;
+    const postGroupRes = await postMessages(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/messages",
+        deviceId: "dev_coord",
+        token: coordToken,
+        privateKey: coordKeys.privateKey,
+        query: { board: "1" },
+        body: JSON.stringify({
+          title: "Group 2 Note",
+          body: "Meet at Hall B",
+          audienceType: "group",
+          audienceGroupId: 2,
+        }),
+      }) as never,
+      ctx,
+    );
+    expect(postGroupRes.status).toBe(201);
+    expect(jsonBody(postGroupRes).audienceGroupId).toBe(2);
+    expect(jsonBody(postGroupRes).audienceLabel).toBe("Group 2");
+    expect(db.listCalls.filter((c) => c.table === "participants")).toHaveLength(1);
+
+    // 7. Non-admin board GET fetches participants only when a visible group notice exists
+    db.listCalls.length = 0;
+    const pubGroupBoardRes = await getMessages(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/messages",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+        query: { board: "1" },
+      }) as never,
+      ctx,
+    );
+    expect(pubGroupBoardRes.status).toBe(200);
+    const pubGroupMsgs = jsonBody(pubGroupBoardRes).messages as Record<string, unknown>[];
+    expect(pubGroupMsgs.find((m) => m.audienceType === "group")?.audienceGroupId).toBe(2);
+    expect(db.listCalls.filter((c) => c.table === "participants")).toHaveLength(1);
+
+    // 8. POST /messages/[id]/turn-off filters turnedOffAt isNull and matches /messages/version
+    db.listCalls.length = 0;
+    const turnOffRes = await turnOffMessage(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/messages/notice_active_old/turn-off",
+        params: { id: "notice_active_old" },
+        deviceId: "dev_coord",
+        token: coordToken,
+        privateKey: coordKeys.privateKey,
+        body: "{}",
+      }) as never,
+      ctx,
+    );
+    expect(turnOffRes.status).toBe(200);
+    const versionListCall = db.listCalls
+      .filter((c) => c.table === "notices")
+      .find((c) => c.opts?.limit === 150);
+    expect(versionListCall?.opts?.where).toEqual({ turnedOffAt: { isNull: true } });
+
+    const versionAfterRes = await getMessagesVersion({ query: makeQuery() } as never, ctx);
+    expect(jsonBody(turnOffRes).version).toBe(jsonBody(versionAfterRes).version);
   });
 
   it("enforces Coordinator access on special events and projects public fields without notes", async () => {

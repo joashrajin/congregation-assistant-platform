@@ -1,5 +1,8 @@
-import type { Db } from "spacepress/server";
+import type { Db, ReadOnlyDb } from "spacepress/server";
 import { parseStringListJson } from "./mobile-requests";
+
+export const WITNESSING_BOOKING_CHUNK_SIZE = 250;
+export const MAX_WITNESSING_SHIFT_CAPACITY = 10;
 
 export interface WitnessingShiftLike {
   id: number;
@@ -14,6 +17,14 @@ export interface WitnessingBookingLike {
   shiftUid: string;
   slotIndex: number;
   participantUid: string;
+}
+
+export function witnessingShiftKey(shiftUid: string): string {
+  return `s:${shiftUid}`;
+}
+
+export function participantUidKey(participantUid: string): string {
+  return `u:${participantUid}`;
 }
 
 export function isUniqueViolationError(err: unknown): boolean {
@@ -43,6 +54,84 @@ export function mergeShiftBookedParticipants(
     result.push(uid);
   }
   return result;
+}
+
+export async function loadWitnessingBookingsByShift(
+  db: ReadOnlyDb,
+  shiftUids: readonly string[],
+): Promise<Record<string, string[]>> {
+  const bookingsByShift: Record<string, string[]> = {};
+  if (shiftUids.length === 0) {
+    return bookingsByShift;
+  }
+
+  const uniqueShiftUids: string[] = [];
+  const seenShiftKeys: Record<string, boolean> = {};
+  for (let i = 0; i < shiftUids.length; i += 1) {
+    const uid = shiftUids[i];
+    if (!uid) continue;
+    const key = witnessingShiftKey(uid);
+    if (seenShiftKeys[key]) continue;
+    seenShiftKeys[key] = true;
+    uniqueShiftUids.push(uid);
+  }
+
+  if (uniqueShiftUids.length === 0) {
+    return bookingsByShift;
+  }
+
+  for (let start = 0; start < uniqueShiftUids.length; start += WITNESSING_BOOKING_CHUNK_SIZE) {
+    const chunk: string[] = [];
+    const end =
+      start + WITNESSING_BOOKING_CHUNK_SIZE < uniqueShiftUids.length
+        ? start + WITNESSING_BOOKING_CHUNK_SIZE
+        : uniqueShiftUids.length;
+    for (let j = start; j < end; j += 1) {
+      const uid = uniqueShiftUids[j];
+      if (uid !== undefined) {
+        chunk.push(uid);
+      }
+    }
+    if (chunk.length === 0) continue;
+
+    const rows = await db.system.public_witnessing_bookings.list({
+      where: { shiftUid: { in: chunk } },
+      columns: { shiftUid: true, participantUid: true },
+      limit: chunk.length * MAX_WITNESSING_SHIFT_CAPACITY,
+    });
+
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (!row) continue;
+      const key = witnessingShiftKey(row.shiftUid);
+      const existing = bookingsByShift[key];
+      if (existing) {
+        if (!existing.includes(row.participantUid)) {
+          existing.push(row.participantUid);
+        }
+      } else {
+        bookingsByShift[key] = [row.participantUid];
+      }
+    }
+  }
+
+  return bookingsByShift;
+}
+
+export function getMergedShiftBookedParticipants(
+  bookingsByShift: Record<string, string[]>,
+  shiftUid: string,
+  legacyBookedJson?: string | null,
+): string[] {
+  const shiftBookingUids = bookingsByShift[witnessingShiftKey(shiftUid)] ?? [];
+  const shiftBookingRows: Array<{ participantUid: string }> = [];
+  for (let i = 0; i < shiftBookingUids.length; i += 1) {
+    const uid = shiftBookingUids[i];
+    if (uid) {
+      shiftBookingRows.push({ participantUid: uid });
+    }
+  }
+  return mergeShiftBookedParticipants(shiftBookingRows, legacyBookedJson);
 }
 
 export async function migrateLegacyShiftBookings(

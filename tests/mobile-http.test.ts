@@ -700,7 +700,6 @@ describe("authenticateMobileRequest query waves, replay protection, throttling, 
       "workspace_settings.list",
     ]);
     expect(mock.waves[2]).toEqual([
-      "workspace_settings.list",
       "meeting_weeks.list",
       "participants.list",
       "special_events.list",

@@ -7,15 +7,16 @@ import {
   buildPairingCreateResponse,
   canManageGrantRow,
   countWaitingGrantsForMaker,
-  findParticipantByRef,
   formatWaitingCodeRecord,
   hasOnlyAllowedKeys,
-  indexParticipantsMap,
   isAdminRoleKind,
   isCoordinatorRole,
   isGrantWaiting,
+  loadParticipantsByIds,
   mobileMakerKey,
   requireAdminDevice,
+  resolveParticipantByRef,
+  type PairingGrantRowLike,
   type ParticipantRowLike,
 } from "../../../../../lib/mobile-admin-pairing";
 import {
@@ -43,19 +44,50 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
   const caller = auth.device;
 
-  const [grantRows, participantRows] = await Promise.all([
-    db.system.mobile_pairing_grants.list({ orderBy: { createdAt: "desc" }, limit: MAX_PAIRING_LIST_LIMIT }),
-    db.system.participants.list({ limit: 500 }),
-  ]);
-
-  const participantsById = indexParticipantsMap(participantRows);
   const nowMs = Date.now();
-  const codes: Record<string, unknown>[] = [];
+  const nowDate = new Date(nowMs);
+  const nowIso = nowDate.toISOString();
+
+  const grantRows = await db.system.mobile_pairing_grants.list({
+    where: {
+      consumedAt: { isNull: true },
+      revokedAt: { isNull: true },
+      expiresAt: { gte: nowIso },
+    },
+    orderBy: { createdAt: "desc" },
+    limit: MAX_PAIRING_LIST_LIMIT,
+    columns: {
+      grantUid: true,
+      participantId: true,
+      mode: true,
+      clientType: true,
+      createdByUserId: true,
+      expiresAt: true,
+      consumedAt: true,
+      revokedAt: true,
+      createdAt: true,
+    },
+  });
+
+  const visibleGrants: PairingGrantRowLike[] = [];
+  const participantIds: number[] = [];
   for (let i = 0; i < grantRows.length; i += 1) {
     const row = grantRows[i];
     if (!row) continue;
     if (!isGrantWaiting(row, nowMs)) continue;
     if (!canManageGrantRow(row, caller)) continue;
+    visibleGrants.push(row);
+    participantIds.push(row.participantId);
+    if (row.createdByUserId < 0) {
+      participantIds.push(-row.createdByUserId);
+    }
+  }
+
+  const participantsById = await loadParticipantsByIds(db, participantIds);
+  const codes: Record<string, unknown>[] = [];
+  for (let i = 0; i < visibleGrants.length; i += 1) {
+    const row = visibleGrants[i];
+    if (!row) continue;
     codes.push(formatWaitingCodeRecord(row, participantsById));
   }
 
@@ -123,8 +155,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
           "Only the Coordinator can connect another administrator's app.",
         );
       }
-      const allParticipants = await db.system.participants.list({ limit: 500 });
-      target = findParticipantByRef(allParticipants, wpUserIdValue);
+      target = await resolveParticipantByRef(db, wpUserIdValue);
       if (!target || !target.active) {
         return mobileError(404, "not_found", "Selected account was not found or is inactive.");
       }
@@ -144,8 +175,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
       if (String(pRef).trim() === "") {
         return mobileError(400, "invalid_request", "participantId is invalid.");
       }
-      const allParticipants = await db.system.participants.list({ limit: 500 });
-      target = findParticipantByRef(allParticipants, pRef);
+      target = await resolveParticipantByRef(db, pRef);
       if (!target || !target.active) {
         return mobileError(404, "not_found", "Selected person was not found or is inactive.");
       }
@@ -170,8 +200,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     if (String(pRef).trim() === "") {
       return mobileError(400, "invalid_request", "participantId is invalid.");
     }
-    const allParticipants = await db.system.participants.list({ limit: 500 });
-    target = findParticipantByRef(allParticipants, pRef);
+    target = await resolveParticipantByRef(db, pRef);
     if (!target || !target.active) {
       return mobileError(404, "not_found", "Selected person was not found or is inactive.");
     }
@@ -199,8 +228,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
         "Only the Coordinator can connect another administrator's app.",
       );
     }
-    const allParticipants = await db.system.participants.list({ limit: 500 });
-    target = findParticipantByRef(allParticipants, targetId);
+    target = await resolveParticipantByRef(db, targetId);
     if (!target || !target.active) {
       return mobileError(404, "not_found", "Selected account was not found or is inactive.");
     }

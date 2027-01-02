@@ -26,7 +26,42 @@ function parseBody(res: unknown) {
   return JSON.parse((res as { body: string }).body);
 }
 
-function createMockDb(seed?: Partial<Record<string, Row[]>>) {
+interface MockListOpts {
+  where?: Record<string, unknown>;
+  orderBy?: Record<string, "asc" | "desc">;
+  limit?: number;
+  columns?: Record<string, boolean>;
+}
+
+function matchesWhere(row: Row, where?: Record<string, unknown>): boolean {
+  if (!where) return true;
+  return Object.entries(where).every(([k, v]) => {
+    if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+      const ops = v as Record<string, unknown>;
+      if ("isNull" in ops && ops.isNull === true) {
+        return row[k] === null || row[k] === undefined;
+      }
+      if ("gte" in ops && !(String(row[k] ?? "") >= String(ops.gte ?? ""))) return false;
+      if ("lte" in ops && !(String(row[k] ?? "") <= String(ops.lte ?? ""))) return false;
+      return true;
+    }
+    return row[k] === v;
+  });
+}
+
+function projectRow(row: Row, columns?: Record<string, boolean>): Row {
+  if (!columns) return { ...row };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(columns)) {
+    if (v === true && k in row) out[k] = row[k];
+  }
+  return out as Row;
+}
+
+function createMockDb(
+  seed?: Partial<Record<string, Row[]>>,
+  hooks?: { updateDelayMs?: number },
+) {
   const tables: Record<string, Row[]> = {
     workspace_settings: [...(seed?.workspace_settings ?? [])],
     participants: [...(seed?.participants ?? [])],
@@ -37,13 +72,31 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     push_subscriptions: [...(seed?.push_subscriptions ?? [])],
   };
   let nextId = 500;
+  const listCalls: { table: string; opts?: MockListOpts; returnedCount: number }[] = [];
+  const updateStats = {
+    publicTalksTotal: 0,
+    publicTalksActive: 0,
+    publicTalksMaxConcurrent: 0,
+  };
   function makeTable(name: string) {
     return {
-      list: async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
-        const rows = (tables[name] ?? []).filter((r) =>
-          opts?.where ? Object.entries(opts.where).every(([k, v]) => r[k] === v) : true,
-        );
-        return rows.slice(0, opts?.limit ?? rows.length);
+      list: async (opts?: MockListOpts) => {
+        let rows = (tables[name] ?? []).filter((r) => matchesWhere(r, opts?.where));
+        if (opts?.orderBy) {
+          const [field, dir] = Object.entries(opts.orderBy)[0] ?? [];
+          if (field) {
+            rows = [...rows].sort((a, b) => {
+              const av = String(a[field] ?? "");
+              const bv = String(b[field] ?? "");
+              return dir === "desc" ? bv.localeCompare(av) : av.localeCompare(bv);
+            });
+          }
+        }
+        const projected = rows
+          .slice(0, opts?.limit ?? rows.length)
+          .map((r) => projectRow(r, opts?.columns));
+        listCalls.push({ table: name, opts, returnedCount: projected.length });
+        return projected;
       },
       get: async (id: number) => (tables[name] ?? []).find((r) => r.id === id) ?? null,
       create: async (data: Record<string, unknown>) => {
@@ -53,12 +106,28 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         return row;
       },
       update: async (id: number, patch: Record<string, unknown>) => {
-        const list = tables[name] ?? [];
-        const idx = list.findIndex((r) => r.id === id);
-        if (idx < 0) throw new Error(`Missing row ${name}#${id}`);
-        const updated = { ...list[idx], ...patch } as Row;
-        list[idx] = updated;
-        return updated;
+        if (name === "public_talks") {
+          updateStats.publicTalksTotal += 1;
+          updateStats.publicTalksActive += 1;
+          if (updateStats.publicTalksActive > updateStats.publicTalksMaxConcurrent) {
+            updateStats.publicTalksMaxConcurrent = updateStats.publicTalksActive;
+          }
+        }
+        try {
+          if (name === "public_talks" && hooks?.updateDelayMs) {
+            await new Promise((resolve) => setTimeout(resolve, hooks.updateDelayMs));
+          }
+          const list = tables[name] ?? [];
+          const idx = list.findIndex((r) => r.id === id);
+          if (idx < 0) throw new Error(`Missing row ${name}#${id}`);
+          const updated = { ...list[idx], ...patch } as Row;
+          list[idx] = updated;
+          return updated;
+        } finally {
+          if (name === "public_talks") {
+            updateStats.publicTalksActive -= 1;
+          }
+        }
       },
       purge: async (id: number) => {
         const list = tables[name] ?? [];
@@ -67,7 +136,12 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
       },
     };
   }
-  return { tables, system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }) };
+  return {
+    tables,
+    listCalls,
+    updateStats,
+    system: new Proxy({}, { get: (_t, prop: string) => makeTable(prop) }),
+  };
 }
 
 function makeQuery() {
@@ -364,5 +438,204 @@ describe("Cluster 2 parity (drafts, directory, speakers, web-push aliases, and P
     expect(parseBody(getSub).notifyReports).toBe(true);
     const delSub = await deleteWpSub(signRequest({ method: "DELETE", routePath: "/clm-mobile/v1/web-push/subscription", ...pub }) as never, ctx);
     expect(parseBody(delSub).subscribed).toBe(false);
+  });
+
+  it("filters, orders, projects, and batches drafts and speakers beyond 300 historical talks", async () => {
+    const dataKey = randomBytes(32).toString("hex");
+    const tokenKeyHex = randomBytes(32).toString("hex");
+    const tokenKeyBuf = Buffer.from(tokenKeyHex, "hex");
+    process.env.CLM_DATA_KEY = dataKey;
+    process.env.CLM_TOKEN_KEY = tokenKeyHex;
+
+    const coordKeys = makeKeypair();
+    const coordToken = randomBytes(24).toString("base64url");
+    const futureExp = "2099-01-01T00:00:00.000Z";
+
+    // Seed 320 historical published talks before recent drafts so an unfiltered 300-row scan would miss them
+    const historicalTalks: Row[] = [];
+    const startMs = Date.UTC(2020, 0, 5);
+    for (let i = 0; i < 320; i += 1) {
+      const dateStr = new Date(startMs + i * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      historicalTalks.push({
+        id: i + 1,
+        talkUid: `talk-hist-${i + 1}`,
+        talkDate: dateStr,
+        title: `Historical Talk ${i + 1}`,
+        speakerName: `Old Speaker ${i + 1}`,
+        speakerCongregation: "Old Hall",
+        notes: "Large unused note payload",
+        isDraft: false,
+      });
+    }
+
+    // 10 drafts in 2027-05 and 2 drafts in 2027-06
+    const recentDrafts: Row[] = [];
+    for (let d = 1; d <= 10; d += 1) {
+      recentDrafts.push({
+        id: 1000 + d,
+        talkUid: `talk-draft-may-${d}`,
+        talkDate: `2027-05-${String(d).padStart(2, "0")}`,
+        title: `May Draft ${d}`,
+        speakerName: d === 10 ? "Newest Visiting Speaker" : `May Speaker ${d}`,
+        speakerCongregation: d === 10 ? "Northside" : "Valley",
+        isDraft: true,
+      });
+    }
+    recentDrafts.push(
+      {
+        id: 1101,
+        talkUid: "talk-draft-jun-1",
+        talkDate: "2027-06-06",
+        title: "June Draft 1",
+        speakerName: "June Speaker 1",
+        speakerCongregation: "Eastside",
+        isDraft: true,
+      },
+      {
+        id: 1102,
+        talkUid: "talk-draft-jun-2",
+        talkDate: "2027-06-13",
+        title: "June Draft 2",
+        speakerName: "June Speaker 2",
+        speakerCongregation: "Eastside",
+        isDraft: true,
+      },
+    );
+
+    const db = createMockDb(
+      {
+        participants: [
+          { id: 1, participantUid: "part-coord", displayName: "Alex Example", roleKind: "coordinator", active: true, emailEncrypted: "enc-secret" },
+        ],
+        mobile_devices: [
+          {
+            id: 10,
+            deviceUid: "dev-coord",
+            participantId: 1,
+            mode: "admin",
+            platform: "android",
+            scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+            publicKeySpkiB64: coordKeys.spkiB64,
+            accessTokenHash: hashMobileSecret("mobile.access", coordToken, tokenKeyBuf),
+            accessExpiresAt: futureExp,
+            refreshExpiresAt: futureExp,
+            revokedAt: null,
+          },
+        ],
+        public_talks: [...historicalTalks, ...recentDrafts],
+      },
+      { updateDelayMs: 10 },
+    );
+    const ctx = { db } as never;
+    const coord = { deviceId: "dev-coord", token: coordToken, privateKey: coordKeys.privateKey };
+
+    // 1. GET /schedule-drafts finds both 2027-05 and 2027-06 drafts despite 320 older talks
+    const draftsRes = await getDrafts(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/schedule-drafts", ...coord }) as never,
+      ctx,
+    );
+    expect(draftsRes.status).toBe(200);
+    const draftsBody = parseBody(draftsRes);
+    expect(draftsBody.drafts).toHaveLength(2);
+    expect(draftsBody.drafts[0]).toMatchObject({ kind: "publicTalks", month: "2027-05", waiting: 10 });
+    expect(draftsBody.drafts[1]).toMatchObject({ kind: "publicTalks", month: "2027-06", waiting: 2 });
+
+    const draftsTalkQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(draftsTalkQuery?.opts?.where).toEqual({ isDraft: true });
+    expect(draftsTalkQuery?.opts?.orderBy).toEqual({ talkDate: "asc" });
+    expect(draftsTalkQuery?.opts?.columns).toEqual({ talkDate: true, isDraft: true });
+
+    const draftsPubQuery = db.listCalls.find((c) => c.table === "schedule_draft_publications");
+    expect(draftsPubQuery?.opts?.columns).toEqual({
+      draftKey: true,
+      published: true,
+      publishedAt: true,
+      stateToken: true,
+    });
+
+    // 2. GET /public-talks/speakers orders by talkDate desc and projects columns
+    db.listCalls.length = 0;
+    const speakersRes = await getSpeakers(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks/speakers", ...coord }) as never,
+      ctx,
+    );
+    expect(speakersRes.status).toBe(200);
+    const speakersBody = parseBody(speakersRes);
+    expect(speakersBody.visitingSpeakers[0]).toEqual({ name: "June Speaker 2", congregation: "Eastside" });
+    expect(
+      speakersBody.visitingSpeakers.some(
+        (s: { name: string; congregation: string }) =>
+          s.name === "Newest Visiting Speaker" && s.congregation === "Northside",
+      ),
+    ).toBe(true);
+
+    const speakersTalkQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(speakersTalkQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+    expect(speakersTalkQuery?.opts?.columns).toEqual({
+      speakerName: true,
+      speakerCongregation: true,
+    });
+    const speakersPartQuery = db.listCalls.find((c) => c.table === "participants");
+    expect(speakersPartQuery?.opts?.columns).toEqual({
+      participantUid: true,
+      displayName: true,
+      roleKind: true,
+    });
+
+    // 3. POST /schedule-drafts/publish scopes by monthDateBounds and runs writes in bounded chunks of <= 4
+    db.listCalls.length = 0;
+    const mayToken = draftsBody.drafts[0].stateToken as string;
+    const pubMayRes = await postPublishDraft(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/schedule-drafts/publish",
+        body: JSON.stringify({ kind: "publicTalks", month: "2027-05", expectedToken: mayToken }),
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(pubMayRes.status).toBe(200);
+    expect(parseBody(pubMayRes).publishedCount).toBe(10);
+    expect(db.updateStats.publicTalksTotal).toBe(10);
+    expect(db.updateStats.publicTalksMaxConcurrent).toBeGreaterThan(1);
+    expect(db.updateStats.publicTalksMaxConcurrent).toBeLessThanOrEqual(4);
+
+    const publishTalkQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(publishTalkQuery?.opts?.where).toEqual({
+      isDraft: true,
+      talkDate: { gte: "2027-05-01", lte: "2027-05-31" },
+    });
+    expect(publishTalkQuery?.opts?.orderBy).toEqual({ talkDate: "asc" });
+    expect(publishTalkQuery?.opts?.columns).toEqual({
+      id: true,
+      talkDate: true,
+      isDraft: true,
+    });
+
+    // All 2027-05 drafts are published; 2027-06 drafts remain unpublished
+    expect(
+      db.tables.public_talks.filter((t) => String(t.talkDate).startsWith("2027-05") && t.isDraft === true),
+    ).toHaveLength(0);
+    expect(
+      db.tables.public_talks.filter((t) => String(t.talkDate).startsWith("2027-06") && t.isDraft === true),
+    ).toHaveLength(2);
+
+    // 4. Publishing a month with zero drafts performs zero public_talks writes and still records publication
+    const updatesBeforeZero = db.updateStats.publicTalksTotal;
+    const pubZeroRes = await postPublishDraft(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/schedule-drafts/publish",
+        body: JSON.stringify({ kind: "publicTalks", month: "2027-07" }),
+        ...coord,
+      }) as never,
+      ctx,
+    );
+    expect(pubZeroRes.status).toBe(200);
+    expect(parseBody(pubZeroRes).publishedCount).toBe(0);
+    expect(db.updateStats.publicTalksTotal).toBe(updatesBeforeZero);
+    expect(
+      db.tables.schedule_draft_publications.some((r) => r.draftKey === "publicTalks|2027-07" && r.published === true),
+    ).toBe(true);
   });
 });

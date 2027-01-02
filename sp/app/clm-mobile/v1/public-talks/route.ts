@@ -21,11 +21,64 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const device = auth.device!;
   const canManage = canManagePublicTalks(device.mode, device.participantRoleKind);
   const [talks, awayTalks] = await Promise.all([
-    db.system.public_talks.list({ limit: 200 }),
-    db.system.away_talks.list({ limit: 100 }),
+    canManage
+      ? db.system.public_talks.list({
+          orderBy: { talkDate: "desc" },
+          limit: 200,
+          columns: {
+            talkUid: true,
+            talkDate: true,
+            outlineNumber: true,
+            title: true,
+            songNumber: true,
+            speakerName: true,
+            speakerCongregation: true,
+            chairmanName: true,
+            watchtowerReaderName: true,
+            hospitalityGroup: true,
+            hospitalityHostName: true,
+            notes: true,
+            isDraft: true,
+          },
+        })
+      : db.system.public_talks.list({
+          where: { isDraft: false },
+          orderBy: { talkDate: "desc" },
+          limit: 200,
+          columns: {
+            talkUid: true,
+            talkDate: true,
+            outlineNumber: true,
+            title: true,
+            songNumber: true,
+            speakerName: true,
+            speakerCongregation: true,
+            chairmanName: true,
+            watchtowerReaderName: true,
+            hospitalityGroup: true,
+            hospitalityHostName: true,
+            notes: true,
+            isDraft: true,
+          },
+        }),
+    db.system.away_talks.list({
+      orderBy: { talkDate: "desc" },
+      limit: 100,
+      columns: {
+        awayTalkUid: true,
+        talkDate: true,
+        speakerName: true,
+        hostCongregation: true,
+        outlineNumber: true,
+        title: true,
+        notes: true,
+      },
+    }),
   ]);
 
-  const visibleTalks = canManage ? talks : talks.filter((t) => !t.isDraft);
+  const orderedTalks = [...talks].reverse();
+  const orderedAwayTalks = [...awayTalks].reverse();
+  const visibleTalks = canManage ? orderedTalks : orderedTalks.filter((t) => !t.isDraft);
   return mobileJson(200, {
     contractVersion: 1,
     canManage,
@@ -44,7 +97,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       notes: t.notes ?? "",
       isDraft: t.isDraft,
     })),
-    awayTalks: awayTalks.map((a) => ({
+    awayTalks: orderedAwayTalks.map((a) => ({
       id: a.awayTalkUid,
       date: a.talkDate,
       speakerName: a.speakerName,

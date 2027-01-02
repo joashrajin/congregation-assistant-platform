@@ -6,12 +6,12 @@ import {
   SHEPHERDING_NOTE_PURPOSE,
   encryptProtectedText,
 } from "./lib/mobile-care-and-witnessing";
-import { computeNoticeExpiresAt } from "./lib/mobile-notices";
 import {
   PROPOSAL_DECISION_NOTE_MAX_CHARS,
   generateUid,
   isValidRequestId,
 } from "./lib/mobile-requests";
+import { approveNoticeProposal } from "./lib/notice-proposal-approval";
 import { migrateLegacyShiftBookings } from "./lib/witnessing-bookings";
 
 function isValidTimeHHMM(raw: string): boolean {
@@ -478,62 +478,22 @@ export const decideNoticeProposal = mutation(
       noteRaw !== "" ? noteRaw.slice(0, PROPOSAL_DECISION_NOTE_MAX_CHARS) : undefined;
 
     if (decision === "approve") {
-      const nextRevision = randomBytes(16).toString("hex") as string;
-      const expiresAt = computeNoticeExpiresAt(prop.isStanding, prop.expiryDays ?? 14);
-      const existingNoticeUid = prop.noticeUid ?? "";
-
-      if (existingNoticeUid !== "") {
-        const noticeRows = await db.system.notices.list({
-          where: { noticeUid: existingNoticeUid },
-          limit: 1,
-        });
-        const current = noticeRows[0];
-        if (!current || current.turnedOffAt) {
+      const approval = await approveNoticeProposal(db.system, {
+        proposal: prop,
+        decidedByName,
+        nowIso,
+        decisionNote,
+      });
+      if (!approval.ok) {
+        if (approval.reason === "notice_inactive") {
           throw new HttpError(409, "proposal_outdated", "Target notice is no longer active.");
         }
-        if (prop.baseRevision && prop.baseRevision !== current.revision) {
-          throw new HttpError(
-            409,
-            "proposal_outdated",
-            "Target notice was modified after the proposal was submitted.",
-          );
-        }
-        await db.system.notices.update(current.id, {
-          title: prop.title,
-          body: prop.body,
-          category: prop.category,
-          audienceType: prop.audienceType,
-          audienceGroupLabel: prop.audienceGroupLabel,
-          isStanding: prop.isStanding,
-          expiresAt,
-          revision: nextRevision,
-          updatedAt: nowIso,
-        });
-      } else {
-        await db.system.notices.create({
-          noticeUid: generateUid("notice"),
-          title: prop.title,
-          body: prop.body,
-          category: prop.category,
-          audienceType: prop.audienceType,
-          audienceGroupLabel: prop.audienceGroupLabel,
-          authorParticipantId: prop.authorParticipantId,
-          authorName: prop.authorName,
-          isPinned: false,
-          isStanding: prop.isStanding,
-          expiresAt,
-          revision: nextRevision,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        });
+        throw new HttpError(
+          409,
+          "proposal_outdated",
+          "Target notice was modified after the proposal was submitted.",
+        );
       }
-
-      await db.system.notice_proposals.update(prop.id, {
-        status: "approved",
-        decisionNote,
-        decidedByName,
-        decidedAt: nowIso,
-      });
 
       await db.system.audit_events.create({
         action: "requests.notice_proposal_approved",

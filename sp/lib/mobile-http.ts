@@ -243,9 +243,32 @@ export interface AuthenticatedMobileDevice {
   tokenKey: Buffer;
 }
 
+export interface MobileWorkspaceSettings {
+  congregationName: string;
+  timezone: string;
+  midweekMeetingDay: string;
+  weekendMeetingDay: string;
+  publicTalkLabel: string;
+  privacyNoticeEnabled: boolean;
+  privacyNoticeRevision: number;
+  updatedAt: string;
+}
+
 export type MobileAuthResult =
-  | { ok: true; device: AuthenticatedMobileDevice; query: Record<string, string>; error: null }
-  | { ok: false; device: null; query: null; error: RouteResponse };
+  | {
+      ok: true;
+      device: AuthenticatedMobileDevice;
+      query: Record<string, string>;
+      workspaceSettings: MobileWorkspaceSettings | null;
+      error: null;
+    }
+  | {
+      ok: false;
+      device: null;
+      query: null;
+      workspaceSettings: null;
+      error: RouteResponse;
+    };
 
 export interface MobileAuthRequest {
   headers: Record<string, string>;
@@ -282,7 +305,12 @@ export interface RequireMobileAuthOptions {
 }
 
 export type RequireMobileAuthResult =
-  | { ok: true; device: AuthenticatedMobileDevice; query: Record<string, string> }
+  | {
+      ok: true;
+      device: AuthenticatedMobileDevice;
+      query: Record<string, string>;
+      workspaceSettings: MobileWorkspaceSettings | null;
+    }
   | { ok: false; response: RouteResponse };
 
 export function resolveMobileAuthResult(auth: MobileAuthResult): RequireMobileAuthResult {
@@ -292,7 +320,12 @@ export function resolveMobileAuthResult(auth: MobileAuthResult): RequireMobileAu
       response: auth.error ?? mobileError(401, "mobile_auth_failed", "Unauthorized"),
     };
   }
-  return { ok: true, device: auth.device, query: auth.query };
+  return {
+    ok: true,
+    device: auth.device,
+    query: auth.query,
+    workspaceSettings: auth.workspaceSettings ?? null,
+  };
 }
 
 export async function requireMobileAuth(
@@ -344,13 +377,23 @@ async function recordMobileNonce(
 async function loadDefaultPrivacyNoticeSettings(
   db: Db,
   checkPrivacyNotice: boolean,
-): Promise<PrivacyNoticeSettingsLike | null> {
+): Promise<MobileWorkspaceSettings | null> {
   if (!checkPrivacyNotice) {
     return null;
   }
   const rows = await db.system.workspace_settings.list({
     where: { singletonKey: "default" },
     limit: 1,
+    columns: {
+      congregationName: true,
+      timezone: true,
+      midweekMeetingDay: true,
+      weekendMeetingDay: true,
+      publicTalkLabel: true,
+      privacyNoticeEnabled: true,
+      privacyNoticeRevision: true,
+      updatedAt: true,
+    },
   });
   return rows[0] ?? null;
 }
@@ -401,6 +444,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(503, "mobile_unavailable", "Mobile authentication keys are not configured."),
     };
   }
@@ -411,6 +455,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -425,6 +470,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -434,6 +480,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_auth_failed", "Invalid request timestamp."),
     };
   }
@@ -444,6 +491,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_timestamp_expired", "Request timestamp is outside the allowed window."),
     };
   }
@@ -453,6 +501,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_auth_failed", "Invalid request nonce."),
     };
   }
@@ -467,6 +516,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -490,6 +540,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -501,6 +552,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_token_expired", "Mobile credential has expired."),
     };
   }
@@ -512,6 +564,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error:
         parsedQuery.error ??
         mobileError(400, "invalid_query", "Query parameters must have non-empty unique keys."),
@@ -533,6 +586,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_auth_failed", "Mobile authentication failed."),
     };
   }
@@ -558,6 +612,7 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(401, "mobile_replay", "Request nonce was already used."),
     };
   }
@@ -567,24 +622,45 @@ export async function authenticateMobileRequest(params: {
       ok: false,
       device: null,
       query: null,
+      workspaceSettings: null,
       error: mobileError(403, "participant_required", "This device is not linked to an active participant."),
     };
   }
 
   if (
     checkPrivacyNotice &&
-    isPrivacyNoticeAckPending(privacyNoticeSettings, participant.privacyNoticeRevisionAck)
+    privacyNoticeSettings &&
+    privacyNoticeSettings.privacyNoticeEnabled &&
+    participant.privacyNoticeRevisionAck < privacyNoticeSettings.privacyNoticeRevision
   ) {
-    return {
-      ok: false,
-      device: null,
-      query: null,
-      error: mobileError(
-        403,
-        "privacy_notice_required",
-        "You must acknowledge the congregation privacy notice before accessing this data.",
-      ),
-    };
+    const noticeTextRows = await params.db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+      columns: { privacyNoticeText: true },
+    });
+    const noticeTextRow = noticeTextRows[0];
+    if (
+      isPrivacyNoticeAckPending(
+        {
+          privacyNoticeEnabled: privacyNoticeSettings.privacyNoticeEnabled,
+          privacyNoticeRevision: privacyNoticeSettings.privacyNoticeRevision,
+          privacyNoticeText: noticeTextRow ? noticeTextRow.privacyNoticeText : null,
+        },
+        participant.privacyNoticeRevisionAck,
+      )
+    ) {
+      return {
+        ok: false,
+        device: null,
+        query: null,
+        workspaceSettings: null,
+        error: mobileError(
+          403,
+          "privacy_notice_required",
+          "You must acknowledge the congregation privacy notice before accessing this data.",
+        ),
+      };
+    }
   }
 
   const platformValue: "android" | "web" = device.platform === "web" ? "web" : "android";
@@ -614,6 +690,7 @@ export async function authenticateMobileRequest(params: {
         ok: false,
         device: null,
         query: null,
+        workspaceSettings: null,
         error: mobileError(403, "mobile_scope_denied", "This device does not have permission for this action."),
       };
     }
@@ -683,6 +760,7 @@ export async function authenticateMobileRequest(params: {
       tokenKey: keys.tokenKey,
     },
     query: verifiedQuery,
+    workspaceSettings: privacyNoticeSettings,
     error: null,
   };
 }
