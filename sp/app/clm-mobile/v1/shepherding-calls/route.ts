@@ -109,6 +109,8 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(400, "invalid_request", "householdParticipantId must be a publisher id.");
   }
   const requestedUid = typeof visitedRaw === "string" ? visitedRaw.trim() : "";
+  // A change that leaves the notes out keeps them; empty notes clear them.
+  const notesSent = body.notes !== undefined;
   const notesRaw = typeof body.notes === "string" ? body.notes.trim().slice(0, 2000) : "";
 
   const [existing, people, view] = await Promise.all([
@@ -154,7 +156,29 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     );
   }
 
-  let notesEncrypted: string | undefined;
+  const storedNotes = existingRow ? (existingRow.notesEncrypted ?? "") : "";
+  let notesAfterSave = notesRaw;
+  if (!notesSent && storedNotes !== "") {
+    // The stored notes are about the person visited until now, who may see the call afterwards.
+    if (storedPerson && (!visited || visited.uid !== storedPerson.uid)) {
+      return mobileError(
+        409,
+        "shepherding_notes_required",
+        "Send the notes again, or empty notes, when the publisher to visit changes.",
+      );
+    }
+    const stored = decryptProtectedText(SHEPHERDING_NOTE_PURPOSE, callUid, storedNotes);
+    if (!stored.ok) {
+      return mobileError(
+        503,
+        "encryption_unavailable",
+        "Encryption keys must be configured to read shepherding notes.",
+      );
+    }
+    notesAfterSave = stored.plaintext;
+  }
+
+  let notesEncrypted: string | null = notesSent || storedNotes === "" ? null : storedNotes;
   if (notesRaw !== "") {
     const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, callUid, notesRaw);
     if (!enc.ok) {
@@ -204,7 +228,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     status,
     elderOneName: elderOneName ?? null,
     elderTwoName: elderTwoName ?? null,
-    notes: notesRaw,
+    notes: notesAfterSave,
     skipReason: skipReason ?? null,
   });
 }

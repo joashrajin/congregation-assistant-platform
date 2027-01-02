@@ -189,6 +189,10 @@ class MockTable {
             items = items.filter((r) => allowed.includes(r[k]));
             continue;
           }
+          if (ops.isNull === true) {
+            items = items.filter((r) => r[k] === null || r[k] === undefined);
+            continue;
+          }
         }
         items = items.filter((r) => r[k] === v);
       }
@@ -797,11 +801,12 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     expect(html).toContain('href="/workspace"');
   });
 
-  it("records who a shepherding call visits, and asks for it on calls that have nobody yet", async () => {
+  it("records who a shepherding call visits, lists calls that have nobody yet, and allows a correction", async () => {
     setValidKeys();
     const db = makeDb({
       participants: new MockTable([
         { id: 5, participantUid: "part_five", displayName: "Publisher Five", active: true },
+        { id: 6, participantUid: "part_six", displayName: "Publisher Six", active: true },
       ]),
     });
     await expect(
@@ -823,14 +828,27 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     const CarePage = await loadPageFn("sp/app/workspace/care/page.tsx");
     const before = renderToHtml(await CarePage({ db }));
     expect(before).toContain("Visit to Publisher Five");
-    expect(before.split("Who does this call visit?")).toHaveLength(2);
+    expect(before).toContain("Person visited (1 not recorded)");
+    expect(before.split("Nobody on record as visited.")).toHaveLength(2);
+    // One form for all calls, not a list of every publisher in each call.
+    expect(before.match(/name="participantUid"/g)).toHaveLength(2);
 
     await actions.setShepherdingCallPerson(
       { db, user: ADMIN_USER },
       { callUid: old.callUid, participantUid: "part_five" },
     );
     expect(db.system.shepherding_calls.rows[1]!.participantId).toBe(5);
-    expect(renderToHtml(await CarePage({ db }))).not.toContain("Who does this call visit?");
+    const after = renderToHtml(await CarePage({ db }));
+    expect(after).not.toContain("Nobody on record as visited.");
+    expect(after).toContain("Person visited (0 not recorded)");
+
+    // A wrong person can be corrected.
+    expect(after).toContain(`value="${old.callUid}"`);
+    await actions.setShepherdingCallPerson(
+      { db, user: ADMIN_USER },
+      { callUid: old.callUid, participantUid: "part_six" },
+    );
+    expect(db.system.shepherding_calls.rows[1]!.participantId).toBe(6);
 
     const audit = JSON.stringify(db.system.audit_events.rows);
     expect(audit).not.toContain("Publisher Five");

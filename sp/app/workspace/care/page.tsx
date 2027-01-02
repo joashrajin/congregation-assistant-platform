@@ -43,11 +43,20 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
   const keys = readValidConfiguredKeys();
   const encryptionReady = keys !== null;
 
-  const [calls, families, deletionRequests, participants] = await Promise.all([
-    db.system.shepherding_calls.list({
-      orderBy: { scheduledDate: "desc" },
-      limit: 120,
-    }),
+  const [callLists, families, deletionRequests, participants] = await Promise.all([
+    Promise.all([
+      db.system.shepherding_calls.list({
+        orderBy: { scheduledDate: "desc" },
+        limit: 120,
+      }),
+      // Also those too old for the list below: elders' phones leave them out until this is filled in.
+      db.system.shepherding_calls.list({
+        where: { participantId: { isNull: true } },
+        orderBy: { scheduledDate: "desc" },
+        limit: 500,
+        columns: { callUid: true, scheduledDate: true, groupLabel: true },
+      }),
+    ]),
     db.system.emergency_families.list({
       limit: 200,
       columns: {
@@ -65,6 +74,8 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
       columns: { id: true, participantUid: true, displayName: true, active: true },
     }),
   ]);
+  const [calls, callsWithoutPerson] = callLists;
+  const callsWithPerson = calls.filter((c) => typeof c.participantId === "number");
   const participantsById = indexParticipantsById(participants);
   const activePeople = participants.filter((p) => p.active);
 
@@ -140,7 +151,8 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
               ))}
             </select>
             <p className="eyebrow-note">
-              Elders do not see calls on themselves or their family in the app.
+              In the app, elders do not see calls on themselves, or on family in the same
+              Emergency household. The Coordinator sees every call.
             </p>
           </div>
           <div className="field-grid">
@@ -188,6 +200,60 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
           </button>
         </form>
       </section>
+
+      {callsWithoutPerson.length + callsWithPerson.length > 0 && (
+        <section className="section">
+          <h2>Person visited ({callsWithoutPerson.length} not recorded)</h2>
+          <form className="card" action={setShepherdingCallPerson}>
+            <p className="eyebrow-note">
+              Record who a call visits, or correct it. Until this is recorded, only the Coordinator
+              sees the call in the app. After a correction, the person recorded before may see the
+              call and its notes, if they are an elder.
+            </p>
+            <div className="field-grid">
+              <div className="field">
+                <label htmlFor="personCall">Call</label>
+                <select id="personCall" name="callUid" required defaultValue="">
+                  <option value="" disabled>
+                    Choose call&hellip;
+                  </option>
+                  {callsWithoutPerson.map((c) => (
+                    <option key={c.callUid} value={c.callUid}>
+                      {c.scheduledDate}
+                      {c.groupLabel ? ` · ${c.groupLabel}` : ""} · nobody recorded
+                    </option>
+                  ))}
+                  {callsWithPerson.map((c) => (
+                    <option key={c.callUid} value={c.callUid}>
+                      {c.scheduledDate}
+                      {c.groupLabel ? ` · ${c.groupLabel}` : ""} · visit to{" "}
+                      {typeof c.participantId === "number"
+                        ? (lookupParticipantDisplayName(participantsById, c.participantId) ?? "unknown")
+                        : "unknown"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="personVisited">Person visited</label>
+                <select id="personVisited" name="participantUid" required defaultValue="">
+                  <option value="" disabled>
+                    Choose publisher&hellip;
+                  </option>
+                  {activePeople.map((p) => (
+                    <option key={p.participantUid} value={p.participantUid}>
+                      {p.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <button type="submit" className="button button-full">
+              Save person
+            </button>
+          </form>
+        </section>
+      )}
 
       <section className="section">
         <h2>Shepherding calls ({calls.length})</h2>
@@ -251,33 +317,9 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
                     </form>
                   </div>
                   {visitedName === null && (
-                    <form action={setShepherdingCallPerson} style={{ marginTop: "0.5rem" }}>
-                      <input type="hidden" name="callUid" value={call.callUid} />
-                      <div className="field">
-                        <label htmlFor={`person-${call.callUid}`}>
-                          Who does this call visit? Until this is filled in, only the Coordinator
-                          sees it in the app.
-                        </label>
-                        <select
-                          id={`person-${call.callUid}`}
-                          name="participantUid"
-                          required
-                          defaultValue=""
-                        >
-                          <option value="" disabled>
-                            Choose publisher&hellip;
-                          </option>
-                          {activePeople.map((p) => (
-                            <option key={p.participantUid} value={p.participantUid}>
-                              {p.displayName}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <button type="submit" className="btn btn-secondary">
-                        Save person
-                      </button>
-                    </form>
+                    <p className="eyebrow-note" style={{ marginTop: "0.35rem" }}>
+                      Nobody on record as visited. Only the Coordinator sees this call in the app.
+                    </p>
                   )}
                   {call.skipReason && (
                     <p className="eyebrow-note" style={{ marginTop: "0.35rem" }}>

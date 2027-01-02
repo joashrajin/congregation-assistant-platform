@@ -1172,6 +1172,52 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(db.tables.shepherding_calls[3]?.participantId).toBe(2);
   });
 
+  it("does not carry a call's old notes to another visited person, and clears or keeps notes as asked", async () => {
+    const { db, coord, elder } = setupShepherding();
+    const ctx = { db } as never;
+    const save = async (body: Record<string, unknown>) => {
+      const res = await putShepherding(
+        signRequest({
+          method: "PUT",
+          routePath: "/clm-mobile/v1/shepherding-calls",
+          body: JSON.stringify({ id: "call-elder", scheduledDate: "2027-02-01", ...body }),
+          ...coord,
+        }) as never,
+        ctx,
+      );
+      return { status: res.status, body: parseBody(res) };
+    };
+    const row = () => db.tables.shepherding_calls.find((r) => r.callUid === "call-elder")!;
+
+    expect((await save({ notes: "Private about the elder" })).body.notes).toBe("Private about the elder");
+    const stored = row().notesEncrypted;
+    expect(stored).toBeTruthy();
+
+    // Left out: kept, and the answer says so.
+    expect((await save({ status: "completed" })).body.notes).toBe("Private about the elder");
+    expect(row().notesEncrypted).toBe(stored);
+
+    // Another person without saying what happens to the notes: refused, and nothing changes.
+    const moved = await save({ householdParticipantId: "part-pub" });
+    expect(moved.status).toBe(409);
+    expect(moved.body.code).toBe("clm_shepherding_notes_required");
+    expect(row().participantId).toBe(3);
+
+    const cleared = await save({ householdParticipantId: "part-pub", notes: "" });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.notes).toBe("");
+    expect(row().participantId).toBe(2);
+    expect(row().notesEncrypted).toBeNull();
+
+    const list = parseBody(
+      await getShepherding(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/shepherding-calls", ...elder }) as never,
+        ctx,
+      ),
+    );
+    expect(JSON.stringify(list)).not.toContain("Private about the elder");
+  });
+
   it("lets only the Coordinator delete a shepherding call", async () => {
     const { db, coord, elder, secretary, pub } = setupShepherding();
     const ctx = { db } as never;
