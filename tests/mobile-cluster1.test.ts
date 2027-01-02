@@ -1207,7 +1207,7 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(cleared.status).toBe(200);
     expect(cleared.body.notes).toBe("");
     expect(row().participantId).toBe(2);
-    expect(row().notesEncrypted).toBeNull();
+    expect(row().notesEncrypted).toBe("");
 
     const list = parseBody(
       await getShepherding(

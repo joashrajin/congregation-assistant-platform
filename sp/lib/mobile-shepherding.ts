@@ -102,8 +102,8 @@ export interface ShepherdingNotesInput {
 }
 
 export interface ShepherdingNotesPlan {
-  /** What to store: null clears the notes. */
-  encrypted: string | null;
+  /** What to store: "" clears the notes. `null` here makes the SpacePress compiler run out of memory. */
+  encrypted: string;
   plaintext: string;
   /** "" when the notes can be saved. */
   errorCode: string;
@@ -113,7 +113,7 @@ export interface ShepherdingNotesPlan {
 
 function refuseNotes(status: number, code: string, message: string): ShepherdingNotesPlan {
   return {
-    encrypted: null,
+    encrypted: "",
     plaintext: "",
     errorCode: code,
     errorStatus: status,
@@ -121,16 +121,16 @@ function refuseNotes(status: number, code: string, message: string): Shepherding
   };
 }
 
-function acceptNotes(encrypted: string | null, plaintext: string): ShepherdingNotesPlan {
+function acceptNotes(encrypted: string, plaintext: string): ShepherdingNotesPlan {
   return { encrypted, plaintext, errorCode: "", errorStatus: 200, errorMessage: "" };
 }
 
-/** Kept apart from the route: the SpacePress compiler runs out of memory with this inside it. */
+/** What a saved call does with its notes: left out keeps them, empty or null clears them. */
 export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingNotesPlan {
   const sent = input.sent;
   if (typeof sent === "string") {
     const plaintext = sent.trim().slice(0, 2000);
-    if (plaintext === "") return acceptNotes(null, "");
+    if (plaintext === "") return acceptNotes("", "");
     const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, input.callUid, plaintext);
     if (!enc.ok) {
       return refuseNotes(
@@ -141,7 +141,7 @@ export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingN
     }
     return acceptNotes(enc.ciphertext, plaintext);
   }
-  if (sent === null || input.stored === "") return acceptNotes(null, "");
+  if (sent === null || input.stored === "") return acceptNotes("", "");
   // The stored notes are about the person visited until now, who may see the call afterwards.
   if (input.previousUid !== "" && input.previousUid !== input.visitedUid) {
     return refuseNotes(

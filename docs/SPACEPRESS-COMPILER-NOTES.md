@@ -117,3 +117,7 @@ Explicitly cast encoded buffer outputs so SpacePress narrows them reliably as `s
 const b64 = buf.toString("base64url") as string;
 const hex = buf.toString("hex") as string;
 ```
+
+## 12. Clear an optional text column with `""` when `null` crashes the compiler
+
+In `PUT /clm-mobile/v1/shepherding-calls`, typing the value for the optional text column `notesEncrypted` as `string | null` instead of `string | undefined` was enough to crash the hosted compiler at 4096 MB. Nothing else had changed. Store `""` there, and treat `""` and `null` alike when reading.
