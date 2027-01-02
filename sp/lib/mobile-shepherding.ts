@@ -102,7 +102,9 @@ export interface ShepherdingNotesInput {
 }
 
 export interface ShepherdingNotesPlan {
-  /** What to store: "" clears the notes. `null` here makes the SpacePress compiler run out of memory. */
+  /** Whether to write `encrypted`; false leaves what is stored. */
+  write: boolean;
+  /** What to store: "" clears the notes. */
   encrypted: string;
   plaintext: string;
   /** "" when the notes can be saved. */
@@ -113,6 +115,7 @@ export interface ShepherdingNotesPlan {
 
 function refuseNotes(status: number, code: string, message: string): ShepherdingNotesPlan {
   return {
+    write: false,
     encrypted: "",
     plaintext: "",
     errorCode: code,
@@ -121,8 +124,8 @@ function refuseNotes(status: number, code: string, message: string): Shepherding
   };
 }
 
-function acceptNotes(encrypted: string, plaintext: string): ShepherdingNotesPlan {
-  return { encrypted, plaintext, errorCode: "", errorStatus: 200, errorMessage: "" };
+function acceptNotes(write: boolean, encrypted: string, plaintext: string): ShepherdingNotesPlan {
+  return { write, encrypted, plaintext, errorCode: "", errorStatus: 200, errorMessage: "" };
 }
 
 /** What a saved call does with its notes: left out keeps them, empty or null clears them. */
@@ -130,7 +133,7 @@ export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingN
   const sent = input.sent;
   if (typeof sent === "string") {
     const plaintext = sent.trim().slice(0, 2000);
-    if (plaintext === "") return acceptNotes("", "");
+    if (plaintext === "") return acceptNotes(true, "", "");
     const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, input.callUid, plaintext);
     if (!enc.ok) {
       return refuseNotes(
@@ -139,9 +142,10 @@ export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingN
         "Encryption keys must be configured to store shepherding notes.",
       );
     }
-    return acceptNotes(enc.ciphertext, plaintext);
+    return acceptNotes(true, enc.ciphertext, plaintext);
   }
-  if (sent === null || input.stored === "") return acceptNotes("", "");
+  if (sent === null) return acceptNotes(true, "", "");
+  if (input.stored === "") return acceptNotes(false, "", "");
   // The stored notes are about the person visited until now, who may see the call afterwards.
   if (input.previousUid !== "" && input.previousUid !== input.visitedUid) {
     return refuseNotes(
@@ -158,5 +162,5 @@ export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingN
       "Encryption keys must be configured to read shepherding notes.",
     );
   }
-  return acceptNotes(input.stored, stored.plaintext);
+  return acceptNotes(false, "", stored.plaintext);
 }

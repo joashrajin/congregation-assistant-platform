@@ -163,7 +163,10 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   if (notes.errorCode !== "") {
     return mobileError(notes.errorStatus, notes.errorCode, notes.errorMessage);
   }
-  const notesEncrypted = notes.encrypted;
+  let notesEncrypted: string | undefined;
+  if (notes.write) {
+    notesEncrypted = notes.encrypted;
+  }
 
   const nowIso = new Date().toISOString();
   if (existingRow) {
