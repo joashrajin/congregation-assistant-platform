@@ -115,7 +115,9 @@ describe("release-wordpress.yml workflow", () => {
     }
     expect(workflow).toContain("SHA256SUMS.txt");
     expect(workflow).toContain("wordpress-plugins-${{ github.run_id }}-${{ github.run_attempt }}");
-    expect(workflow).toContain("actions/attest-build-provenance@v2");
+    expect(workflow).toMatch(
+      /uses:\s+actions\/attest-build-provenance@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+/,
+    );
     expect(workflow).toContain("--generate-notes");
     expect(workflow).toContain("--prerelease");
   });
