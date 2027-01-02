@@ -98,6 +98,20 @@ async function loadDataTable(): Promise<(props: Record<string, unknown>) => unkn
   return factory(h, FRAGMENT) as (props: Record<string, unknown>) => unknown;
 }
 
+async function loadActionButton(): Promise<(props: Record<string, unknown>) => unknown> {
+  const fullPath = resolve(process.cwd(), "sp/components/ActionButton.tsx");
+  const source = readFileSync(fullPath, "utf8");
+  const transformed = await transformWithOxc(source, fullPath, {
+    jsx: { runtime: "classic", pragma: "__h", pragmaFrag: "__Fragment" },
+  });
+  const body = transformed.code
+    .replace(/import\s+[\s\S]*?from\s+["'][^"']+["'];?/g, "")
+    .replace("export function ActionButton", "function ActionButton");
+
+  const factory = new Function("__h", "__Fragment", `${body}\nreturn ActionButton;`);
+  return factory(h, FRAGMENT) as (props: Record<string, unknown>) => unknown;
+}
+
 async function loadPage(
   relativePath: string,
   bindings: Record<string, unknown>,
@@ -214,7 +228,9 @@ describe("Workspace pages using DataTable", () => {
 
   it("renders notices/page.tsx Special events table through DataTable with preserved Delete form", async () => {
     const DataTable = await loadDataTable();
+    const ActionButton = await loadActionButton();
     const Page = await loadPage("sp/app/workspace/notices/page.tsx", {
+      ActionButton,
       DataTable,
       WorkspaceSubnav: stubSubnav,
       Link: stubLink,
@@ -265,7 +281,9 @@ describe("Workspace pages using DataTable", () => {
     expect(html).toContain("<td>Regional Convention</td>");
     expect(html).toContain("<td>Midweek &amp; weekend</td>");
     expect(html).toContain('<input type="hidden" name="eventUid" value="ev-1">');
-    expect(html).toContain('<button type="submit" class="btn btn-secondary">Delete</button>');
+    expect(html).toContain(
+      '<button type="submit" class="btn btn-secondary">Delete<span class="sr-only"> Regional Convention 2026-07-10</span></button>',
+    );
   });
 
   it("renders hall/cards/page.tsx Task cards and Recent assignments tables through DataTable", async () => {

@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -88,16 +89,28 @@ export default async function WorkspaceTerritoriesPage({ db, user }: PageProps) 
                     <form action={decideWorkspaceTerritoryRequest}>
                       <input type="hidden" name="requestUid" value={req.requestUid} />
                       <input type="hidden" name="decision" value="approved" />
-                      <button type="submit" className="btn">
-                        Approve
-                      </button>
+                      <ActionButton
+                        label="Approve"
+                        srContext={
+                          req.territoryUid
+                            ? `${req.participantName} ${req.territoryUid}`
+                            : req.participantName
+                        }
+                        className="btn"
+                      />
                     </form>
                     <form action={decideWorkspaceTerritoryRequest}>
                       <input type="hidden" name="requestUid" value={req.requestUid} />
                       <input type="hidden" name="decision" value="declined" />
-                      <button type="submit" className="btn btn-secondary">
-                        Decline
-                      </button>
+                      <ActionButton
+                        label="Decline"
+                        srContext={
+                          req.territoryUid
+                            ? `${req.participantName} ${req.territoryUid}`
+                            : req.participantName
+                        }
+                        className="btn btn-secondary"
+                      />
                     </form>
                   </div>
                 </div>
@@ -181,10 +194,16 @@ export default async function WorkspaceTerritoriesPage({ db, user }: PageProps) 
                   {t.assigneeName ? (
                     <form action={returnWorkspaceTerritory} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                       <input type="hidden" name="territoryUid" value={t.territoryUid} />
-                      <input name="workedDate" type="date" aria-label="Worked date" />
-                      <button type="submit" className="btn btn-secondary">
-                        Return
-                      </button>
+                      <input
+                        name="workedDate"
+                        type="date"
+                        aria-label={`Worked date for ${t.code} ${t.label}`}
+                      />
+                      <ActionButton
+                        label="Return"
+                        srContext={`${t.code} ${t.label}`}
+                        className="btn btn-secondary"
+                      />
                     </form>
                   ) : null}
                 </div>

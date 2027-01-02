@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -159,15 +160,19 @@ export default async function WorkspaceTalksPage({ db, user }: PageProps) {
                   <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
                     <form action={toggleWorkspacePublicTalkDraft}>
                       <input type="hidden" name="talkUid" value={talk.talkUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        {talk.isDraft ? "Publish" : "Set draft"}
-                      </button>
+                      <ActionButton
+                        label={talk.isDraft ? "Publish" : "Set draft"}
+                        srContext={`${talk.talkDate} ${talk.title !== "" ? talk.title : "Untitled talk"}`}
+                        className="btn btn-secondary"
+                      />
                     </form>
                     <form action={deleteWorkspacePublicTalk}>
                       <input type="hidden" name="talkUid" value={talk.talkUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Delete
-                      </button>
+                      <ActionButton
+                        label="Delete"
+                        srContext={`${talk.talkDate} ${talk.title !== "" ? talk.title : "Untitled talk"}`}
+                        className="btn btn-secondary"
+                      />
                     </form>
                   </div>
                 </div>
@@ -233,9 +238,11 @@ export default async function WorkspaceTalksPage({ db, user }: PageProps) {
                   </div>
                   <form action={deleteWorkspaceAwayTalk}>
                     <input type="hidden" name="awayTalkUid" value={away.awayTalkUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Delete
-                    </button>
+                    <ActionButton
+                      label="Delete"
+                      srContext={`${away.talkDate} ${away.speakerName}`}
+                      className="btn btn-secondary"
+                    />
                   </form>
                 </div>
               </div>

@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { DataTable } from "../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -146,15 +147,19 @@ export default async function WorkspaceNoticesPage({ db, user }: PageProps) {
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <form action={toggleWorkspaceNoticePin}>
                       <input type="hidden" name="noticeUid" value={n.noticeUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        {n.isPinned ? "Unpin" : "Pin"}
-                      </button>
+                      <ActionButton
+                        label={n.isPinned ? "Unpin" : "Pin"}
+                        srContext={n.title !== "" ? n.title : n.category}
+                        className="btn btn-secondary"
+                      />
                     </form>
                     <form action={turnOffWorkspaceNotice}>
                       <input type="hidden" name="noticeUid" value={n.noticeUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Turn off
-                      </button>
+                      <ActionButton
+                        label="Turn off"
+                        srContext={n.title !== "" ? n.title : n.category}
+                        className="btn btn-secondary"
+                      />
                     </form>
                   </div>
                 </div>
@@ -249,9 +254,11 @@ export default async function WorkspaceNoticesPage({ db, user }: PageProps) {
                         : "None",
                 <form action={deleteWorkspaceSpecialEvent}>
                   <input type="hidden" name="eventUid" value={ev.eventUid} />
-                  <button type="submit" className="btn btn-secondary">
-                    Delete
-                  </button>
+                  <ActionButton
+                    label="Delete"
+                    srContext={`${ev.label} ${ev.startDate}`}
+                    className="btn btn-secondary"
+                  />
                 </form>,
               ],
             }))}

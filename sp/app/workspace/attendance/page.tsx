@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { scopedFieldId } from "../../../lib/form-fields";
@@ -208,9 +209,11 @@ export default async function WorkspaceAttendancePage({
                     <input type="checkbox" name="skipped" value="1" defaultChecked={slot.manualSkip} />{" "}
                     Mark meeting skipped
                   </label>
-                  <button type="submit" className="btn">
-                    Save
-                  </button>
+                  <ActionButton
+                    label="Save"
+                    srContext={`${slot.date} ${slot.kind === "midweek" ? "Midweek" : "Weekend"}`}
+                    className="btn"
+                  />
                 </div>
               </form>
             );

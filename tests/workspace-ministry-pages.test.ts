@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ActionButton } from "../sp/components/ActionButton";
 
 const { MockHttpError, mutationMeta } = vi.hoisted(() => {
   class MockHttpError extends Error {
@@ -496,6 +497,7 @@ async function loadTerritoriesPageFn(): Promise<
   const factory = new Function(
     "__h",
     "__Fragment",
+    "ActionButton",
     "AppShell",
     "useFormState",
     "WorkspaceSubnav",
@@ -508,6 +510,7 @@ async function loadTerritoriesPageFn(): Promise<
   return factory(
     h,
     FRAGMENT,
+    ActionButton,
     (props: Record<string, unknown>) => h(FRAGMENT, null, props.children),
     (action: unknown) =>
       territoryFormStates.get(action) ?? { pending: false, error: null, result: null, values: {} },
