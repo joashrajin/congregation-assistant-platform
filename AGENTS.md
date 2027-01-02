@@ -4,7 +4,7 @@ This repository holds **Congregation Assistant Platform**, built with **SpacePre
 
 ## Dual-target requirement
 
-Every change must pass all five local checks before commit, in the same dependency-safe order run by CI (`.github/workflows/ci.yml`):
+Every change must pass all five local checks before commit, in the following dependency-safe order:
 
 1. `npm run wp:build` (`spacepress build` — verifies standalone PHP plugin compilation into `sp/dist/` and generates gitignored `sp/_generated/*.d.ts` and `sp/_generated/types/**/*.d.ts` required by TypeScript on clean checkouts)
 2. `npm run typecheck` (`tsc --noEmit` — run after `npm run wp:build` on clean checkouts)
@@ -12,7 +12,7 @@ Every change must pass all five local checks before commit, in the same dependen
 4. `npm test` (Vitest unit tests)
 5. `npm run sf:check` (`sf check --api-url https://api.spacefast.com` — verifies Spacefast deployment readiness; requires outbound HTTPS access to `api.spacefast.com`)
 
-GitHub Actions runs this exact sequence in the `verify` job (`.github/workflows/ci.yml`) on every pull request and push to `main` using Node.js 22 and `npm ci`. Pull request runs cancel superseded in-progress runs for the same PR, while `main` push runs always finish. Keep `package-lock.json` in sync whenever `package.json` dependencies change so `npm ci` stays deterministic (and configure `main` branch protection in GitHub repository settings to require the `verify` check before merge).
+GitHub Actions (`.github/workflows/ci.yml`) runs these checks across three parallel jobs on every pull request and push to `main` using Node.js 22 and `npm ci`: `verify` (`npm run wp:build`, `npm run typecheck`, `npm test`), `spacepress-check` (`npm run check`), and `spacefast-check` (`npm run sf:check`). Pull request runs cancel superseded in-progress runs for the same PR, while `main` push runs always finish. Keep `package-lock.json` in sync whenever `package.json` dependencies change so `npm ci` stays deterministic, and configure `main` branch protection or a GitHub branch ruleset to require all three status checks (`verify`, `spacepress-check`, and `spacefast-check`) before merge.
 
 Do not add a top-level `"build"` script to `package.json`: Spacefast's publish detector interprets `"build"` as a generic static-site Node build expecting a static output folder instead of deploying `spacepress.config.ts` + `sp/` directly as a managed SpacePress app.
 
