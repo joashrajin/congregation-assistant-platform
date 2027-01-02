@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "id": "20270102072441_ter6rc_update",
+  "ops": [
+    {
+      "op": "addIndex",
+      "table": "mobile_pairing_grants",
+      "index": {
+        "name": "consumedAt_queried",
+        "unique": false,
+        "columns": [
+          "consumedAt"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "mobile_pairing_grants",
+      "index": {
+        "name": "revokedAt_queried",
+        "unique": false,
+        "columns": [
+          "revokedAt"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "mobile_pairing_grants",
+      "meta": {
+        "addQueried": [
+          "consumedAt",
+          "expiresAt",
+          "revokedAt"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "mobile_devices",
+      "index": {
+        "name": "revokedAt_queried",
+        "unique": false,
+        "columns": [
+          "revokedAt"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "mobile_devices",
+      "meta": {
+        "addQueried": [
+          "revokedAt"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "notice_proposals",
+      "index": {
+        "name": "createdAt_queried",
+        "unique": false,
+        "columns": [
+          "createdAt"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "notice_proposals",
+      "index": {
+        "name": "decidedAt_queried",
+        "unique": false,
+        "columns": [
+          "decidedAt"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "notice_proposals",
+      "meta": {
+        "addQueried": [
+          "createdAt",
+          "decidedAt"
+        ]
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "public_talks",
+      "index": {
+        "name": "isDraft_queried",
+        "unique": false,
+        "columns": [
+          "isDraft"
+        ]
+      }
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "public_talks",
+      "meta": {
+        "addQueried": [
+          "isDraft"
+        ]
+      }
+    }
+  ]
+}
