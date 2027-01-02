@@ -103,6 +103,10 @@ describe("release-wordpress.yml workflow", () => {
     expect(buildSection).toContain("run: npm run typecheck");
     expect(buildSection).toContain("run: npm run check");
     expect(buildSection).toContain("run: npm test");
+    // Unit tests run before wp:build for fast feedback on clean checkouts
+    expect(buildSection.indexOf("run: npm test")).toBeLessThan(
+      buildSection.indexOf("run: npm run wp:build"),
+    );
     // wp:build must run before typecheck so sp/_generated/*.d.ts exist on clean checkouts
     expect(buildSection.indexOf("run: npm run wp:build")).toBeLessThan(
       buildSection.indexOf("run: npm run typecheck"),
