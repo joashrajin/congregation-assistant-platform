@@ -6,6 +6,7 @@ import {
   buildPeriodKey,
   computeMonthlyS1Totals,
   monthName,
+  nextMonthFirstIso,
   previousMonthPeriod,
 } from "../../../../lib/mobile-field-service";
 import {
@@ -39,13 +40,23 @@ export default async function PrintBranchReportPage({
   const year = Number.isInteger(qYear) && qYear >= 2000 && qYear <= 2100 ? qYear : prev.year;
   const periodKey = buildPeriodKey(year, month);
   const periodLabel = `${monthName(month)} ${String(year)}`;
+  const monthStart = `${periodKey}-01`;
+  const nextMonthStart = nextMonthFirstIso(year, month);
 
   const [branchReportBatch, memorialRows] = await Promise.all([
     Promise.all([
-      db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+      db.system.workspace_settings.list({
+        where: { singletonKey: "default" },
+        limit: 1,
+        columns: { congregationName: true },
+      }),
       db.system.service_reports.list({ where: { year, month }, limit: 500 }),
       db.system.branch_report_submissions.list({ where: { periodKey }, limit: 1 }),
-      db.system.attendance_records.list({ orderBy: { meetingDate: "desc" }, limit: 120 }),
+      db.system.attendance_records.list({
+        where: { meetingDate: { gte: monthStart, lt: nextMonthStart } },
+        orderBy: { meetingDate: "desc" },
+        limit: 40,
+      }),
     ]),
     db.system.memorial_attendance.list({ where: { year }, limit: 1 }),
   ]);
@@ -56,15 +67,11 @@ export default async function PrintBranchReportPage({
   const submission = submissionRows[0] ?? null;
   const memorialRow = memorialRows[0] ?? null;
 
-  const monthAttendance = attendanceRows.filter((row) =>
-    row.meetingDate.startsWith(periodKey),
-  );
-
   const tableData = formatBranchReportPrintExport(
     periodLabel,
     totals,
     submission,
-    monthAttendance,
+    attendanceRows,
     memorialRow,
   );
 

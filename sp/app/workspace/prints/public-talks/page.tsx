@@ -16,7 +16,11 @@ export const metadata = {
 
 export default async function PrintPublicTalksPage({ db, user }: PageProps) {
   const [settingsRows, talks, awayTalks] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+    db.system.workspace_settings.list({
+      where: { singletonKey: "default" },
+      limit: 1,
+      columns: { congregationName: true },
+    }),
     db.system.public_talks.list({
       orderBy: { talkDate: "asc" },
       limit: 100,
