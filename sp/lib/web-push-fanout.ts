@@ -1,5 +1,11 @@
 import type { Db, SystemDb } from "spacepress/server";
-import { readVapidConfig, sendWebPushNotification } from "./web-push-sender";
+import {
+  createWebPushDeliveryContext,
+  readVapidConfig,
+  sendWebPushNotification,
+  type VapidConfig,
+  type WebPushDeliveryContext,
+} from "./web-push-sender";
 
 export type WebPushCategory = "messages" | "assignments" | "inbox" | "reports";
 
@@ -216,6 +222,7 @@ async function runStatusLookupTask(
 async function deliverOne(
   sub: PushSubscriptionTargetRow,
   payload: Record<string, unknown>,
+  deliveryContext: WebPushDeliveryContext,
   result: WebPushFanoutResult,
   staleIds: number[],
 ): Promise<void> {
@@ -227,6 +234,8 @@ async function deliverOne(
         authSecret: sub.authSecret,
       },
       payload,
+      deliveryContext.vapid,
+      deliveryContext,
     );
     if (res.ok) {
       result.sent += 1;
@@ -333,14 +342,14 @@ export async function fanOutWebPushSystem(
     failed: 0,
   };
 
-  let configured = false;
+  let vapid: VapidConfig | null = null;
   try {
-    configured = readVapidConfig() !== null;
+    vapid = readVapidConfig();
   } catch {
     result.skipped = true;
     return result;
   }
-  if (!configured) {
+  if (vapid === null) {
     result.skipped = true;
     return result;
   }
@@ -589,17 +598,20 @@ export async function fanOutWebPushSystem(
 
   const staleIds: number[] = [];
 
-  for (let offset = 0; offset < targets.length; offset += BATCH_SIZE) {
-    const s0 = targets[offset];
-    const s1 = targets[offset + 1];
-    const s2 = targets[offset + 2];
-    const s3 = targets[offset + 3];
-    const pending: Promise<void>[] = [];
-    if (s0) pending.push(deliverOne(s0, options.payload, result, staleIds));
-    if (s1) pending.push(deliverOne(s1, options.payload, result, staleIds));
-    if (s2) pending.push(deliverOne(s2, options.payload, result, staleIds));
-    if (s3) pending.push(deliverOne(s3, options.payload, result, staleIds));
-    await Promise.all(pending);
+  if (targets.length > 0) {
+    const deliveryContext = createWebPushDeliveryContext(vapid, options.payload);
+    for (let offset = 0; offset < targets.length; offset += BATCH_SIZE) {
+      const s0 = targets[offset];
+      const s1 = targets[offset + 1];
+      const s2 = targets[offset + 2];
+      const s3 = targets[offset + 3];
+      const pending: Promise<void>[] = [];
+      if (s0) pending.push(deliverOne(s0, options.payload, deliveryContext, result, staleIds));
+      if (s1) pending.push(deliverOne(s1, options.payload, deliveryContext, result, staleIds));
+      if (s2) pending.push(deliverOne(s2, options.payload, deliveryContext, result, staleIds));
+      if (s3) pending.push(deliverOne(s3, options.payload, deliveryContext, result, staleIds));
+      await Promise.all(pending);
+    }
   }
 
   await purgeBatches(db, staleDeviceSubIds, result, false);

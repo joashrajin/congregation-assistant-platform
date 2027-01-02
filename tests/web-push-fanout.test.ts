@@ -1,10 +1,20 @@
 import { randomBytes } from "node:crypto";
 import type { Db } from "spacepress/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PushSendResult, PushSubscriptionTarget } from "../sp/lib/web-push-sender";
+import type {
+  PushSendResult,
+  PushSubscriptionTarget,
+  VapidConfig,
+  WebPushDeliveryContext,
+} from "../sp/lib/web-push-sender";
 
 const mockSend = vi.fn<
-  (target: PushSubscriptionTarget, payload: Record<string, unknown>) => Promise<PushSendResult>
+  (
+    target: PushSubscriptionTarget,
+    payload: Record<string, unknown>,
+    vapidOverride?: VapidConfig,
+    deliveryContext?: WebPushDeliveryContext,
+  ) => Promise<PushSendResult>
 >();
 
 vi.mock("../sp/lib/web-push-sender", async (importOriginal) => {
@@ -12,7 +22,7 @@ vi.mock("../sp/lib/web-push-sender", async (importOriginal) => {
   return {
     ...actual,
     sendWebPushNotification: (...args: Parameters<typeof actual.sendWebPushNotification>) =>
-      mockSend(args[0], args[1]),
+      mockSend(args[0], args[1], args[2], args[3]),
   };
 });
 
@@ -840,6 +850,36 @@ describe("fanOutWebPush", () => {
     expect(queriedChunkSizes).toEqual([250, 250, 250, 250]);
     expect(maxInFlight).toBeGreaterThan(1);
     expect(maxInFlight).toBeLessThanOrEqual(4);
+  });
+
+  it("shares one WebPushDeliveryContext and VapidConfig across all targets in a fan-out", async () => {
+    const subs: SubRow[] = [];
+    for (let i = 1; i <= 6; i += 1) {
+      subs.push(makeSub({ id: i }));
+    }
+    const { db } = makeDb(subs);
+    const payload = { type: "messages", tag: "shared-ctx", url: "/app/messages" };
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      payload,
+    });
+
+    expect(res).toEqual({ sent: 6, skipped: false, purged: 0, failed: 0 });
+    expect(mockSend).toHaveBeenCalledTimes(6);
+
+    const firstVapid = mockSend.mock.calls[0]?.[2];
+    const firstContext = mockSend.mock.calls[0]?.[3];
+    expect(firstVapid).toBeDefined();
+    expect(firstContext).toBeDefined();
+    expect(firstContext?.vapid).toBe(firstVapid);
+    expect(firstContext?.payloadJson).toBe(JSON.stringify(payload));
+    expect(Object.keys(firstContext?.authHeaderByOrigin ?? {})).toHaveLength(0);
+
+    for (let i = 1; i < mockSend.mock.calls.length; i += 1) {
+      expect(mockSend.mock.calls[i]?.[2]).toBe(firstVapid);
+      expect(mockSend.mock.calls[i]?.[3]).toBe(firstContext);
+    }
   });
 });
 
