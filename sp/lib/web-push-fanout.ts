@@ -47,9 +47,15 @@ export interface WebPushFanoutResult {
 }
 
 const DEFAULT_MAX_SUBSCRIPTIONS = 500;
-const STATUS_LOOKUP_LIMIT = 2500;
 const BATCH_SIZE = 4;
 const PARTICIPANT_QUERY_CHUNK_SIZE = 250;
+const STATUS_QUERY_CHUNK_SIZE = 250;
+
+interface StatusLookupTask {
+  kind: "device" | "participant";
+  uidChunk?: string[];
+  pidChunk?: number[];
+}
 
 /**
  * Best-effort helper to purge `push_subscriptions` rows for a revoked/disconnected
@@ -154,6 +160,59 @@ async function queryPushSubscriptionsPage(
   });
 }
 
+async function queryActiveDevicesChunk(
+  db: SystemDb,
+  uidChunk: string[],
+  out: DeviceStatusRow[],
+): Promise<void> {
+  const rows = await db.mobile_devices.list({
+    where: {
+      deviceUid: { in: uidChunk },
+      revokedAt: { isNull: true },
+    },
+    limit: uidChunk.length,
+    columns: { deviceUid: true, revokedAt: true },
+  });
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row) out.push(row);
+  }
+}
+
+async function queryActiveParticipantsChunk(
+  db: SystemDb,
+  pidChunk: number[],
+  out: ParticipantStatusRow[],
+): Promise<void> {
+  const rows = await db.participants.list({
+    where: {
+      id: { in: pidChunk },
+      active: true,
+    },
+    limit: pidChunk.length,
+    columns: { id: true, active: true },
+  });
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row) out.push(row);
+  }
+}
+
+async function runStatusLookupTask(
+  db: SystemDb,
+  task: StatusLookupTask,
+  deviceRows: DeviceStatusRow[],
+  participantRows: ParticipantStatusRow[],
+): Promise<void> {
+  if (task.kind === "device" && task.uidChunk) {
+    await queryActiveDevicesChunk(db, task.uidChunk, deviceRows);
+    return;
+  }
+  if (task.kind === "participant" && task.pidChunk) {
+    await queryActiveParticipantsChunk(db, task.pidChunk, participantRows);
+  }
+}
+
 async function deliverOne(
   sub: PushSubscriptionTargetRow,
   payload: Record<string, unknown>,
@@ -255,8 +314,9 @@ function collectTargetRows(
  *
  * - Returns immediately with zero DB reads when VAPID is not configured.
  * - Filters at the database layer by category flag, `columns` projection, and
- *   chunked `participantId` IN queries (<= 250 IDs per chunk).
- * - Filters out revoked/missing devices and inactive/missing participants (fails closed on lookup error).
+ *   chunked `participantId` IN queries (<= 250 IDs per chunk) in bounded parallel waves (<= 4).
+ * - Verifies candidate device and participant status via scoped chunked IN queries (<= 250 IDs per
+ *   chunk, <= 4 concurrent queries per wave), failing closed on lookup error.
  * - Sends in bounded batches of at most 4 concurrent deliveries (<= 4).
  * - Auto-purges stale subscriptions for revoked/missing devices and subscriptions
  *   returning `gone: true` (HTTP 404/410) in bounded batches after delivery waves finish.
@@ -343,12 +403,12 @@ export async function fanOutWebPushSystem(
         excludeUid,
       );
     } else {
+      const participantChunks: number[][] = [];
       for (
         let start = 0;
-        start < uniqueParticipantIds.length && candidates.length < limit;
+        start < uniqueParticipantIds.length;
         start += PARTICIPANT_QUERY_CHUNK_SIZE
       ) {
-        const remaining = limit - candidates.length;
         const end =
           start + PARTICIPANT_QUERY_CHUNK_SIZE < uniqueParticipantIds.length
             ? start + PARTICIPANT_QUERY_CHUNK_SIZE
@@ -360,17 +420,40 @@ export async function fanOutWebPushSystem(
             chunk.push(pid);
           }
         }
-        if (chunk.length === 0) continue;
-        const rows = await queryPushSubscriptionsPage(db, options.category, chunk, remaining);
-        collectTargetRows(
-          rows,
-          candidates,
-          seenSubIds,
-          limit,
-          options.category,
-          allowedLookup,
-          excludeUid,
-        );
+        if (chunk.length > 0) {
+          participantChunks.push(chunk);
+        }
+      }
+
+      for (
+        let waveOffset = 0;
+        waveOffset < participantChunks.length && candidates.length < limit;
+        waveOffset += BATCH_SIZE
+      ) {
+        const remaining = limit - candidates.length;
+        const c0 = participantChunks[waveOffset];
+        const c1 = participantChunks[waveOffset + 1];
+        const c2 = participantChunks[waveOffset + 2];
+        const c3 = participantChunks[waveOffset + 3];
+        const pendingPages: Promise<PushSubscriptionTargetRow[]>[] = [];
+        if (c0) pendingPages.push(queryPushSubscriptionsPage(db, options.category, c0, remaining));
+        if (c1) pendingPages.push(queryPushSubscriptionsPage(db, options.category, c1, remaining));
+        if (c2) pendingPages.push(queryPushSubscriptionsPage(db, options.category, c2, remaining));
+        if (c3) pendingPages.push(queryPushSubscriptionsPage(db, options.category, c3, remaining));
+        const pages = await Promise.all(pendingPages);
+        for (let pIdx = 0; pIdx < pages.length && candidates.length < limit; pIdx += 1) {
+          const rows = pages[pIdx];
+          if (!rows) continue;
+          collectTargetRows(
+            rows,
+            candidates,
+            seenSubIds,
+            limit,
+            options.category,
+            allowedLookup,
+            excludeUid,
+          );
+        }
       }
     }
   } catch {
@@ -381,22 +464,87 @@ export async function fanOutWebPushSystem(
     return result;
   }
 
-  let deviceRows: DeviceStatusRow[] = [];
-  let participantRows: ParticipantStatusRow[] = [];
+  const candidateDeviceUids: string[] = [];
+  const seenCandidateDeviceUids: Record<string, true> = {};
+  const candidateParticipantIds: number[] = [];
+  const seenCandidateParticipantIds: Record<string, true> = {};
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const row = candidates[i];
+    if (!row) continue;
+    const rawUid = row.deviceUid;
+    if (typeof rawUid === "string") {
+      if (rawUid.trim() !== "") {
+        const dKey = `d:${rawUid}`;
+        if (!Object.hasOwn(seenCandidateDeviceUids, dKey)) {
+          seenCandidateDeviceUids[dKey] = true;
+          candidateDeviceUids.push(rawUid);
+        }
+      }
+    }
+    const pid = row.participantId;
+    if (typeof pid === "number" && Number.isFinite(pid)) {
+      const pKey = `p:${pid}`;
+      if (!Object.hasOwn(seenCandidateParticipantIds, pKey)) {
+        seenCandidateParticipantIds[pKey] = true;
+        candidateParticipantIds.push(pid);
+      }
+    }
+  }
+
+  const statusTasks: StatusLookupTask[] = [];
+  for (let start = 0; start < candidateDeviceUids.length; start += STATUS_QUERY_CHUNK_SIZE) {
+    const end =
+      start + STATUS_QUERY_CHUNK_SIZE < candidateDeviceUids.length
+        ? start + STATUS_QUERY_CHUNK_SIZE
+        : candidateDeviceUids.length;
+    const uidChunk: string[] = [];
+    for (let j = start; j < end; j += 1) {
+      const uid = candidateDeviceUids[j];
+      if (uid !== undefined) {
+        uidChunk.push(uid);
+      }
+    }
+    if (uidChunk.length > 0) {
+      statusTasks.push({ kind: "device", uidChunk });
+    }
+  }
+  for (
+    let start = 0;
+    start < candidateParticipantIds.length;
+    start += STATUS_QUERY_CHUNK_SIZE
+  ) {
+    const end =
+      start + STATUS_QUERY_CHUNK_SIZE < candidateParticipantIds.length
+        ? start + STATUS_QUERY_CHUNK_SIZE
+        : candidateParticipantIds.length;
+    const pidChunk: number[] = [];
+    for (let j = start; j < end; j += 1) {
+      const pid = candidateParticipantIds[j];
+      if (pid !== undefined) {
+        pidChunk.push(pid);
+      }
+    }
+    if (pidChunk.length > 0) {
+      statusTasks.push({ kind: "participant", pidChunk });
+    }
+  }
+
+  const deviceRows: DeviceStatusRow[] = [];
+  const participantRows: ParticipantStatusRow[] = [];
   try {
-    const [devices, participants] = await Promise.all([
-      db.mobile_devices.list({
-        limit: STATUS_LOOKUP_LIMIT,
-        columns: { deviceUid: true, revokedAt: true },
-      }),
-      db.participants.list({
-        where: { active: true },
-        limit: STATUS_LOOKUP_LIMIT,
-        columns: { id: true, active: true },
-      }),
-    ]);
-    deviceRows = devices;
-    participantRows = participants;
+    for (let offset = 0; offset < statusTasks.length; offset += BATCH_SIZE) {
+      const t0 = statusTasks[offset];
+      const t1 = statusTasks[offset + 1];
+      const t2 = statusTasks[offset + 2];
+      const t3 = statusTasks[offset + 3];
+      const pendingLookups: Promise<void>[] = [];
+      if (t0) pendingLookups.push(runStatusLookupTask(db, t0, deviceRows, participantRows));
+      if (t1) pendingLookups.push(runStatusLookupTask(db, t1, deviceRows, participantRows));
+      if (t2) pendingLookups.push(runStatusLookupTask(db, t2, deviceRows, participantRows));
+      if (t3) pendingLookups.push(runStatusLookupTask(db, t3, deviceRows, participantRows));
+      await Promise.all(pendingLookups);
+    }
   } catch {
     // Fail closed if active device or participant status cannot be verified.
     return result;

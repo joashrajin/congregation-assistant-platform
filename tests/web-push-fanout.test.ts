@@ -97,16 +97,48 @@ function makeDb(
     const idx = rows.findIndex((r) => r.id === id);
     if (idx >= 0) rows.splice(idx, 1);
   });
-  const listDevices = vi.fn(async (opts?: { limit?: number }) =>
-    devices.slice(0, opts?.limit ?? devices.length),
+  const listDevices = vi.fn(
+    async (opts?: {
+      where?: Record<string, unknown>;
+      limit?: number;
+      columns?: Record<string, boolean>;
+    }) => {
+      const filtered = devices.filter((d) => {
+        if (!opts?.where) return true;
+        const rec = d as unknown as Record<string, unknown>;
+        return Object.entries(opts.where).every(([k, v]) => {
+          if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+            const ops = v as Record<string, unknown>;
+            if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(rec[k])) return false;
+            if (ops.isNull === true && rec[k] !== null && rec[k] !== undefined && rec[k] !== "") {
+              return false;
+            }
+            return true;
+          }
+          return rec[k] === v;
+        });
+      });
+      return filtered.slice(0, opts?.limit ?? filtered.length);
+    },
   );
   const listParticipants = vi.fn(
-    async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
+    async (opts?: {
+      where?: Record<string, unknown>;
+      limit?: number;
+      columns?: Record<string, boolean>;
+    }) => {
       const filtered = participants.filter((p) => {
         if (!opts?.where) return true;
-        return Object.entries(opts.where).every(
-          ([k, v]) => (p as unknown as Record<string, unknown>)[k] === v,
-        );
+        const rec = p as unknown as Record<string, unknown>;
+        return Object.entries(opts.where).every(([k, v]) => {
+          if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+            const ops = v as Record<string, unknown>;
+            if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(rec[k])) return false;
+            if (ops.isNull === true && rec[k] !== null && rec[k] !== undefined) return false;
+            return true;
+          }
+          return rec[k] === v;
+        });
       });
       return filtered.slice(0, opts?.limit ?? filtered.length);
     },
@@ -584,6 +616,230 @@ describe("fanOutWebPush", () => {
     const firstPurgeIdx = events.findIndex((ev) => ev.startsWith("purge:"));
     expect(lastSendIdx).toBeGreaterThanOrEqual(0);
     expect(firstPurgeIdx).toBeGreaterThan(lastSendIdx);
+  });
+
+  it("scopes status lookups to candidate recipients and reads at most 1 device and 1 participant row for a 1-recipient fan-out", async () => {
+    const extraDevices: DeviceRow[] = [];
+    const extraParticipants: ParticipantRow[] = [];
+    for (let i = 1; i <= 500; i += 1) {
+      extraDevices.push({ deviceUid: `dev_${i}`, revokedAt: null });
+      extraParticipants.push({ id: i, active: true });
+    }
+    const { db, listDevices, listParticipants } = makeDb(
+      [makeSub({ id: 42, deviceUid: "dev_42", participantId: 42 })],
+      {
+        devices: extraDevices,
+        participants: extraParticipants,
+      },
+    );
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      participantIds: [42],
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 1, skipped: false, purged: 0, failed: 0 });
+    expect(listDevices).toHaveBeenCalledTimes(1);
+    expect(listDevices).toHaveBeenCalledWith({
+      where: {
+        deviceUid: { in: ["dev_42"] },
+        revokedAt: { isNull: true },
+      },
+      limit: 1,
+      columns: { deviceUid: true, revokedAt: true },
+    });
+    expect(listParticipants).toHaveBeenCalledTimes(1);
+    expect(listParticipants).toHaveBeenCalledWith({
+      where: {
+        id: { in: [42] },
+        active: true,
+      },
+      limit: 1,
+      columns: { id: true, active: true },
+    });
+    const returnedDevices = await listDevices.mock.results[0]?.value;
+    const returnedParticipants = await listParticipants.mock.results[0]?.value;
+    expect(returnedDevices).toHaveLength(1);
+    expect(returnedParticipants).toHaveLength(1);
+  });
+
+  it("delivers to and does not purge active devices beyond row 2,500 of mobile_devices", async () => {
+    const devices: DeviceRow[] = [];
+    for (let i = 1; i <= 2600; i += 1) {
+      devices.push({
+        deviceUid: `dev_hist_${i}`,
+        revokedAt: i % 2 === 0 ? "2026-01-01T00:00:00.000Z" : null,
+      });
+    }
+    devices.push({ deviceUid: "dev_recent_2601", revokedAt: null });
+    devices.push({ deviceUid: "dev_recent_2602", revokedAt: null });
+
+    const { db, rows, purge, listDevices } = makeDb(
+      [
+        makeSub({ id: 1, deviceUid: "dev_recent_2601", participantId: 901 }),
+        makeSub({ id: 2, deviceUid: "dev_recent_2602", participantId: 902 }),
+      ],
+      {
+        devices,
+        participants: [
+          { id: 901, active: true },
+          { id: 902, active: true },
+        ],
+      },
+    );
+
+    const res = await fanOutWebPush(db, {
+      category: "assignments",
+      payload: { type: "assignments" },
+    });
+
+    expect(res).toEqual({ sent: 2, skipped: false, purged: 0, failed: 0 });
+    expect(purge).not.toHaveBeenCalled();
+    expect(rows.map((r) => r.id)).toEqual([1, 2]);
+    expect(mockSend.mock.calls.map((c) => c[0].endpoint)).toEqual([
+      "https://push.example.invalid/send/1",
+      "https://push.example.invalid/send/2",
+    ]);
+    expect(listDevices).toHaveBeenCalledTimes(1);
+    expect(listDevices.mock.calls[0]?.[0]).toEqual({
+      where: {
+        deviceUid: { in: ["dev_recent_2601", "dev_recent_2602"] },
+        revokedAt: { isNull: true },
+      },
+      limit: 2,
+      columns: { deviceUid: true, revokedAt: true },
+    });
+  });
+
+  it("chunks status lookups at <= 250 items and runs them in bounded parallel waves of <= 4", async () => {
+    const subs: SubRow[] = [];
+    for (let i = 1; i <= 520; i += 1) {
+      subs.push(makeSub({ id: i, deviceUid: `dev_${i}`, participantId: i }));
+    }
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const deviceChunkSizes: number[] = [];
+    const participantChunkSizes: number[] = [];
+
+    const db = {
+      system: {
+        push_subscriptions: {
+          list: vi.fn(async (opts: { limit: number }) => subs.slice(0, opts.limit)),
+          purge: vi.fn(async () => {}),
+        },
+        mobile_devices: {
+          list: vi.fn(
+            async (opts: {
+              where?: { deviceUid?: { in?: string[] }; revokedAt?: { isNull?: boolean } };
+              columns?: Record<string, boolean>;
+            }) => {
+              inFlight += 1;
+              if (inFlight > maxInFlight) maxInFlight = inFlight;
+              const inList = opts.where?.deviceUid?.in ?? [];
+              deviceChunkSizes.push(inList.length);
+              expect(opts.where?.revokedAt).toEqual({ isNull: true });
+              expect(opts.columns).toEqual({ deviceUid: true, revokedAt: true });
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              inFlight -= 1;
+              return inList.map((deviceUid) => ({ deviceUid, revokedAt: null }));
+            },
+          ),
+        },
+        participants: {
+          list: vi.fn(
+            async (opts: {
+              where?: { id?: { in?: number[] }; active?: boolean };
+              columns?: Record<string, boolean>;
+            }) => {
+              inFlight += 1;
+              if (inFlight > maxInFlight) maxInFlight = inFlight;
+              const inList = opts.where?.id?.in ?? [];
+              participantChunkSizes.push(inList.length);
+              expect(opts.where?.active).toBe(true);
+              expect(opts.columns).toEqual({ id: true, active: true });
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              inFlight -= 1;
+              return inList.map((id) => ({ id, active: true }));
+            },
+          ),
+        },
+      },
+    } as unknown as Db;
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      maxSubscriptions: 520,
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 520, skipped: false, purged: 0, failed: 0 });
+    expect(deviceChunkSizes).toEqual([250, 250, 20]);
+    expect(participantChunkSizes).toEqual([250, 250, 20]);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+  });
+
+  it("runs chunked push_subscriptions queries in parallel waves of <= 4 and stops early once limit is reached", async () => {
+    const subs: SubRow[] = [
+      makeSub({ id: 1, participantId: 1 }),
+      makeSub({ id: 2, participantId: 251 }),
+      makeSub({ id: 3, participantId: 501 }),
+      makeSub({ id: 4, participantId: 751 }),
+      makeSub({ id: 5, participantId: 1001 }),
+      makeSub({ id: 6, participantId: 1251 }),
+    ];
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const queriedChunkSizes: number[] = [];
+
+    const list = vi.fn(async (opts: { where?: Record<string, unknown>; limit: number }) => {
+      inFlight += 1;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      const inList = (opts.where?.participantId as { in?: number[] } | undefined)?.in ?? [];
+      queriedChunkSizes.push(inList.length);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return subs.filter((s) => inList.includes(s.participantId)).slice(0, opts.limit);
+    });
+
+    const db = {
+      system: {
+        push_subscriptions: { list, purge: vi.fn(async () => {}) },
+        mobile_devices: {
+          list: vi.fn(async (opts: { where?: { deviceUid?: { in?: string[] } } }) =>
+            (opts.where?.deviceUid?.in ?? []).map((deviceUid) => ({ deviceUid, revokedAt: null })),
+          ),
+        },
+        participants: {
+          list: vi.fn(async (opts: { where?: { id?: { in?: number[] } } }) =>
+            (opts.where?.id?.in ?? []).map((id) => ({ id, active: true })),
+          ),
+        },
+      },
+    } as unknown as Db;
+
+    // 1,500 participant IDs = 6 chunks of 250.
+    // With maxSubscriptions = 3, wave 1 (4 parallel chunks) already finds 4 matches (capped to 3),
+    // so wave 2 (chunks 5 and 6) must not be launched.
+    const ids: number[] = [];
+    for (let i = 1; i <= 1500; i += 1) {
+      ids.push(i);
+    }
+
+    const res = await fanOutWebPush(db, {
+      category: "messages",
+      participantIds: ids,
+      maxSubscriptions: 3,
+      payload: { type: "messages" },
+    });
+
+    expect(res).toEqual({ sent: 3, skipped: false, purged: 0, failed: 0 });
+    expect(queriedChunkSizes).toEqual([250, 250, 250, 250]);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
   });
 });
 

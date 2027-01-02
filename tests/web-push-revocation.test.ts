@@ -40,7 +40,15 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
       list: async (opts?: { where?: Record<string, unknown>; limit?: number }) => {
         const rows = (tables[name] ?? []).filter((r) => {
           if (!opts?.where) return true;
-          return Object.entries(opts.where).every(([k, v]) => r[k] === v);
+          return Object.entries(opts.where).every(([k, v]) => {
+            if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+              const ops = v as Record<string, unknown>;
+              if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(r[k])) return false;
+              if (ops.isNull === true && r[k] !== null && r[k] !== undefined) return false;
+              return true;
+            }
+            return r[k] === v;
+          });
         });
         return rows.slice(0, opts?.limit ?? rows.length);
       },
