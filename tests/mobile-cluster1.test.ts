@@ -37,6 +37,7 @@ import {
   GET as getPublicTalks,
   POST as postPublicTalk,
 } from "../sp/app/clm-mobile/v1/public-talks/route";
+import { GET as getPublicTalkProgramme } from "../sp/app/clm-mobile/v1/public-talk-programme/route";
 import { POST as postHospitality } from "../sp/app/clm-mobile/v1/public-talks/[id]/hospitality/route";
 import {
   GET as getShepherding,
@@ -1412,5 +1413,157 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(
       db.tables.public_witnessing_bookings.filter((b) => b.shiftUid === "shift-legacy"),
     ).toHaveLength(0);
+  });
+
+  it("orders, filters, and projects public-talks and public-talk-programme beyond 300 historical talks", async () => {
+    const { db, coord, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // Seed 310 historical published talks + 5 recent published talks + 3 recent drafts
+    const startMs = Date.UTC(2020, 0, 5);
+    for (let i = 0; i < 310; i += 1) {
+      const dateStr = new Date(startMs + i * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      db.tables.public_talks.push({
+        id: i + 1,
+        talkUid: `talk-old-${i + 1}`,
+        talkDate: dateStr,
+        outlineNumber: (i % 190) + 1,
+        title: `Old Talk ${i + 1}`,
+        songNumber: 42,
+        speakerName: `Speaker ${i + 1}`,
+        speakerCongregation: "Central",
+        notes: "Unused historical notes",
+        isDraft: false,
+      });
+    }
+    for (let i = 1; i <= 5; i += 1) {
+      db.tables.public_talks.push({
+        id: 1000 + i,
+        talkUid: `talk-recent-pub-${i}`,
+        talkDate: `2027-05-${String(i * 2).padStart(2, "0")}`,
+        outlineNumber: 100 + i,
+        title: `Recent Published ${i}`,
+        songNumber: 10 + i,
+        speakerName: `Recent Speaker ${i}`,
+        speakerCongregation: "Westside",
+        notes: `Note ${i}`,
+        isDraft: false,
+      });
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      db.tables.public_talks.push({
+        id: 2000 + i,
+        talkUid: `talk-recent-draft-${i}`,
+        talkDate: `2027-06-${String(i * 7).padStart(2, "0")}`,
+        outlineNumber: 150 + i,
+        title: `Recent Draft ${i}`,
+        songNumber: 20 + i,
+        speakerName: `Draft Speaker ${i}`,
+        speakerCongregation: "Eastside",
+        notes: `Draft Note ${i}`,
+        isDraft: true,
+      });
+    }
+
+    // Seed 120 historical away talks + 3 recent away talks
+    for (let i = 0; i < 120; i += 1) {
+      const dateStr = new Date(startMs + i * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      db.tables.away_talks.push({
+        id: i + 1,
+        awayTalkUid: `away-old-${i + 1}`,
+        talkDate: dateStr,
+        speakerName: `Away Speaker ${i + 1}`,
+        hostCongregation: "Southside",
+        outlineNumber: 50,
+        title: `Old Away ${i + 1}`,
+        notes: "Old away note",
+      });
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      db.tables.away_talks.push({
+        id: 500 + i,
+        awayTalkUid: `away-recent-${i}`,
+        talkDate: `2027-06-${String(i * 5).padStart(2, "0")}`,
+        speakerName: `Recent Away Speaker ${i}`,
+        hostCongregation: "Northside",
+        outlineNumber: 88,
+        title: `Recent Away ${i}`,
+        notes: `Away Note ${i}`,
+      });
+    }
+
+    // 1. Non-manager GET /public-talks: filtered at DB layer, chronological ascending, includes newest published, zero drafts
+    db.listCalls.length = 0;
+    const pubTalksRes = parseBody(
+      await getPublicTalks(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...pub }) as never,
+        ctx,
+      ),
+    );
+    expect(pubTalksRes.canManage).toBe(false);
+    expect(pubTalksRes.talks).toHaveLength(200);
+    expect(pubTalksRes.talks.every((t: { isDraft: boolean }) => t.isDraft === false)).toBe(true);
+    expect(pubTalksRes.talks[pubTalksRes.talks.length - 1]?.id).toBe("talk-recent-pub-5");
+    expect(pubTalksRes.talks[0]?.date < pubTalksRes.talks[pubTalksRes.talks.length - 1]?.date).toBe(true);
+    expect(pubTalksRes.awayTalks).toHaveLength(100);
+    expect(pubTalksRes.awayTalks[pubTalksRes.awayTalks.length - 1]?.id).toBe("away-recent-3");
+    expect(pubTalksRes.awayTalks[0]?.date < pubTalksRes.awayTalks[pubTalksRes.awayTalks.length - 1]?.date).toBe(true);
+
+    const pubTalksQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(pubTalksQuery?.opts?.where).toEqual({ isDraft: false });
+    expect(pubTalksQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+    expect(pubTalksQuery?.opts?.columns).toBeDefined();
+
+    // 2. Manager GET /public-talks: no isDraft filter, includes recent drafts in ascending order
+    db.listCalls.length = 0;
+    const mgrTalksRes = parseBody(
+      await getPublicTalks(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...coord }) as never,
+        ctx,
+      ),
+    );
+    expect(mgrTalksRes.canManage).toBe(true);
+    expect(mgrTalksRes.talks).toHaveLength(200);
+    expect(mgrTalksRes.talks[mgrTalksRes.talks.length - 1]?.id).toBe("talk-recent-draft-3");
+    expect(mgrTalksRes.talks.filter((t: { isDraft: boolean }) => t.isDraft).length).toBe(3);
+
+    const mgrTalksQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(mgrTalksQuery?.opts?.where).toBeUndefined();
+    expect(mgrTalksQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+
+    // 3. Non-manager GET /public-talk-programme: filtered at DB layer, chronological ascending, projects only programme columns
+    db.listCalls.length = 0;
+    const pubProgRes = parseBody(
+      await getPublicTalkProgramme(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talk-programme", ...pub }) as never,
+        ctx,
+      ),
+    );
+    expect(pubProgRes.talks).toHaveLength(200);
+    expect(pubProgRes.talks.every((t: { isDraft: boolean }) => t.isDraft === false)).toBe(true);
+    expect(pubProgRes.talks[pubProgRes.talks.length - 1]?.id).toBe("talk-recent-pub-5");
+    expect(pubProgRes.awayTalks).toHaveLength(100);
+    expect(pubProgRes.awayTalks[pubProgRes.awayTalks.length - 1]?.id).toBe("away-recent-3");
+
+    const pubProgTalkQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(pubProgTalkQuery?.opts?.where).toEqual({ isDraft: false });
+    expect(pubProgTalkQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+    expect(pubProgTalkQuery?.opts?.columns).toBeDefined();
+    expect(pubProgTalkQuery?.opts?.columns?.notes).toBeUndefined();
+    expect(pubProgTalkQuery?.opts?.columns?.songNumber).toBeUndefined();
+
+    const pubProgAwayQuery = db.listCalls.find((c) => c.table === "away_talks");
+    expect(pubProgAwayQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+    expect(pubProgAwayQuery?.opts?.columns?.notes).toBeUndefined();
+
+    // 4. Manager GET /public-talk-programme: includes recent drafts in ascending order
+    const mgrProgRes = parseBody(
+      await getPublicTalkProgramme(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talk-programme", ...coord }) as never,
+        ctx,
+      ),
+    );
+    expect(mgrProgRes.talks).toHaveLength(200);
+    expect(mgrProgRes.talks[mgrProgRes.talks.length - 1]?.id).toBe("talk-recent-draft-3");
   });
 });
