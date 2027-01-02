@@ -41,19 +41,21 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const [waitingRows, answeredRows] = await Promise.all([
     canApprove
       ? db.system.notice_proposals.list({
+          // Oldest first. Only each author's own number is limited, so all of them together can
+          // be more than PROPOSAL_LIMIT_WAITING.
           where: { status: "waiting" },
-          orderBy: { createdAt: "desc" },
-          limit: PROPOSAL_LIMIT_WAITING,
+          orderBy: { createdAt: "asc" },
+          limit: 200,
         })
       : db.system.notice_proposals.list({
           where: { status: "waiting", authorParticipantId: device.participantRowId },
-          orderBy: { createdAt: "desc" },
+          orderBy: { createdAt: "asc" },
           limit: PROPOSAL_LIMIT_WAITING,
         }),
     canApprove
       ? db.system.notice_proposals.list({
           where: { status: { in: ["approved", "declined"] } },
-          orderBy: { updatedAt: "desc" },
+          orderBy: { decidedAt: "desc" },
           limit: PROPOSAL_ANSWERED_LIMIT,
         })
       : db.system.notice_proposals.list({
@@ -61,7 +63,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
             status: { in: ["approved", "declined"] },
             authorParticipantId: device.participantRowId,
           },
-          orderBy: { updatedAt: "desc" },
+          orderBy: { decidedAt: "desc" },
           limit: PROPOSAL_ANSWERED_LIMIT,
         }),
   ]);

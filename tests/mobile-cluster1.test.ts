@@ -1916,8 +1916,8 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(coordRes.status).toBe(200);
     const coordBody = parseBody(coordRes);
     expect(coordBody.waiting.map((w: { id: string }) => w.id)).toEqual([
-      "prop-waiting-coord",
       "prop-waiting-elder",
+      "prop-waiting-coord",
     ]);
     expect(coordBody.answered.map((a: { id: string }) => a.id)).toEqual([
       "prop-declined-coord",
@@ -1931,12 +1931,12 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(coordQueries).toHaveLength(2);
     expect(coordQueries[0]?.opts).toEqual({
       where: { status: "waiting" },
-      orderBy: { createdAt: "desc" },
-      limit: 50,
+      orderBy: { createdAt: "asc" },
+      limit: 200,
     });
     expect(coordQueries[1]?.opts).toEqual({
       where: { status: { in: ["approved", "declined"] } },
-      orderBy: { updatedAt: "desc" },
+      orderBy: { decidedAt: "desc" },
       limit: 20,
     });
 
@@ -1955,14 +1955,53 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(elderQueries).toHaveLength(2);
     expect(elderQueries[0]?.opts).toEqual({
       where: { status: "waiting", authorParticipantId: 3 },
-      orderBy: { createdAt: "desc" },
+      orderBy: { createdAt: "asc" },
       limit: 50,
     });
     expect(elderQueries[1]?.opts).toEqual({
       where: { status: { in: ["approved", "declined"] }, authorParticipantId: 3 },
-      orderBy: { updatedAt: "desc" },
+      orderBy: { decidedAt: "desc" },
       limit: 20,
     });
+  });
+
+  it("keeps the longest-waiting and the most recently decided proposals in the list", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    const base = {
+      authorParticipantId: 1,
+      authorName: "Alex Coordinator",
+      body: "Body",
+      category: "general",
+      audienceType: "all",
+      isStanding: false,
+    };
+    for (let i = 0; i < 55; i += 1) {
+      const stamp = `2026-02-01T00:00:${String(i).padStart(2, "0")}.000Z`;
+      db.tables.notice_proposals.push({
+        ...base, id: 3000 + i, proposalUid: `prop-wait-${i}`, title: `Waiting ${i}`,
+        status: "waiting", createdAt: stamp, updatedAt: stamp,
+      });
+    }
+    // Updates never write updatedAt, so it stays at the creation time.
+    for (let i = 0; i < 21; i += 1) {
+      const old = i === 0;
+      db.tables.notice_proposals.push({
+        ...base, id: 4000 + i, proposalUid: `prop-done-${i}`, title: `Answered ${i}`,
+        status: "declined",
+        createdAt: old ? "2026-01-01T00:00:00.000Z" : "2026-03-01T00:00:00.000Z",
+        updatedAt: old ? "2026-01-01T00:00:00.000Z" : "2026-03-01T00:00:00.000Z",
+        decidedAt: old ? "2026-04-01T00:00:00.000Z" : "2026-03-02T00:00:00.000Z",
+      });
+    }
+    const res = await getProposals(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/messages/proposals", ...coord }) as never,
+      { db } as never,
+    );
+    const body = parseBody(res);
+    expect(body.waiting).toHaveLength(55);
+    expect(body.waiting[0].id).toBe("prop-wait-0");
+    expect(body.answered).toHaveLength(20);
+    expect(body.answered[0].id).toBe("prop-done-0");
   });
 
   it("handles mobile notice proposal updates and 409 conflict responses without audit_events or decisionNote", async () => {

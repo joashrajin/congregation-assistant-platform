@@ -644,6 +644,9 @@ export const assignMeetingPart = mutation(
       }
       assistantId = assistantParticipant.id;
     }
+    if (assistantId !== null && !part.requiresAssistant && part.assistantParticipantId === null) {
+      throw new HttpError(422, "invalid_input", "This part does not take an assistant.");
+    }
 
     const previousAssigned = part.assignedParticipantId;
     await db.system.meeting_parts.update(part.id, {

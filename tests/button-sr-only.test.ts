@@ -418,13 +418,13 @@ describe("sr-only utility and repeated button accessible names", () => {
       },
     };
 
-    const html = renderToHtml(await WorkspaceSchedulePage({ db, search: { week: "1" } }));
+    const html = renderToHtml(await WorkspaceSchedulePage({ db, search: { week: "1", part: "10" } }));
     const buttons = extractButtons(html);
     const names = buttons.map((b) => b.accessibleName);
 
     expect(names).toEqual([
       "Create week",
-      "Save assignment for JUNE 15",
+      "Save assignment for Treasures From God's Word, JUNE 15",
       "Add part for JUNE 15",
     ]);
     expect(new Set(names).size).toBe(names.length);

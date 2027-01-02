@@ -118,22 +118,17 @@ export default async function WorkspaceSchedulePage({
     }
   }
 
-  let anyPartHasAssistant = false;
-  for (let i = 0; i < weekParts.length; i += 1) {
-    const pt = weekParts[i];
-    if (pt) {
-      if (pt.requiresAssistant || pt.assistantParticipantId !== null) {
-        anyPartHasAssistant = true;
-        break;
-      }
-    }
-  }
+  const showAssistantField =
+    selectedPart !== null &&
+    (selectedPart.requiresAssistant || selectedPart.assistantParticipantId !== null);
 
   let assignEmptyMessage: string | null = null;
   if (weekParts.length === 0) {
     assignEmptyMessage = "No parts in this week yet. Add a custom part below to assign it.";
   } else if (participants.length === 0) {
     assignEmptyMessage = "No active participants available to assign parts.";
+  } else if (!selectedPart) {
+    assignEmptyMessage = "Choose Edit on a part below to assign it.";
   }
 
   return (
@@ -246,24 +241,11 @@ export default async function WorkspaceSchedulePage({
                     <p className="eyebrow-note">{assignEmptyMessage}</p>
                   ) : (
                     <form key={selectedPartIdValue} action={assignMeetingPart}>
-                      <div className="field">
-                        <label htmlFor={`assign-part-${selectedWeek.id}`}>Part</label>
-                        <select
-                          id={`assign-part-${selectedWeek.id}`}
-                          name="partId"
-                          required
-                          defaultValue={selectedPartIdValue}
-                        >
-                          <option value="" disabled>
-                            Choose part&hellip;
-                          </option>
-                          {weekParts.map((part) => (
-                            <option key={part.id} value={String(part.id)}>
-                              {part.title} ({part.section})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <input type="hidden" name="partId" value={selectedPartIdValue} />
+                      <p>
+                        <strong>{selectedPart ? selectedPart.title : ""}</strong>
+                        {selectedPart ? ` (${selectedPart.section})` : ""}
+                      </p>
                       <div className="field-grid">
                         <div className="field">
                           <label htmlFor={`assign-assignee-${selectedWeek.id}`}>Assignee</label>
@@ -280,7 +262,7 @@ export default async function WorkspaceSchedulePage({
                             ))}
                           </select>
                         </div>
-                        {anyPartHasAssistant && (
+                        {showAssistantField && (
                           <div className="field">
                             <label htmlFor={`assign-assistant-${selectedWeek.id}`}>
                               Assistant (optional)
@@ -306,7 +288,9 @@ export default async function WorkspaceSchedulePage({
                         style={{ marginTop: "0.85rem" }}
                       >
                         Save assignment
-                        <span className="sr-only"> for {selectedWeek.weekDate}</span>
+                        <span className="sr-only">
+                          {` for ${selectedPart ? selectedPart.title : ""}, ${selectedWeek.weekDate}`}
+                        </span>
                       </button>
                     </form>
                   )}
