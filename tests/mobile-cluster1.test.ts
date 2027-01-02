@@ -1,5 +1,5 @@
 import { createSign, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildCanonicalRequest, hashMobileSecret } from "../sp/lib/mobile-auth";
 import { monthDateBounds } from "../sp/lib/mobile-pioneers";
 import { GET as getAdminOverview } from "../sp/app/clm-mobile/v1/overview/admin/route";
@@ -389,12 +389,19 @@ describe("Cluster 1 mobile parity modules", () => {
     );
     expect(coordOv.status).toBe(200);
 
-    // Pioneer hours PUT -> GET -> goal -> carry-forward -> DELETE
+    // Pioneer hours PUT -> GET -> goal -> carry-forward -> DELETE (using current open month)
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const openYear = Number(todayIso.slice(0, 4));
+    const openMonth = Number(todayIso.slice(5, 7));
+    const openPeriod = `${String(openYear).padStart(4, "0")}-${String(openMonth).padStart(2, "0")}`;
+    const openEntryDate = `${openPeriod}-10`;
+    const openServiceYear = openMonth >= 9 ? openYear + 1 : openYear;
+
     const putEntry = await putPioneerEntry(
       signRequest({
         method: "PUT",
-        routePath: "/clm-mobile/v1/pioneer-hours/2026-12-10",
-        params: { date: "2026-12-10" },
+        routePath: `/clm-mobile/v1/pioneer-hours/${openEntryDate}`,
+        params: { date: openEntryDate },
         body: JSON.stringify({ minutes: 150, creditMinutes: 30, creditKind: "ldc", note: "Maintenance" }),
         ...pub,
       }) as never,
@@ -405,8 +412,8 @@ describe("Cluster 1 mobile parity modules", () => {
     const goalRes = await putPioneerGoal(
       signRequest({
         method: "PUT",
-        routePath: "/clm-mobile/v1/pioneer-hours/goal/2026-12",
-        params: { period: "2026-12" },
+        routePath: `/clm-mobile/v1/pioneer-hours/goal/${openPeriod}`,
+        params: { period: openPeriod },
         body: JSON.stringify({ goalHours: 50 }),
         ...pub,
       }) as never,
@@ -418,7 +425,7 @@ describe("Cluster 1 mobile parity modules", () => {
       signRequest({
         method: "GET",
         routePath: "/clm-mobile/v1/pioneer-hours",
-        query: [["serviceYear", "2027"]],
+        query: [["serviceYear", String(openServiceYear)]],
         ...pub,
       }) as never,
       ctx,
@@ -430,7 +437,7 @@ describe("Cluster 1 mobile parity modules", () => {
       signRequest({
         method: "POST",
         routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
-        body: JSON.stringify({ year: 2026, month: 12, separateCredit: true }),
+        body: JSON.stringify({ year: openYear, month: openMonth, separateCredit: true }),
         ...pub,
       }) as never,
       ctx,
@@ -442,8 +449,8 @@ describe("Cluster 1 mobile parity modules", () => {
     const delEntry = await deletePioneerEntry(
       signRequest({
         method: "DELETE",
-        routePath: "/clm-mobile/v1/pioneer-hours/2026-12-10",
-        params: { date: "2026-12-10" },
+        routePath: `/clm-mobile/v1/pioneer-hours/${openEntryDate}`,
+        params: { date: openEntryDate },
         ...pub,
       }) as never,
       ctx,
@@ -1164,16 +1171,23 @@ describe("Cluster 1 mobile parity modules", () => {
 
     db.listCalls.length = 0;
 
-    // 2) POST /clm-mobile/v1/pioneer-hours/carry-forward for leap February 2028
-    const cfRes = await postCarryForward(
-      signRequest({
-        method: "POST",
-        routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
-        body: JSON.stringify({ year: 2028, month: 2, separateCredit: true }),
-        ...pub,
-      }) as never,
-      ctx,
-    );
+    // 2) POST /clm-mobile/v1/pioneer-hours/carry-forward for leap February 2028 (while Feb 2028 is open)
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2028-02-29T12:00:00.000Z"));
+    let cfRes: Awaited<ReturnType<typeof postCarryForward>>;
+    try {
+      cfRes = await postCarryForward(
+        signRequest({
+          method: "POST",
+          routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
+          body: JSON.stringify({ year: 2028, month: 2, separateCredit: true }),
+          ...pub,
+        }) as never,
+        ctx,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
     expect(cfRes.status).toBe(200);
     const cfBody = parseBody(cfRes);
     expect(cfBody).toEqual({

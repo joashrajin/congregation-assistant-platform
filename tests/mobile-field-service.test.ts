@@ -14,6 +14,7 @@ import {
   GET as getFieldService,
   PUT as putFieldService,
 } from "../sp/app/clm-mobile/v1/field-service/route";
+import { POST as postCarryForward } from "../sp/app/clm-mobile/v1/pioneer-hours/carry-forward/route";
 
 type Row = Record<string, unknown> & { id: number };
 
@@ -49,6 +50,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
     mobile_request_nonces: [...(seed?.mobile_request_nonces ?? [])],
     hall_bridge_cards: [...(seed?.hall_bridge_cards ?? [])],
     service_reports: [...(seed?.service_reports ?? [])],
+    pioneer_hour_entries: [...(seed?.pioneer_hour_entries ?? [])],
     branch_report_submissions: [...(seed?.branch_report_submissions ?? [])],
   };
   let nextId = 900;
@@ -465,5 +467,296 @@ describe("field service reports, group leader, and S-1 branch report", () => {
     expect(totals.auxiliaryPioneers).toBe(1);
     expect(totals.totalHours).toBe(31);
     expect(totals.totalBibleStudies).toBe(2);
+  });
+
+  it("blocks pioneer carry-forward on locked congregation reports and closed months while keeping remarks hidden", async () => {
+    const { db, secKeys, leadKeys, pubKeys, secToken, leadToken, pubToken } = setupActors();
+    const ctx = { db } as never;
+    const today = new Date().toISOString().slice(0, 10);
+    const curYear = Number(today.slice(0, 4));
+    const curMonth = Number(today.slice(5, 7));
+    const curMonthStr = String(curMonth).padStart(2, "0");
+    // 3 months prior is always outside the open (current + previous) report window
+    const closedDate = new Date(Date.UTC(curYear, curMonth - 4, 15));
+    const closedYear = closedDate.getUTCFullYear();
+    const closedMonth = closedDate.getUTCMonth() + 1;
+    const closedMonthStr = String(closedMonth).padStart(2, "0");
+    const canaryRemark = "INTERNAL_CONGREGATION_REMARK_CANARY";
+
+    // Seed pioneer hour entries for both the open current month and a closed historical month
+    db.tables.pioneer_hour_entries.push(
+      {
+        id: 501,
+        entryKey: `p_pub1|${curYear}-${curMonthStr}-02`,
+        participantId: 12,
+        entryDate: `${curYear}-${curMonthStr}-02`,
+        minutes: 180,
+        creditMinutes: 60,
+        creditKind: "ldc",
+        note: "Open month entry",
+      },
+      {
+        id: 502,
+        entryKey: `p_pub1|${closedYear}-${closedMonthStr}-02`,
+        participantId: 12,
+        entryDate: `${closedYear}-${closedMonthStr}-02`,
+        minutes: 240,
+        creditMinutes: 0,
+        creditKind: null,
+        note: "Closed month entry",
+      },
+    );
+
+    // 1. Admin records locked congregation reports with internal remarks for both months
+    const adminOpenRes = await putFieldService(
+      signRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_sec",
+        token: secToken,
+        privateKey: secKeys.privateKey,
+        body: JSON.stringify({
+          month: curMonth,
+          year: curYear,
+          reports: [
+            {
+              participantId: "p_pub1",
+              ministry: true,
+              bibleStudies: 2,
+              hours: 50,
+              pioneerAux: true,
+              remarks: canaryRemark,
+            },
+          ],
+        }),
+      }) as never,
+      ctx,
+    );
+    expect(adminOpenRes.status).toBe(200);
+
+    const adminClosedRes = await putFieldService(
+      signRequest({
+        method: "PUT",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_sec",
+        token: secToken,
+        privateKey: secKeys.privateKey,
+        body: JSON.stringify({
+          month: closedMonth,
+          year: closedYear,
+          reports: [
+            {
+              participantId: "p_pub1",
+              ministry: true,
+              bibleStudies: 1,
+              hours: 40,
+              pioneerAux: true,
+              remarks: canaryRemark,
+            },
+          ],
+        }),
+      }) as never,
+      ctx,
+    );
+    expect(adminClosedRes.status).toBe(200);
+
+    // 2. Publisher carry-forward against locked open-month congregation report must fail with 409 clm_report_locked
+    const cfOpenRes = await postCarryForward(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+        body: JSON.stringify({ year: curYear, month: curMonth, separateCredit: true }),
+      }) as never,
+      ctx,
+    );
+    expect(cfOpenRes.status).toBe(409);
+    expect(jsonBody(cfOpenRes).code).toBe("clm_report_locked");
+
+    // 3. Publisher carry-forward against closed historical month must fail with 409 clm_report_month_closed
+    const cfClosedRes = await postCarryForward(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+        body: JSON.stringify({ year: closedYear, month: closedMonth }),
+      }) as never,
+      ctx,
+    );
+    expect(cfClosedRes.status).toBe(409);
+    expect(jsonBody(cfClosedRes).code).toBe("clm_report_month_closed");
+
+    // Verify both DB rows remain completely unchanged
+    const openRow = db.tables.service_reports.find((r) => r.year === curYear && r.month === curMonth);
+    expect(openRow?.hoursTenths).toBe(500);
+    expect(openRow?.submittedBy).toBe("congregation");
+    expect(openRow?.locked).toBe(true);
+    expect(openRow?.remarks).toBe(canaryRemark);
+
+    const closedRow = db.tables.service_reports.find((r) => r.year === closedYear && r.month === closedMonth);
+    expect(closedRow?.hoursTenths).toBe(400);
+    expect(closedRow?.submittedBy).toBe("congregation");
+    expect(closedRow?.locked).toBe(true);
+    expect(closedRow?.remarks).toBe(canaryRemark);
+
+    // 4. Publisher GET /reports sees 50h, sentBy: "congregation", locked: true, and remarks: null
+    const pubReportsRes = await getReports(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/reports",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+      }) as never,
+      ctx,
+    );
+    expect(pubReportsRes.status).toBe(200);
+    const pubPeople = jsonBody(pubReportsRes).people as { reports: { year: number; month: number; report: Record<string, unknown> | null }[] }[];
+    const curSelfReport = pubPeople[0]?.reports.find((r) => r.year === curYear && r.month === curMonth)?.report;
+    expect(curSelfReport?.hours).toBe(50);
+    expect(curSelfReport?.sentBy).toBe("congregation");
+    expect(curSelfReport?.locked).toBe(true);
+    expect(curSelfReport?.remarks).toBeNull();
+
+    // 5. Group leader GET /field-service sees remarks: null, while admin still sees the congregation remark
+    const leadFsRes = await getFieldService(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_lead",
+        token: leadToken,
+        privateKey: leadKeys.privateKey,
+        query: { month: String(curMonth), year: String(curYear) },
+      }) as never,
+      ctx,
+    );
+    expect(leadFsRes.status).toBe(200);
+    const leadPubEntry = (jsonBody(leadFsRes).reports as Record<string, unknown>[]).find((r) => r.participantId === "p_pub1");
+    expect(leadPubEntry?.hours).toBe(50);
+    expect(leadPubEntry?.submittedBy).toBe("congregation");
+    expect(leadPubEntry?.remarks).toBeNull();
+
+    const adminFsRes = await getFieldService(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_sec",
+        token: secToken,
+        privateKey: secKeys.privateKey,
+        query: { month: String(curMonth), year: String(curYear) },
+      }) as never,
+      ctx,
+    );
+    expect(adminFsRes.status).toBe(200);
+    const adminPubEntry = (jsonBody(adminFsRes).reports as Record<string, unknown>[]).find((r) => r.participantId === "p_pub1");
+    expect(adminPubEntry?.remarks).toBe(canaryRemark);
+
+    // 6. Defense in depth: even if a locked row had submittedBy: "self", remarks stay hidden from publisher and group leader
+    if (openRow) {
+      openRow.submittedBy = "self";
+    }
+    const pubReportsDefense = await getReports(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/reports",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+      }) as never,
+      ctx,
+    );
+    const defenseSelf = (jsonBody(pubReportsDefense).people as { reports: { year: number; month: number; report: Record<string, unknown> | null }[] }[])[0]
+      ?.reports.find((r) => r.year === curYear && r.month === curMonth)?.report;
+    expect(defenseSelf?.remarks).toBeNull();
+
+    const leadFsDefense = await getFieldService(
+      signRequest({
+        method: "GET",
+        routePath: "/clm-mobile/v1/field-service",
+        deviceId: "dev_lead",
+        token: leadToken,
+        privateKey: leadKeys.privateKey,
+        query: { month: String(curMonth), year: String(curYear) },
+      }) as never,
+      ctx,
+    );
+    const defenseLead = (jsonBody(leadFsDefense).reports as Record<string, unknown>[]).find((r) => r.participantId === "p_pub1");
+    expect(defenseLead?.remarks).toBeNull();
+  });
+
+  it("allows pioneer carry-forward on unlocked open months and sets createdAt on new rows", async () => {
+    const { db, pubKeys, pubToken } = setupActors();
+    const ctx = { db } as never;
+    const today = new Date().toISOString().slice(0, 10);
+    const curYear = Number(today.slice(0, 4));
+    const curMonth = Number(today.slice(5, 7));
+    const curMonthStr = String(curMonth).padStart(2, "0");
+
+    db.tables.pioneer_hour_entries.push({
+      id: 601,
+      entryKey: `p_pub1|${curYear}-${curMonthStr}-03`,
+      participantId: 12,
+      entryDate: `${curYear}-${curMonthStr}-03`,
+      minutes: 150,
+      creditMinutes: 30,
+      creditKind: "ldc",
+      note: "Service",
+    });
+
+    const createRes = await postCarryForward(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+        body: JSON.stringify({ year: curYear, month: curMonth, separateCredit: true }),
+      }) as never,
+      ctx,
+    );
+    expect(createRes.status).toBe(200);
+    expect(jsonBody(createRes)).toEqual({
+      year: curYear,
+      month: curMonth,
+      hours: 2.5,
+      creditHours: 0.5,
+      carriedForward: true,
+    });
+    expect(db.tables.service_reports.length).toBe(1);
+    expect(typeof db.tables.service_reports[0]?.createdAt).toBe("string");
+    expect(db.tables.service_reports[0]?.locked).toBe(false);
+    expect(db.tables.service_reports[0]?.submittedBy).toBe("self");
+
+    // Add another entry and carry forward again into the unlocked self report
+    db.tables.pioneer_hour_entries.push({
+      id: 602,
+      entryKey: `p_pub1|${curYear}-${curMonthStr}-04`,
+      participantId: 12,
+      entryDate: `${curYear}-${curMonthStr}-04`,
+      minutes: 90,
+      creditMinutes: 0,
+      creditKind: null,
+      note: "More service",
+    });
+
+    const updateRes = await postCarryForward(
+      signRequest({
+        method: "POST",
+        routePath: "/clm-mobile/v1/pioneer-hours/carry-forward",
+        deviceId: "dev_pub",
+        token: pubToken,
+        privateKey: pubKeys.privateKey,
+        body: JSON.stringify({ year: curYear, month: curMonth, separateCredit: true }),
+      }) as never,
+      ctx,
+    );
+    expect(updateRes.status).toBe(200);
+    expect(jsonBody(updateRes).hours).toBe(4);
+    expect(db.tables.service_reports.length).toBe(1);
+    expect(db.tables.service_reports[0]?.hoursTenths).toBe(40);
   });
 });

@@ -28,7 +28,7 @@ function formatSelfReport(row: ServiceReportRowLike) {
     auxiliaryPioneer: row.auxiliaryPioneer,
     hours: tenthsToHours(row.hoursTenths),
     creditHours: tenthsToHours(row.creditHoursTenths),
-    remarks: row.submittedBy === "congregation" ? null : row.remarks,
+    remarks: row.locked || row.submittedBy === "congregation" ? null : row.remarks,
     sentBy: row.submittedBy === "self" ? "you" : "congregation",
     locked: row.locked,
   };
