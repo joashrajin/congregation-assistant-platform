@@ -934,16 +934,51 @@ export const previewMigrationBundle = mutation(
       if (d) bundleDeviceUids.push(d.deviceUid);
     }
 
-    const peopleUids: Record<string, true> = {};
     const participantChunks = chunkUids(bundleParticipantUids);
-    for (let c = 0; c < participantChunks.length; c += 1) {
-      const chunk = participantChunks[c];
-      if (!chunk || chunk.length === 0) continue;
-      const rows = await db.system.participants.list({
+    const weekChunks = chunkUids(bundleWeekUids);
+    const partChunks = chunkUids(bundlePartUids);
+    const deviceChunks = chunkUids(bundleDeviceUids);
+
+    const participantQueries = participantChunks.map((chunk) =>
+      db.system.participants.list({
         where: { participantUid: { in: chunk } },
         limit: chunk.length,
         columns: { participantUid: true },
-      });
+      }),
+    );
+    const weekQueries = weekChunks.map((chunk) =>
+      db.system.meeting_weeks.list({
+        where: { weekUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { weekUid: true },
+      }),
+    );
+    const partQueries = partChunks.map((chunk) =>
+      db.system.meeting_parts.list({
+        where: { partUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { partUid: true },
+      }),
+    );
+    const deviceQueries = deviceChunks.map((chunk) =>
+      db.system.mobile_devices.list({
+        where: { deviceUid: { in: chunk } },
+        limit: chunk.length,
+        columns: { deviceUid: true, revokedAt: true },
+      }),
+    );
+
+    const [participantRowSets, weekRowSets, partRowSets, deviceRowSets] = await Promise.all([
+      Promise.all(participantQueries),
+      Promise.all(weekQueries),
+      Promise.all(partQueries),
+      Promise.all(deviceQueries),
+    ]);
+
+    const peopleUids: Record<string, true> = {};
+    for (let c = 0; c < participantRowSets.length; c += 1) {
+      const rows = participantRowSets[c];
+      if (!rows) continue;
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
         if (r) peopleUids[migrationUidKey(r.participantUid)] = true;
@@ -951,15 +986,9 @@ export const previewMigrationBundle = mutation(
     }
 
     const weekUids: Record<string, true> = {};
-    const weekChunks = chunkUids(bundleWeekUids);
-    for (let c = 0; c < weekChunks.length; c += 1) {
-      const chunk = weekChunks[c];
-      if (!chunk || chunk.length === 0) continue;
-      const rows = await db.system.meeting_weeks.list({
-        where: { weekUid: { in: chunk } },
-        limit: chunk.length,
-        columns: { weekUid: true },
-      });
+    for (let c = 0; c < weekRowSets.length; c += 1) {
+      const rows = weekRowSets[c];
+      if (!rows) continue;
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
         if (r) weekUids[migrationUidKey(r.weekUid)] = true;
@@ -967,31 +996,20 @@ export const previewMigrationBundle = mutation(
     }
 
     const partUids: Record<string, true> = {};
-    const partChunks = chunkUids(bundlePartUids);
-    for (let c = 0; c < partChunks.length; c += 1) {
-      const chunk = partChunks[c];
-      if (!chunk || chunk.length === 0) continue;
-      const rows = await db.system.meeting_parts.list({
-        where: { partUid: { in: chunk } },
-        limit: chunk.length,
-        columns: { partUid: true },
-      });
+    for (let c = 0; c < partRowSets.length; c += 1) {
+      const rows = partRowSets[c];
+      if (!rows) continue;
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
         if (r) partUids[migrationUidKey(r.partUid)] = true;
       }
     }
+
     const activeDeviceUids: Record<string, true> = {};
     const revokedDeviceUids: Record<string, true> = {};
-    const deviceChunks = chunkUids(bundleDeviceUids);
-    for (let c = 0; c < deviceChunks.length; c += 1) {
-      const chunk = deviceChunks[c];
-      if (!chunk || chunk.length === 0) continue;
-      const rows = await db.system.mobile_devices.list({
-        where: { deviceUid: { in: chunk } },
-        limit: chunk.length,
-        columns: { deviceUid: true, revokedAt: true },
-      });
+    for (let c = 0; c < deviceRowSets.length; c += 1) {
+      const rows = deviceRowSets[c];
+      if (!rows) continue;
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
         if (!r) continue;
