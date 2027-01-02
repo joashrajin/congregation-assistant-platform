@@ -864,6 +864,26 @@ p {
   padding-top: 0.25rem;
 }
 
+.part-row-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.part-row-summary-body {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.part-row-summary-body p {
+  margin-bottom: 0;
+}
+
+.part-row-summary > .button {
+  flex-shrink: 0;
+}
+
 .inline-assign {
   display: grid;
   grid-template-columns: 1fr;

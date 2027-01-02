@@ -708,6 +708,41 @@ describe("workspace-actions createMeetingWeek and assignMeetingPart parallel wav
     expect(harness.tables.audit_events).toHaveLength(0);
   });
 
+  it("assignMeetingPart refuses an assistant on a part that does not take one", async () => {
+    const harness = createWaveTrackingDb({
+      meeting_weeks: [
+        { id: 50, weekUid: "wk_50", meetingDate: "2026-06-04", weekendDate: "2026-06-07", rowVersion: "r1" },
+      ],
+      meeting_parts: [
+        {
+          id: 60,
+          partUid: "pt_60",
+          weekId: 50,
+          section: "treasures",
+          title: "Chairman",
+          requiresAssistant: false,
+          assignedParticipantId: 1,
+          assistantParticipantId: null,
+        },
+      ],
+      participants: [
+        { id: 1, participantUid: "p_1", displayName: "One", active: true },
+        { id: 2, participantUid: "p_2", displayName: "Two", active: true },
+      ],
+    });
+    const invoke = assignMeetingPart as unknown as (
+      ctx: { db: unknown; user: { id: number } },
+      input: unknown,
+    ) => Promise<unknown>;
+    await expect(
+      invoke(
+        { db: harness.db, user: { id: 99 } },
+        { partId: 60, assignedParticipantId: "1", assistantParticipantId: "2" },
+      ),
+    ).rejects.toThrow("does not take an assistant");
+    expect(harness.tables.meeting_parts?.[0]?.assistantParticipantId).toBeNull();
+  });
+
   it("assignMeetingPart runs in 4 sequential DB waves and preserves validation precedence", async () => {
     const harness = createWaveTrackingDb({
       meeting_weeks: [
@@ -725,6 +760,7 @@ describe("workspace-actions createMeetingWeek and assignMeetingPart parallel wav
           partUid: "pt_60",
           weekId: 50,
           section: "living",
+          requiresAssistant: true,
           title: "Congregation Bible Study",
           assignedParticipantId: 1,
           assistantParticipantId: null,

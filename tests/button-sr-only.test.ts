@@ -136,6 +136,25 @@ function extractButtons(html: string): Array<{ rawInnerHtml: string; accessibleN
   });
 }
 
+function extractLinks(html: string): Array<{ href: string; rawInnerHtml: string; accessibleName: string }> {
+  const matches = Array.from(html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g));
+  return matches.map((m) => {
+    const attrs = m[1] ?? "";
+    const hrefMatch = attrs.match(/\bhref="([^"]*)"/);
+    const href = (hrefMatch?.[1] ?? "").replaceAll("&amp;", "&");
+    const rawInnerHtml = m[2] ?? "";
+    const accessibleName = rawInnerHtml
+      .replace(/<[^>]+>/g, "")
+      .replaceAll("&amp;", "&")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&quot;", '"')
+      .replace(/\s+/g, " ")
+      .trim();
+    return { href, rawInnerHtml, accessibleName };
+  });
+}
+
 const defaultUseFormState = () => ({ pending: false, error: null, result: null, values: {} });
 const Link = (props: Record<string, unknown>) => h("a", props, props.children);
 const WorkspaceSubnav = (props: Record<string, unknown>) =>
@@ -334,7 +353,7 @@ describe("sr-only utility and repeated button accessible names", () => {
     }
   });
 
-  it("gives every Save and Add part button in workspace/schedule/page.tsx unique accessible names with part.title and weekDate", async () => {
+  it("gives Save assignment, Add part, and every Edit link in workspace/schedule/page.tsx unique accessible names with part.title and weekDate", async () => {
     const WorkspaceSchedulePage = await loadPageFn(
       "sp/app/workspace/schedule/page.tsx",
       "WorkspaceSchedulePage",
@@ -399,19 +418,34 @@ describe("sr-only utility and repeated button accessible names", () => {
       },
     };
 
-    const html = renderToHtml(await WorkspaceSchedulePage({ db, search: { week: "1" } }));
+    const html = renderToHtml(await WorkspaceSchedulePage({ db, search: { week: "1", part: "10" } }));
     const buttons = extractButtons(html);
     const names = buttons.map((b) => b.accessibleName);
 
     expect(names).toEqual([
       "Create week",
-      "Save Treasures From God's Word for JUNE 15",
-      "Save Congregation Bible Study for JUNE 15",
+      "Save assignment for Treasures From God's Word, JUNE 15",
       "Add part for JUNE 15",
     ]);
     expect(new Set(names).size).toBe(names.length);
     for (const btn of buttons.slice(1)) {
       expect(btn.rawInnerHtml).toMatch(/<span class="sr-only"> /);
+    }
+
+    const editLinks = extractLinks(html).filter((l) => l.href.includes("&part="));
+    expect(editLinks.map((l) => ({ href: l.href, accessibleName: l.accessibleName }))).toEqual([
+      {
+        href: "/workspace/schedule?week=1&part=10",
+        accessibleName: "Edit Treasures From God's Word for JUNE 15",
+      },
+      {
+        href: "/workspace/schedule?week=1&part=11",
+        accessibleName: "Edit Congregation Bible Study for JUNE 15",
+      },
+    ]);
+    expect(new Set(editLinks.map((l) => l.accessibleName)).size).toBe(editLinks.length);
+    for (const link of editLinks) {
+      expect(link.rawInnerHtml).toMatch(/<span class="sr-only"> /);
     }
   });
 

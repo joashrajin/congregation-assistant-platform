@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptMigrationBundle, type MigrationBundleV1 } from "../sp/lib/migration-bundle";
 
@@ -147,6 +147,16 @@ type PreviewFn = (
   previewExpiresAt: string;
   congregationName: string;
   participantsToCreate: number;
+  participantsToUpdate: number;
+  weeksToCreate: number;
+  weeksToUpdate: number;
+  partsToCreate: number;
+  partsToUpdate: number;
+  devicesToCreate: number;
+  devicesToUpdate: number;
+  devicesSkippedRevoked: number;
+  adminDevicesToCreate: number;
+  adminDevicesToUpdate: number;
 }>;
 
 type ApplyFn = (
@@ -328,6 +338,270 @@ describe("staged migration previews", () => {
         { bundleJson: "   ", transferKey, confirmImport: "on" },
       ),
     ).rejects.toMatchObject({ status: 422, code: "invalid_bundle" });
+  });
+
+  it("executes multi-chunk UID lookups across all four tables in 1 concurrent read wave", async () => {
+    interface WaveMetrics {
+      totalWaves: number;
+      readWaves: number;
+      writeWaves: number;
+      listCalls: number;
+      maxInFlightReads: number;
+    }
+
+    type TableName =
+      | "workspace_settings"
+      | "participants"
+      | "meeting_weeks"
+      | "meeting_parts"
+      | "mobile_devices"
+      | "audit_events"
+      | "migration_previews";
+
+    function createWaveCountingDb(options?: {
+      initial?: Partial<Record<TableName, Row[]>>;
+      failListTable?: TableName;
+    }) {
+      const tables: Record<TableName, InMemoryTable> = {
+        workspace_settings: new InMemoryTable(options?.initial?.workspace_settings ?? []),
+        participants: new InMemoryTable(options?.initial?.participants ?? []),
+        meeting_weeks: new InMemoryTable(options?.initial?.meeting_weeks ?? []),
+        meeting_parts: new InMemoryTable(options?.initial?.meeting_parts ?? []),
+        mobile_devices: new InMemoryTable(options?.initial?.mobile_devices ?? []),
+        audit_events: new InMemoryTable(options?.initial?.audit_events ?? []),
+        migration_previews: new InMemoryTable(options?.initial?.migration_previews ?? []),
+      };
+
+      let inFlight = 0;
+      let inFlightReads = 0;
+      const metrics: WaveMetrics = {
+        totalWaves: 0,
+        readWaves: 0,
+        writeWaves: 0,
+        listCalls: 0,
+        maxInFlightReads: 0,
+      };
+
+      async function runOp<T>(
+        kind: "read" | "write",
+        table: TableName,
+        fn: () => Promise<T>,
+      ): Promise<T> {
+        if (inFlight === 0) {
+          metrics.totalWaves += 1;
+          if (kind === "read") metrics.readWaves += 1;
+          else metrics.writeWaves += 1;
+        }
+        inFlight += 1;
+        if (kind === "read") {
+          metrics.listCalls += 1;
+          inFlightReads += 1;
+          if (inFlightReads > metrics.maxInFlightReads) {
+            metrics.maxInFlightReads = inFlightReads;
+          }
+        }
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        try {
+          if (kind === "read" && options?.failListTable === table) {
+            throw new Error(`Simulated ${table}.list failure`);
+          }
+          return await fn();
+        } finally {
+          if (kind === "read") inFlightReads -= 1;
+          inFlight -= 1;
+        }
+      }
+
+      function wrap(table: TableName) {
+        return {
+          rows: tables[table].rows,
+          list: (opts?: { where?: Record<string, unknown>; limit?: number }) =>
+            runOp("read", table, () => tables[table].list(opts)),
+          create: (data: Record<string, unknown>) =>
+            runOp("write", table, () => tables[table].create(data)),
+          update: (id: number, data: Record<string, unknown>) =>
+            runOp("write", table, () => tables[table].update(id, data)),
+        };
+      }
+
+      const db = {
+        system: {
+          workspace_settings: wrap("workspace_settings"),
+          participants: wrap("participants"),
+          meeting_weeks: wrap("meeting_weeks"),
+          meeting_parts: wrap("meeting_parts"),
+          mobile_devices: wrap("mobile_devices"),
+          audit_events: wrap("audit_events"),
+          migration_previews: wrap("migration_previews"),
+        },
+      };
+
+      return { db, metrics, tables };
+    }
+
+    const transferKey = randomBytes(32).toString("hex");
+
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const spki = Buffer.from(publicKey.export({ format: "der", type: "spki" })).toString("base64");
+
+    // 300 participants (2 chunks), 260 weeks (2 chunks), 510 parts (3 chunks), 260 devices (2 chunks) = 9 list calls
+    const participants: MigrationBundleV1["participants"] = [];
+    for (let i = 0; i < 300; i += 1) {
+      participants.push({
+        participantUid: `person_${String(i).padStart(4, "0")}`,
+        displayName: `Person ${i}`,
+        groupLabel: "Group 1",
+        roleKind: i % 10 === 0 ? "coordinator" : "publisher",
+        active: true,
+        privacyNoticeRevisionAck: 1,
+      });
+    }
+    const meetingWeeks: MigrationBundleV1["meetingWeeks"] = [];
+    for (let i = 0; i < 260; i += 1) {
+      meetingWeeks.push({
+        weekUid: `week_${String(i).padStart(4, "0")}`,
+        weekDate: `WEEK ${i + 1}`,
+        bibleReading: "Genesis 1",
+        meetingDate: "2027-01-07",
+        weekendDate: "2027-01-10",
+        scheduleMonth: "2027-01",
+        cancelled: false,
+        circuitVisit: false,
+        rescheduled: false,
+        archived: false,
+        rowVersion: "0123456789abcdef",
+      });
+    }
+    const meetingParts: MigrationBundleV1["meetingParts"] = [];
+    for (let i = 0; i < 510; i += 1) {
+      meetingParts.push({
+        partUid: `part_${String(i).padStart(4, "0")}`,
+        weekUid: `week_${String(i % 260).padStart(4, "0")}`,
+        section: "treasures",
+        partNumber: (i % 10) + 1,
+        title: `Part ${i}`,
+        duration: 10,
+        partType: "talk",
+        requiresAssistant: false,
+        assignedParticipantUid: `person_${String(i % 300).padStart(4, "0")}`,
+        assistantParticipantUid: null,
+      });
+    }
+    const mobileDevices: MigrationBundleV1["mobileDevices"] = [];
+    for (let i = 0; i < 260; i += 1) {
+      mobileDevices.push({
+        deviceUid: `device_${String(i).padStart(4, "0")}`,
+        participantUid: `person_${String(i).padStart(4, "0")}`,
+        mode: i % 10 === 0 ? "admin" : "participant",
+        platform: i % 2 === 0 ? "android" : "web",
+        deviceName: `Device ${i}`,
+        appVersion: "0.69.0",
+        publicKeySpkiB64: spki,
+        scopes: i % 2 === 0 ? ["schedule:read"] : ["assignments:self"],
+        accessTokenHash: "a".repeat(64),
+        accessExpiresAt: "2026-12-25 12:15:00",
+        refreshTokenHash: "b".repeat(64),
+        refreshExpiresAt: "9999-12-31 23:59:59",
+        inboxVersionTokenHash: i % 2 === 0 ? "c".repeat(64) : null,
+        lastSeenAt: "2026-12-25 11:55:00",
+      });
+    }
+
+    const bundle: MigrationBundleV1 = {
+      ...makeBundle("Wave Concurrency Test"),
+      participants,
+      meetingWeeks,
+      meetingParts,
+      mobileDevices,
+    };
+    const bundleJson = encryptMigrationBundle(bundle, transferKey);
+
+    // Seed existing rows across chunk boundaries (both chunk 0 and chunk 1/2)
+    const mock = createWaveCountingDb({
+      initial: {
+        participants: [
+          { id: 1, participantUid: "person_0000" },
+          { id: 2, participantUid: "person_0275" },
+        ],
+        meeting_weeks: [
+          { id: 1, weekUid: "week_0005" },
+          { id: 2, weekUid: "week_0255" },
+        ],
+        meeting_parts: [
+          { id: 1, partUid: "part_0001" },
+          { id: 2, partUid: "part_0260" },
+          { id: 3, partUid: "part_0505" },
+        ],
+        mobile_devices: [
+          // Active admin device in chunk 0
+          { id: 1, deviceUid: "device_0000", revokedAt: null },
+          // Active member device in chunk 1
+          { id: 2, deviceUid: "device_0251", revokedAt: "" },
+          // Revoked admin device in chunk 0
+          { id: 3, deviceUid: "device_0010", revokedAt: "2026-12-10T00:00:00.000Z" },
+          // Revoked member device in chunk 1
+          { id: 4, deviceUid: "device_0255", revokedAt: "2026-12-11T00:00:00.000Z" },
+        ],
+      },
+    });
+
+    const preview = await runPreview(
+      { db: mock.db as unknown as ReturnType<typeof makeFakeDb>, user: { id: 42 } },
+      { bundleJson, transferKey },
+    );
+
+    expect(preview.ok).toBe(true);
+    // All 9 chunked list calls across 4 tables execute in a single concurrent read wave
+    expect(mock.metrics.listCalls).toBe(9);
+    expect(mock.metrics.readWaves).toBe(1);
+    expect(mock.metrics.maxInFlightReads).toBe(9);
+    expect(mock.metrics.writeWaves).toBe(1);
+    expect(mock.metrics.totalWaves).toBe(2);
+
+    // Exact create/update/revoked counts preserved across chunk boundaries
+    expect(preview.participantsToUpdate).toBe(2);
+    expect(preview.participantsToCreate).toBe(298);
+    expect(preview.weeksToUpdate).toBe(2);
+    expect(preview.weeksToCreate).toBe(258);
+    expect(preview.partsToUpdate).toBe(3);
+    expect(preview.partsToCreate).toBe(507);
+    expect(preview.devicesSkippedRevoked).toBe(2);
+    expect(preview.devicesToUpdate).toBe(2);
+    expect(preview.devicesToCreate).toBe(256);
+    // Total admin devices = 26 (i = 0, 10, ..., 250): 1 updated (0), 1 revoked (10), 24 created
+    expect(preview.adminDevicesToUpdate).toBe(1);
+    expect(preview.adminDevicesToCreate).toBe(24);
+    expect(mock.tables.migration_previews.rows).toHaveLength(1);
+
+    // Empty bundle arrays execute zero read queries and stage cleanly
+    const emptyBundle: MigrationBundleV1 = {
+      ...makeBundle("Empty Bundle"),
+      participants: [],
+      meetingWeeks: [],
+      meetingParts: [],
+      mobileDevices: [],
+    };
+    const emptyMock = createWaveCountingDb();
+    const emptyPreview = await runPreview(
+      { db: emptyMock.db as unknown as ReturnType<typeof makeFakeDb>, user: { id: 42 } },
+      { bundleJson: encryptMigrationBundle(emptyBundle, transferKey), transferKey },
+    );
+    expect(emptyPreview.ok).toBe(true);
+    expect(emptyMock.metrics.listCalls).toBe(0);
+    expect(emptyMock.metrics.readWaves).toBe(0);
+    expect(emptyMock.metrics.writeWaves).toBe(1);
+    expect(emptyPreview.participantsToCreate).toBe(0);
+    expect(emptyPreview.devicesSkippedRevoked).toBe(0);
+
+    // Lookup rejection prevents staging a partial migration preview row
+    const failingMock = createWaveCountingDb({ failListTable: "meeting_parts" });
+    await expect(
+      runPreview(
+        { db: failingMock.db as unknown as ReturnType<typeof makeFakeDb>, user: { id: 42 } },
+        { bundleJson, transferKey },
+      ),
+    ).rejects.toThrow("Simulated meeting_parts.list failure");
+    expect(failingMock.tables.migration_previews.rows).toHaveLength(0);
   });
 });
 

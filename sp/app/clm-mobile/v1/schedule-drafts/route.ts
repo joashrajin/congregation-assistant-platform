@@ -22,8 +22,24 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   }
 
   const [pubRows, talks] = await Promise.all([
-    db.system.schedule_draft_publications.list({ limit: 200 }),
-    db.system.public_talks.list({ limit: 300 }),
+    db.system.schedule_draft_publications.list({
+      limit: 200,
+      columns: {
+        draftKey: true,
+        published: true,
+        publishedAt: true,
+        stateToken: true,
+      },
+    }),
+    db.system.public_talks.list({
+      where: { isDraft: true },
+      orderBy: { talkDate: "asc" },
+      limit: 300,
+      columns: {
+        talkDate: true,
+        isDraft: true,
+      },
+    }),
   ]);
 
   const waitingByMonth: Record<string, number> = {};

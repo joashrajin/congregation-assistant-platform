@@ -213,8 +213,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     weekCount = parsedWeeks;
   }
 
-  const [settingsRows, participantRows, dutyRows, peerRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [participantRows, dutyRows, peerRows] = await Promise.all([
     db.system.participants.list({
       where: { active: true },
       limit: 2500,
@@ -228,7 +227,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.hall_bridge_peers.list({ limit: 20 }),
   ]);
 
-  const settings = settingsRows[0];
+  const settings = auth.workspaceSettings;
   const ownCongName = settings ? settings.congregationName : "Our congregation";
   const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
   const groups = buildLocalGroups(participantRows);
@@ -310,8 +309,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     });
   }
 
-  const [settingsRows, participantRows, dutyRows, peerRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [participantRows, dutyRows, peerRows] = await Promise.all([
     db.system.participants.list({
       where: { active: true },
       limit: 2500,
@@ -324,7 +322,7 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     db.system.hall_bridge_peers.list({ limit: 20 }),
   ]);
 
-  const settings = settingsRows[0];
+  const settings = auth.workspaceSettings;
   const ownCongName = settings ? settings.congregationName : "Our congregation";
   const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
   const groups = buildLocalGroups(participantRows);

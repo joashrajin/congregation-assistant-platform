@@ -24,8 +24,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const device = auth.device!;
   const isManager = device.mode === "admin";
 
-  const [settingsRows, cardRows, peerRows, managerAssignmentRows] = await Promise.all([
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+  const [cardRows, peerRows, managerAssignmentRows] = await Promise.all([
     db.system.hall_bridge_cards.list({ orderBy: { sortOrder: "asc" }, limit: 100 }),
     db.system.hall_bridge_peers.list({ limit: 20 }),
     isManager
@@ -33,7 +32,7 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
       : Promise.resolve(null),
   ]);
 
-  const settings = settingsRows[0];
+  const settings = auth.workspaceSettings;
   const ownCongName = settings ? settings.congregationName : "Our congregation";
   const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
 

@@ -27,7 +27,11 @@ export default async function WorkspaceNoticesPage({ db, user }: PageProps) {
   const deleteEventState = useFormState(deleteWorkspaceSpecialEvent);
 
   const [notices, events] = await Promise.all([
-    db.system.notices.list({ orderBy: { createdAt: "desc" }, limit: 60 }),
+    db.system.notices.list({
+      where: { turnedOffAt: { isNull: true } },
+      orderBy: { createdAt: "desc" },
+      limit: 60,
+    }),
     db.system.special_events.list({ orderBy: { startDate: "asc" }, limit: 60 }),
   ]);
 

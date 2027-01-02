@@ -40,32 +40,36 @@ export async function buildMigrationBundleFromDb(
 ): Promise<MigrationExportResult> {
   const exportedAt = nowIso ?? new Date().toISOString();
 
-  const [settingsRows, participantRows, weekRows, partRows] = await Promise.all([
-    db.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
-    db.participants.list({ limit: 2000 }),
-    db.meeting_weeks.list({ limit: 500 }),
-    db.meeting_parts.list({ limit: 5000 }),
-  ]);
-
-  const [deviceRows, reportRows, attendanceRows, noticeRows] = await Promise.all([
-    db.mobile_devices.list({ limit: 500 }),
-    db.service_reports.list({ limit: 5000 }),
-    db.attendance_records.list({ limit: 2000 }),
-    db.notices.list({ limit: 500 }),
-  ]);
-
-  const [eventRows, talkRows, territoryRows, fsmRows] = await Promise.all([
-    db.special_events.list({ limit: 500 }),
-    db.public_talks.list({ limit: 500 }),
-    db.territories.list({ limit: 500 }),
-    db.field_service_arrangements.list({ limit: 200 }),
-  ]);
-
-  const [visitRows, pushRows, shepRows, emergRows] = await Promise.all([
-    db.group_visits.list({ limit: 200 }),
-    db.push_subscriptions.list({ limit: 500 }),
-    db.shepherding_calls.list({ limit: 500 }),
-    db.emergency_families.list({ limit: 500 }),
+  const [
+    [settingsRows, participantRows, weekRows, partRows],
+    [deviceRows, reportRows, attendanceRows, noticeRows],
+    [eventRows, talkRows, territoryRows, fsmRows],
+    [visitRows, pushCount, shepCount, emergCount],
+  ] = await Promise.all([
+    Promise.all([
+      db.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
+      db.participants.list({ limit: 2000 }),
+      db.meeting_weeks.list({ limit: 500 }),
+      db.meeting_parts.list({ limit: 5000 }),
+    ]),
+    Promise.all([
+      db.mobile_devices.list({ limit: 500 }),
+      db.service_reports.list({ limit: 5000 }),
+      db.attendance_records.list({ limit: 2000 }),
+      db.notices.list({ limit: 500 }),
+    ]),
+    Promise.all([
+      db.special_events.list({ limit: 500 }),
+      db.public_talks.list({ limit: 500 }),
+      db.territories.list({ limit: 500 }),
+      db.field_service_arrangements.list({ limit: 200 }),
+    ]),
+    Promise.all([
+      db.group_visits.list({ limit: 200 }),
+      db.push_subscriptions.count(),
+      db.shepherding_calls.count(),
+      db.emergency_families.count(),
+    ]),
   ]);
 
   const settings = settingsRows[0];
@@ -201,9 +205,9 @@ export async function buildMigrationBundleFromDb(
     { module: "territories", count: territoryRows.length },
     { module: "field_service_arrangements", count: fsmRows.length },
     { module: "group_visits", count: visitRows.length },
-    { module: "web_push_subscriptions", count: pushRows.length },
-    { module: "shepherding_calls_encrypted", count: shepRows.length },
-    { module: "emergency_records_encrypted", count: emergRows.length },
+    { module: "web_push_subscriptions", count: pushCount },
+    { module: "shepherding_calls_encrypted", count: shepCount },
+    { module: "emergency_records_encrypted", count: emergCount },
   ];
   const deferredModules: MigrationDeferredModule[] = [];
   for (let i = 0; i < deferredEntries.length; i += 1) {

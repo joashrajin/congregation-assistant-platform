@@ -60,9 +60,8 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(400, "invalid_request", "dueDate must be YYYY-MM-DD.");
   }
 
-  const [cardRows, settingsRows, peerRows] = await Promise.all([
+  const [cardRows, peerRows] = await Promise.all([
     db.system.hall_bridge_cards.list({ where: { bridgeCardId }, limit: 1 }),
-    db.system.workspace_settings.list({ where: { singletonKey: "default" }, limit: 1 }),
     db.system.hall_bridge_peers.list({ limit: 20 }),
   ]);
   const card = cardRows[0];
@@ -70,7 +69,7 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     return mobileError(404, "not_found", "Active maintenance task card not found.");
   }
 
-  const settings = settingsRows[0];
+  const settings = auth.workspaceSettings;
   const ownCongName = settings ? settings.congregationName : "Our congregation";
   const ownPeerId = settings ? slugifyPeerId(settings.congregationName) : "partner-cong";
   const congIndex = buildHallCongregations(peerRows, ownPeerId);
