@@ -64,9 +64,12 @@ class FakeElement {
   style: Record<string, string> = {};
   children: FakeNode[] = [];
   parentNode: FakeElement | null = null;
+  focusCalls = 0;
   private readonly attrs = new Map<string, string>();
   private readonly listeners = new Map<string, Array<(ev: unknown) => unknown>>();
   private _text = "";
+  private readonly onFocus?: (el: FakeElement) => void;
+  private readonly onDetach?: (node: FakeNode) => void;
 
   readonly classList = new FakeClassList(
     () => this.className.split(/\s+/).filter(Boolean),
@@ -75,8 +78,13 @@ class FakeElement {
     },
   );
 
-  constructor(tagName: string) {
+  constructor(
+    tagName: string,
+    hooks?: { onFocus?: (el: FakeElement) => void; onDetach?: (node: FakeNode) => void },
+  ) {
     this.tagName = tagName.toUpperCase();
+    this.onFocus = hooks?.onFocus;
+    this.onDetach = hooks?.onDetach;
   }
 
   get firstChild(): FakeNode | null {
@@ -118,6 +126,7 @@ class FakeElement {
     if (idx >= 0) {
       this.children.splice(idx, 1);
       child.parentNode = null;
+      this.onDetach?.(child);
     }
     return child;
   }
@@ -126,6 +135,11 @@ class FakeElement {
     const list = this.listeners.get(type) ?? [];
     list.push(fn);
     this.listeners.set(type, list);
+  }
+
+  focus(): void {
+    this.focusCalls += 1;
+    this.onFocus?.(this);
   }
 
   closest(selector: string): FakeElement | null {
@@ -137,6 +151,10 @@ class FakeElement {
       cur = cur.parentNode;
     }
     return null;
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
 
   querySelectorAll(selector: string): FakeElement[] {
@@ -162,6 +180,24 @@ class FakeElement {
       for (const fn of fns) fn(ev);
       cur = cur.parentNode;
     }
+  }
+
+  dispatchKeydown(key: string): { defaultPrevented: boolean } {
+    const ev = {
+      key,
+      target: this,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+    };
+    let cur: FakeElement | null = this;
+    while (cur) {
+      const fns = cur.listeners.get("keydown") ?? [];
+      for (const fn of fns) fn(ev);
+      cur = cur.parentNode;
+    }
+    return { defaultPrevented: ev.defaultPrevented };
   }
 }
 
@@ -233,10 +269,33 @@ interface SandboxOptions {
   }>;
 }
 
+function containsNode(root: FakeNode, target: FakeNode | null): boolean {
+  if (!target) return false;
+  if (root === target) return true;
+  if (!(root instanceof FakeElement)) return false;
+  for (const child of root.children) {
+    if (containsNode(child, target)) return true;
+  }
+  return false;
+}
+
 function createSandbox(js: string, options: SandboxOptions) {
   const elements = new Map<string, FakeElement>();
+  const body = new FakeElement("body");
+  let activeElement: FakeElement = body;
+  const hooks = {
+    onFocus: (el: FakeElement) => {
+      activeElement = el;
+    },
+    onDetach: (node: FakeNode) => {
+      if (containsNode(node, activeElement)) {
+        activeElement = body;
+      }
+    },
+  };
+  const makeEl = (tag: string): FakeElement => new FakeElement(tag, hooks);
   const register = (id: string, tag = "div", className = ""): FakeElement => {
-    const el = new FakeElement(tag);
+    const el = makeEl(tag);
     el.id = id;
     el.className = className;
     elements.set(id, el);
@@ -244,7 +303,10 @@ function createSandbox(js: string, options: SandboxOptions) {
   };
 
   register("status", "p", "muted");
-  register("pair-view", "section", "card");
+  const pairView = register("pair-view", "section", "card");
+  const pairHeading = makeEl("h2");
+  pairHeading.textContent = "Connect this device";
+  pairView.appendChild(pairHeading);
   register("app-view", "section", "hidden");
   const tabBar = register("tab-bar", "nav", "hidden");
   register("content", "div", "card");
@@ -258,7 +320,7 @@ function createSandbox(js: string, options: SandboxOptions) {
   register("disconnect-btn", "button");
 
   for (const tab of ["home", "schedule", "notices", "reports", "hall", "lookup"]) {
-    const btn = new FakeElement("button");
+    const btn = makeEl("button");
     btn.type = "button";
     btn.setAttribute("data-tab", tab);
     btn.textContent = tab;
@@ -282,8 +344,12 @@ function createSandbox(js: string, options: SandboxOptions) {
   const fetchCalls: Array<{ url: string; method: string; signal?: AbortSignal }> = [];
 
   const fakeDocument = {
+    body,
+    get activeElement() {
+      return activeElement;
+    },
     getElementById: (id: string) => elements.get(id) ?? null,
-    createElement: (tag: string) => new FakeElement(tag),
+    createElement: (tag: string) => makeEl(tag),
     createTextNode: (text: string) => new FakeTextNode(text),
     write: () => {
       throw new Error("document.write is forbidden");
@@ -371,6 +437,8 @@ function createSandbox(js: string, options: SandboxOptions) {
 
   return {
     el: (id: string) => elements.get(id)!,
+    body,
+    activeElement: () => fakeDocument.activeElement,
     storage,
     signedCanonicals,
     fetchCalls,
@@ -1286,5 +1354,329 @@ describe("Companion PWA read-only parity views", () => {
 
     expect(collectTexts(app.el("content"))).toContain("User Three");
     expect(collectTexts(app.el("content"))).not.toContain("User Two");
+  });
+
+  it("renders complete ARIA tablist/tabpanel semantics, roving tabindex, and arrow/Home/End keyboard navigation", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    const app = createSandbox(js, {
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "admin",
+            isAdministrator: true,
+            participant: { displayName: "Admin Keyboard" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeResponse(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/assignments") {
+          return makeResponse(200, {
+            assignments: [{ title: "My Reading", meetingDate: "2026-12-10", roleLabel: "Student" }],
+            specialEvents: [],
+          });
+        }
+        if (url === "/clm-mobile/v1/schedule") {
+          return makeResponse(200, {
+            weeks: [{ meetingDate: "2026-12-10", parts: [{ title: "Opening Talk", section: "Treasures" }] }],
+          });
+        }
+        if (url === "/clm-mobile/v1/assignment-notices") {
+          return makeResponse(200, {
+            publisherNotices: [{ part: "Swap Talk", participantName: "Member A", date: "2026-12-12", kind: "swap" }],
+            handledNotices: [],
+          });
+        }
+        if (url === "/clm-mobile/v1/public-talks") {
+          return makeResponse(200, {
+            talks: [{ title: "Peaceful Future", date: "2026-12-13", speakerName: "Speaker A" }],
+            awayTalks: [],
+          });
+        }
+        if (url === "/clm-mobile/v1/my-territories") {
+          return makeResponse(200, {
+            territories: [{ code: "T-12", label: "Oak Street", category: "Residential" }],
+            requests: [],
+          });
+        }
+        return makeResponse(404, { message: "Unexpected " + url });
+      },
+    });
+
+    await flushAsync();
+    app.clickTab("schedule");
+    await flushAsync();
+
+    const getTablist = () =>
+      collectElements(app.el("content")).find((el) => el.getAttribute("role") === "tablist")!;
+    const getTabs = () => getTablist().querySelectorAll("button");
+    const getPanel = () =>
+      collectElements(app.el("content")).find((el) => el.getAttribute("role") === "tabpanel")!;
+
+    // Verify Schedule tablist, tabs, roving tabindex, and tabpanel linkage
+    expect(getTablist().getAttribute("aria-label")).toBe("Schedule views");
+    let tabs = getTabs();
+    let panel = getPanel();
+    expect(panel.id).toBe("schedule-panel");
+    expect(panel.getAttribute("aria-labelledby")).toBe("schedule-tab-mine");
+    expect(collectTexts(panel)).toContain("My Reading");
+
+    expect(tabs.map((t) => t.id)).toEqual([
+      "schedule-tab-mine",
+      "schedule-tab-congregation",
+      "schedule-tab-requests",
+    ]);
+    expect(tabs.map((t) => t.getAttribute("aria-controls"))).toEqual([
+      "schedule-panel",
+      "schedule-panel",
+      "schedule-panel",
+    ]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
+    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+
+    // ArrowRight: My Parts -> Congregation
+    tabs[0].focus();
+    const right1 = tabs[0].dispatchKeydown("ArrowRight");
+    expect(right1.defaultPrevented).toBe(true);
+    await flushAsync();
+    tabs = getTabs();
+    panel = getPanel();
+    expect(app.activeElement()).toBe(tabs[1]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["-1", "0", "-1"]);
+    expect(panel.getAttribute("aria-labelledby")).toBe("schedule-tab-congregation");
+    expect(collectTexts(panel)).toContain("Opening Talk");
+
+    // ArrowRight: Congregation -> Requests
+    const right2 = tabs[1].dispatchKeydown("ArrowRight");
+    expect(right2.defaultPrevented).toBe(true);
+    await flushAsync();
+    tabs = getTabs();
+    panel = getPanel();
+    expect(app.activeElement()).toBe(tabs[2]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["-1", "-1", "0"]);
+    expect(panel.getAttribute("aria-labelledby")).toBe("schedule-tab-requests");
+    expect(collectTexts(panel)).toContain("Swap Talk");
+
+    // ArrowRight wrap-around: Requests -> My Parts
+    const rightWrap = tabs[2].dispatchKeydown("ArrowRight");
+    expect(rightWrap.defaultPrevented).toBe(true);
+    await flushAsync();
+    tabs = getTabs();
+    expect(app.activeElement()).toBe(tabs[0]);
+    expect(getPanel().getAttribute("aria-labelledby")).toBe("schedule-tab-mine");
+
+    // ArrowLeft wrap-around: My Parts -> Requests
+    const leftWrap = tabs[0].dispatchKeydown("ArrowLeft");
+    expect(leftWrap.defaultPrevented).toBe(true);
+    await flushAsync();
+    tabs = getTabs();
+    expect(app.activeElement()).toBe(tabs[2]);
+    expect(getPanel().getAttribute("aria-labelledby")).toBe("schedule-tab-requests");
+
+    // Home -> My Parts
+    const homeEv = tabs[2].dispatchKeydown("Home");
+    expect(homeEv.defaultPrevented).toBe(true);
+    await flushAsync();
+    tabs = getTabs();
+    expect(app.activeElement()).toBe(tabs[0]);
+    expect(getPanel().getAttribute("aria-labelledby")).toBe("schedule-tab-mine");
+
+    // End -> Requests
+    const endEv = tabs[0].dispatchKeydown("End");
+    expect(endEv.defaultPrevented).toBe(true);
+    await flushAsync();
+    tabs = getTabs();
+    expect(app.activeElement()).toBe(tabs[2]);
+    expect(getPanel().getAttribute("aria-labelledby")).toBe("schedule-tab-requests");
+
+    // Lookup tablist semantics and ArrowRight/ArrowLeft wrap-around
+    app.clickTab("lookup");
+    await flushAsync();
+    expect(getTablist().getAttribute("aria-label")).toBe("Lookup views");
+    tabs = getTabs();
+    panel = getPanel();
+    expect(panel.id).toBe("lookup-panel");
+    expect(panel.getAttribute("aria-labelledby")).toBe("lookup-tab-talks");
+    expect(collectTexts(panel)).toContain("Peaceful Future");
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1"]);
+
+    tabs[0].focus();
+    tabs[0].dispatchKeydown("ArrowRight");
+    await flushAsync();
+    tabs = getTabs();
+    panel = getPanel();
+    expect(app.activeElement()).toBe(tabs[1]);
+    expect(panel.getAttribute("aria-labelledby")).toBe("lookup-tab-territories");
+    expect(collectTexts(panel)).toContain("T-12 — Oak Street");
+  });
+
+  it("restores focus across uncached/cached subtab clicks, loading/error states, Home Quick Lookup, cold-start Schedule, and 401 expiry", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let congDeferred: DeferredResponse | null = null;
+    let failRequests = false;
+    let force401 = false;
+
+    const app = createSandbox(js, {
+      fetchImpl: (url) => {
+        if (force401) {
+          return Promise.resolve(makeResponse(401, { message: "Expired" }));
+        }
+        if (url === "/clm-mobile/v1/me") {
+          return Promise.resolve(
+            makeResponse(200, {
+              mode: "admin",
+              isAdministrator: true,
+              participant: { displayName: "Focus Tester" },
+            }),
+          );
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return Promise.resolve(makeResponse(200, { vapidPublicKey: null, subscribed: false }));
+        }
+        if (url === "/clm-mobile/v1/assignments") {
+          return Promise.resolve(makeResponse(200, { assignments: [], specialEvents: [] }));
+        }
+        if (url === "/clm-mobile/v1/schedule") {
+          return new Promise((resolve, reject) => {
+            congDeferred = { resolve, reject };
+          });
+        }
+        if (url === "/clm-mobile/v1/assignment-notices") {
+          if (failRequests) {
+            return Promise.resolve(makeResponse(500, { message: "Server failure" }));
+          }
+          return Promise.resolve(makeResponse(200, { publisherNotices: [], handledNotices: [] }));
+        }
+        if (url === "/clm-mobile/v1/public-talks") {
+          return Promise.resolve(makeResponse(200, { talks: [], awayTalks: [] }));
+        }
+        if (url === "/clm-mobile/v1/my-territories") {
+          return Promise.resolve(makeResponse(200, { territories: [], requests: [] }));
+        }
+        if (url === "/clm-mobile/v1/hall-duties") {
+          return Promise.resolve(makeResponse(200, { weeks: [] }));
+        }
+        return Promise.resolve(makeResponse(404, {}));
+      },
+    });
+
+    await flushAsync();
+
+    // 1. Home Quick Lookup buttons move focus to the Lookup h2 heading (not body)
+    const talksQuickBtn = collectElements(app.el("content")).find(
+      (el) => el.tagName === "BUTTON" && el.textContent === "Public talks",
+    );
+    expect(talksQuickBtn).toBeDefined();
+    talksQuickBtn!.focus();
+    talksQuickBtn!.dispatchClick();
+    await flushAsync();
+    expect(app.activeElement().tagName).toBe("H2");
+    expect(app.activeElement().textContent).toBe("Public Talks");
+    expect(app.activeElement().getAttribute("tabindex")).toBe("-1");
+
+    // Return to Home and activate My territories Quick Lookup button
+    app.clickTab("home");
+    await flushAsync();
+    const terrQuickBtn = collectElements(app.el("content")).find(
+      (el) => el.tagName === "BUTTON" && el.textContent === "My territories",
+    );
+    expect(terrQuickBtn).toBeDefined();
+    terrQuickBtn!.focus();
+    terrQuickBtn!.dispatchClick();
+    await flushAsync();
+    expect(app.activeElement().tagName).toBe("H2");
+    expect(app.activeElement().textContent).toBe("My Territories");
+    expect(app.activeElement().getAttribute("tabindex")).toBe("-1");
+
+    // 2. Uncached subtab click focuses Loading... heading while pending, then focuses the active tab button
+    app.clickTab("schedule");
+    await flushAsync();
+    const congTab = collectElements(app.el("content")).find(
+      (el) => el.getAttribute("role") === "tab" && el.textContent === "Congregation",
+    );
+    expect(congTab).toBeDefined();
+    congTab!.focus();
+    congTab!.dispatchClick();
+    await flushAsync(2);
+    expect(congDeferred).not.toBeNull();
+    expect(app.activeElement().tagName).toBe("H2");
+    expect(app.activeElement().textContent).toBe("Loading...");
+    expect(app.activeElement().getAttribute("tabindex")).toBe("-1");
+
+    congDeferred!.resolve(makeResponse(200, { weeks: [] }));
+    await flushAsync();
+    expect(app.activeElement().getAttribute("role")).toBe("tab");
+    expect(app.activeElement().textContent).toBe("Congregation");
+
+    // 3. Cached subtab click restores focus to the newly active tab button without a Loading flash
+    const myPartsTab = collectElements(app.el("content")).find(
+      (el) => el.getAttribute("role") === "tab" && el.textContent === "My Parts",
+    );
+    myPartsTab!.focus();
+    myPartsTab!.dispatchClick();
+    expect(collectTexts(app.el("content"))).not.toContain("Loading...");
+    await flushAsync(1);
+    expect(app.activeElement().getAttribute("role")).toBe("tab");
+    expect(app.activeElement().textContent).toBe("My Parts");
+
+    // 4. Failed subtab fetch focuses the error heading
+    failRequests = true;
+    const reqTab = collectElements(app.el("content")).find(
+      (el) => el.getAttribute("role") === "tab" && el.textContent === "Requests",
+    );
+    reqTab!.focus();
+    reqTab!.dispatchClick();
+    await flushAsync();
+    expect(app.activeElement().tagName).toBe("H2");
+    expect(app.activeElement().textContent).toBe("Could not load");
+    expect(app.activeElement().getAttribute("tabindex")).toBe("-1");
+
+    // 5. 401 session expiry moves focus to #pair-view h2 heading (not body)
+    force401 = true;
+    app.clickTab("hall");
+    await flushAsync();
+    expect(app.el("pair-view").classList.contains("hidden")).toBe(false);
+    expect(app.activeElement().tagName).toBe("H2");
+    expect(app.activeElement().textContent).toBe("Connect this device");
+    expect(app.activeElement().getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("does not skip post-render focus handling on cold-start Schedule load", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    // Verify cold-start schedule branch no longer returns early before post-render focus handling
+    expect(js).not.toMatch(/renderScheduleMineView\(coldSchedSubtabs,\s*schedPair\[1\]\);\s*\}\s*if\s*\(seq === renderSeq && !backgroundPending\) activeAbortController = null;\s*return;/);
+
+    const app = createSandbox(js, {
+      fetchImpl: async (url) => {
+        if (url === "/clm-mobile/v1/me") {
+          return makeResponse(200, {
+            mode: "participant",
+            isAdministrator: false,
+            participant: { displayName: "Cold Sched User" },
+          });
+        }
+        if (url === "/clm-mobile/v1/web-push/subscription") {
+          return makeResponse(200, { vapidPublicKey: null, subscribed: false });
+        }
+        if (url === "/clm-mobile/v1/assignments") {
+          return makeResponse(200, {
+            assignments: [{ title: "Cold Part", meetingDate: "2026-12-10" }],
+            specialEvents: [],
+          });
+        }
+        return makeResponse(404, {});
+      },
+    });
+
+    // Immediately switch to Schedule before Home /me resolves (cold-start Schedule with currentMe === null)
+    app.clickTab("schedule");
+    await flushAsync();
+
+    const panel = collectElements(app.el("content")).find(
+      (el) => el.getAttribute("role") === "tabpanel",
+    );
+    expect(panel).toBeDefined();
+    expect(panel!.getAttribute("aria-labelledby")).toBe("schedule-tab-mine");
+    expect(collectTexts(panel!)).toContain("Cold Part");
   });
 });
