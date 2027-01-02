@@ -217,7 +217,9 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         const list = tables[name] ?? [];
         const idx = list.findIndex((r) => r.id === id);
         if (idx < 0) throw new Error(`Missing row ${name}#${id}`);
-        const updated = { ...list[idx], ...patch } as Row;
+        // As in SpacePress: undefined leaves a column untouched, null clears it.
+        const written = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+        const updated = { ...list[idx], ...written } as Row;
         list[idx] = updated;
         return updated;
       },
