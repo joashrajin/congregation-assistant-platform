@@ -128,7 +128,7 @@ function acceptNotes(write: boolean, encrypted: string, plaintext: string): Shep
   return { write, encrypted, plaintext, errorCode: "", errorStatus: 200, errorMessage: "" };
 }
 
-/** What a saved call does with its notes: left out keeps them, empty or null clears them. */
+/** What a saved call does with its notes: left out keeps them, empty text clears them. */
 export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingNotesPlan {
   const sent = input.sent;
   if (typeof sent === "string") {
@@ -144,7 +144,9 @@ export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingN
     }
     return acceptNotes(true, enc.ciphertext, plaintext);
   }
-  if (sent === null) return acceptNotes(true, "", "");
+  if (sent !== undefined) {
+    return refuseNotes(400, "invalid_request", "notes must be a string.");
+  }
   if (input.stored === "") return acceptNotes(false, "", "");
   // The stored notes are about the person visited until now, who may see the call afterwards.
   if (input.previousUid !== "" && input.previousUid !== input.visitedUid) {
