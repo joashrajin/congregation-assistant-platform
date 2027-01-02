@@ -651,6 +651,115 @@ describe("sp/care-actions.ts and workspace care/witnessing/requests pages", () =
     expect(db.system.away_dates.rows).toHaveLength(0);
   });
 
+  it("updates existing notices with decisionNote/audit_events and rejects outdated notice proposals with 409", async () => {
+    const db = makeDb({
+      notices: new MockTable([
+        {
+          id: 10,
+          noticeUid: "notice_live_1",
+          title: "Original notice",
+          body: "Original body",
+          category: "general",
+          audienceType: "all",
+          isPinned: false,
+          isStanding: false,
+          revision: "rev_current_1111",
+        },
+        {
+          id: 11,
+          noticeUid: "notice_off_1",
+          title: "Turned off notice",
+          body: "Inactive",
+          category: "general",
+          audienceType: "all",
+          isPinned: false,
+          isStanding: false,
+          revision: "rev_off_11111111",
+          turnedOffAt: "2027-01-05T00:00:00.000Z",
+        },
+      ]),
+      notice_proposals: new MockTable([
+        {
+          id: 1,
+          proposalUid: "prop_edit_ok",
+          authorParticipantId: 5,
+          authorName: "Proposer One",
+          noticeUid: "notice_live_1",
+          baseRevision: "rev_current_1111",
+          title: "Updated notice",
+          body: "Updated body",
+          category: "schedules",
+          audienceType: "all",
+          isStanding: false,
+          expiryDays: 14,
+          status: "waiting",
+        },
+        {
+          id: 2,
+          proposalUid: "prop_edit_stale",
+          authorParticipantId: 5,
+          authorName: "Proposer One",
+          noticeUid: "notice_live_1",
+          baseRevision: "rev_old_00000000",
+          title: "Stale edit",
+          body: "Stale body",
+          category: "general",
+          audienceType: "all",
+          isStanding: false,
+          expiryDays: 14,
+          status: "waiting",
+        },
+        {
+          id: 3,
+          proposalUid: "prop_edit_inactive",
+          authorParticipantId: 5,
+          authorName: "Proposer One",
+          noticeUid: "notice_off_1",
+          baseRevision: "rev_off_11111111",
+          title: "Inactive edit",
+          body: "Inactive body",
+          category: "general",
+          audienceType: "all",
+          isStanding: false,
+          expiryDays: 14,
+          status: "waiting",
+        },
+      ]),
+    });
+
+    await actions.decideNoticeProposal(
+      { db, user: ADMIN_USER },
+      { proposalUid: "prop_edit_ok", decision: "approve", decisionNote: "Looks good" },
+    );
+    expect(db.system.notices.rows.find((r) => r.id === 10)!.title).toBe("Updated notice");
+    expect(db.system.notice_proposals.rows.find((r) => r.id === 1)!.decisionNote).toBe("Looks good");
+    expect(
+      db.system.audit_events.rows.some((r) => r.action === "requests.notice_proposal_approved"),
+    ).toBe(true);
+
+    await expect(
+      actions.decideNoticeProposal(
+        { db, user: ADMIN_USER },
+        { proposalUid: "prop_edit_inactive", decision: "approve" },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "proposal_outdated",
+      message: "Target notice is no longer active.",
+    });
+
+    await expect(
+      actions.decideNoticeProposal(
+        { db, user: ADMIN_USER },
+        { proposalUid: "prop_edit_stale", decision: "approve" },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "proposal_outdated",
+      message: "Target notice was modified after the proposal was submitted.",
+    });
+  });
+
   it("renders /workspace/care fail-closed banner without leaking ciphertext when keys are unset", async () => {
     setValidKeys();
     const encrypted = encryptProtectedText(
