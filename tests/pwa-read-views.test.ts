@@ -67,6 +67,7 @@ class FakeElement {
   private readonly attrs = new Map<string, string>();
   private readonly listeners = new Map<string, Array<(ev: unknown) => unknown>>();
   private _text = "";
+  private readonly onFocus?: (el: FakeElement) => void;
 
   readonly classList = new FakeClassList(
     () => this.className.split(/\s+/).filter(Boolean),
@@ -75,8 +76,9 @@ class FakeElement {
     },
   );
 
-  constructor(tagName: string) {
+  constructor(tagName: string, onFocus?: (el: FakeElement) => void) {
     this.tagName = tagName.toUpperCase();
+    this.onFocus = onFocus;
   }
 
   get firstChild(): FakeNode | null {
@@ -122,6 +124,23 @@ class FakeElement {
     return child;
   }
 
+  contains(target: FakeNode | null): boolean {
+    let cur: FakeNode | null = target;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  focus(): void {
+    if (this.onFocus) this.onFocus(this);
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
   addEventListener(type: string, fn: (ev: unknown) => unknown): void {
     const list = this.listeners.get(type) ?? [];
     list.push(fn);
@@ -154,14 +173,18 @@ class FakeElement {
     return out;
   }
 
-  dispatchClick(): void {
+  dispatch(type: string): void {
     const ev = { target: this };
     let cur: FakeElement | null = this;
     while (cur) {
-      const fns = cur.listeners.get("click") ?? [];
+      const fns = cur.listeners.get(type) ?? [];
       for (const fn of fns) fn(ev);
       cur = cur.parentNode;
     }
+  }
+
+  dispatchClick(): void {
+    this.dispatch("click");
   }
 }
 
@@ -235,8 +258,12 @@ interface SandboxOptions {
 
 function createSandbox(js: string, options: SandboxOptions) {
   const elements = new Map<string, FakeElement>();
+  let activeElement: FakeElement | null = null;
+  const onFocus = (el: FakeElement) => {
+    activeElement = el;
+  };
   const register = (id: string, tag = "div", className = ""): FakeElement => {
-    const el = new FakeElement(tag);
+    const el = new FakeElement(tag, onFocus);
     el.id = id;
     el.className = className;
     elements.set(id, el);
@@ -247,6 +274,8 @@ function createSandbox(js: string, options: SandboxOptions) {
   register("pair-view", "section", "card");
   register("app-view", "section", "hidden");
   const tabBar = register("tab-bar", "nav", "hidden");
+  register("update-banner", "div", "card hidden");
+  register("load-updates-btn", "button", "secondary");
   register("content", "div", "card");
   register("pair-error", "p", "err hidden");
   register("app-error", "p", "err hidden");
@@ -282,8 +311,11 @@ function createSandbox(js: string, options: SandboxOptions) {
   const fetchCalls: Array<{ url: string; method: string; signal?: AbortSignal }> = [];
 
   const fakeDocument = {
+    get activeElement() {
+      return activeElement;
+    },
     getElementById: (id: string) => elements.get(id) ?? null,
-    createElement: (tag: string) => new FakeElement(tag),
+    createElement: (tag: string) => new FakeElement(tag, onFocus),
     createTextNode: (text: string) => new FakeTextNode(text),
     write: () => {
       throw new Error("document.write is forbidden");
@@ -371,6 +403,7 @@ function createSandbox(js: string, options: SandboxOptions) {
 
   return {
     el: (id: string) => elements.get(id)!,
+    getActiveElement: () => activeElement,
     storage,
     signedCanonicals,
     fetchCalls,
@@ -395,8 +428,11 @@ describe("Companion PWA read-only parity views", () => {
     expect(headers["cache-control"]).toBe("no-store");
 
     const html = String(res.body ?? "");
-    expect(html).toContain('id="status" class="muted" aria-live="polite"');
-    expect(html).toContain('id="content" class="card" aria-live="polite"');
+    expect(html).toContain('id="status" class="muted" aria-live="polite" role="status" aria-atomic="true"');
+    expect(html).toContain('<div id="content" class="card"></div>');
+    expect(html).not.toMatch(/id="content"[^>]*aria-live/i);
+    expect(html).toContain('id="update-banner" class="card hidden"');
+    expect(html).toContain('id="load-updates-btn" class="secondary" type="button">Load updates</button>');
     expect(html).toContain('data-tab="home" class="active" aria-current="page"');
     expect(html).toContain('data-tab="schedule"');
     expect(html).toContain('data-tab="notices"');
@@ -1286,5 +1322,222 @@ describe("Companion PWA read-only parity views", () => {
 
     expect(collectTexts(app.el("content"))).toContain("User Three");
     expect(collectTexts(app.el("content"))).not.toContain("User Two");
+  });
+
+  it("skips DOM rebuilds on unchanged SWR payloads and defers updates with #status announcement when focus is inside #content", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let nowMs = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+
+    let meVersion = 1;
+    let pushSubscribed = false;
+    let hallVersion = 1;
+    let staleHallDeferred: DeferredResponse | null = null;
+    let staleHomeMeDeferred: DeferredResponse | null = null;
+
+    try {
+      const app = createSandbox(js, {
+        fetchImpl: (url) => {
+          if (url === "/clm-mobile/v1/me") {
+            if (meVersion === 2) {
+              return new Promise((resolve, reject) => {
+                staleHomeMeDeferred = { resolve, reject };
+              });
+            }
+            return Promise.resolve(
+              makeResponse(200, {
+                mode: "participant",
+                isAdministrator: false,
+                participant: { displayName: `Member v${meVersion}` },
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/web-push/subscription") {
+            return Promise.resolve(
+              makeResponse(200, { vapidPublicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9", subscribed: pushSubscribed }),
+            );
+          }
+          if (url === "/clm-mobile/v1/hall-duties") {
+            if (hallVersion >= 2) {
+              return new Promise((resolve, reject) => {
+                staleHallDeferred = { resolve, reject };
+              });
+            }
+            return Promise.resolve(
+              makeResponse(200, {
+                thisWeek: "2026-12-07",
+                weeks: [{ weekStart: "Hall v1", cleaning: { label: "G1" }, gardening: { label: "G2" } }],
+              }),
+            );
+          }
+          return Promise.resolve(makeResponse(404, {}));
+        },
+      });
+
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("Member v1");
+
+      // Visit Hall once, then switch to Home
+      app.clickTab("hall");
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("Hall v1");
+
+      app.clickTab("home");
+      await flushAsync();
+
+      // Advance past 30s TTL and return to Hall -> SWR returns identical payload
+      nowMs += 35_000;
+      hallVersion = 2;
+      app.clickTab("hall");
+      const hallHeadingBeforeUnchanged = app.el("content").querySelector("h2");
+      expect(hallHeadingBeforeUnchanged).not.toBeNull();
+      await flushAsync(4);
+      staleHallDeferred!.resolve(
+        makeResponse(200, {
+          thisWeek: "2026-12-07",
+          weeks: [{ weekStart: "Hall v1", cleaning: { label: "G1" }, gardening: { label: "G2" } }],
+        }),
+      );
+      await flushAsync();
+      // Identical payload must NOT rebuild #content or show update banner
+      expect(app.el("content").querySelector("h2")).toBe(hallHeadingBeforeUnchanged);
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(true);
+
+      // Advance past 30s TTL and return to Home -> focus a button inside #content while /me changes
+      app.clickTab("hall");
+      await flushAsync();
+      nowMs += 35_000;
+      meVersion = 2;
+      app.clickTab("home");
+      const talksBtn = collectElements(app.el("content")).find((el) => el.textContent === "Public talks");
+      expect(talksBtn).toBeDefined();
+      talksBtn!.focus();
+      expect(app.getActiveElement()).toBe(talksBtn);
+
+      await flushAsync(4);
+      expect(staleHomeMeDeferred).not.toBeNull();
+      staleHomeMeDeferred!.resolve(
+        makeResponse(200, {
+          mode: "participant",
+          isAdministrator: false,
+          participant: { displayName: "Member v2" },
+        }),
+      );
+      await flushAsync();
+
+      // Focus and DOM inside #content must remain intact, banner shown, #status announces update
+      expect(app.getActiveElement()).toBe(talksBtn);
+      expect(collectTexts(app.el("content"))).toContain("Member v1");
+      expect(collectTexts(app.el("content"))).not.toContain("Member v2");
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(false);
+      expect(app.el("status").textContent).toContain("Updates available");
+
+      // Clicking Load updates applies cached fresh data, hides banner, and focuses #content h2
+      app.el("load-updates-btn").dispatchClick();
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("Member v2");
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(true);
+      const updatedHeading = app.el("content").querySelector("h2");
+      expect(app.getActiveElement()).toBe(updatedHeading);
+      expect(updatedHeading?.getAttribute("tabindex")).toBe("-1");
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("handles Home meCached && !pushCached SWR edge case and clears pending update banner on tab switch or disconnect", async () => {
+    const js = String(asPlain(await getClientJs()).body ?? "");
+    let nowMs = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+
+    let meCallCount = 0;
+    let pushCallCount = 0;
+    let staleMeDeferred: DeferredResponse | null = null;
+
+    try {
+      const app = createSandbox(js, {
+        fetchImpl: (url) => {
+          if (url === "/clm-mobile/v1/me") {
+            meCallCount += 1;
+            if (meCallCount === 2) {
+              return new Promise((resolve, reject) => {
+                staleMeDeferred = { resolve, reject };
+              });
+            }
+            return Promise.resolve(
+              makeResponse(200, {
+                mode: "participant",
+                isAdministrator: false,
+                participant: { displayName: "Cold Home Member" },
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/web-push/subscription") {
+            pushCallCount += 1;
+            if (pushCallCount === 1) {
+              // Fail initial push fetch so /me is cached while /web-push/subscription is NOT cached
+              return Promise.resolve(makeResponse(500, { message: "Temporary push error" }));
+            }
+            return Promise.resolve(
+              makeResponse(200, { vapidPublicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9", subscribed: false }),
+            );
+          }
+          if (url === "/clm-mobile/v1/hall-duties") {
+            return Promise.resolve(
+              makeResponse(200, {
+                thisWeek: "2026-12-07",
+                weeks: [{ weekStart: "Hall v1", cleaning: { label: "G1" }, gardening: { label: "G2" } }],
+              }),
+            );
+          }
+          if (url === "/clm-mobile/v1/disconnect") {
+            return Promise.resolve(makeResponse(200, { ok: true }));
+          }
+          return Promise.resolve(makeResponse(404, {}));
+        },
+      });
+
+      await flushAsync();
+      expect(collectTexts(app.el("content"))).toContain("Cold Home Member");
+
+      // Switch to Hall, advance past 30s TTL, and return to Home (meCached && !pushCached)
+      app.clickTab("hall");
+      await flushAsync();
+      nowMs += 35_000;
+      app.clickTab("home");
+      await flushAsync(4);
+
+      // Push section updates locally via renderPushState; focus Enable notifications inside #content
+      const enableBtn = collectElements(app.el("content")).find((el) => el.textContent === "Enable notifications");
+      expect(enableBtn).toBeDefined();
+      enableBtn!.focus();
+      expect(app.getActiveElement()).toBe(enableBtn);
+
+      // Stale /me resolves with updated display name -> must defer outer renderHomeView
+      expect(staleMeDeferred).not.toBeNull();
+      staleMeDeferred!.resolve(
+        makeResponse(200, {
+          mode: "participant",
+          isAdministrator: false,
+          participant: { displayName: "Updated Home Member" },
+        }),
+      );
+      await flushAsync();
+
+      expect(app.getActiveElement()).toBe(enableBtn);
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(false);
+
+      // Switching tabs must hide the pending update banner
+      app.clickTab("hall");
+      await flushAsync();
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(true);
+
+      // Disconnecting must also clear any pending state cleanly
+      app.el("disconnect-btn").dispatchClick();
+      await flushAsync();
+      expect(app.el("update-banner").classList.contains("hidden")).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
