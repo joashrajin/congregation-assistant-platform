@@ -161,6 +161,20 @@ const CLIENT_JS = `"use strict";
     return null;
   }
 
+  function findSubtabButton(container, key) {
+    if (!container || !key || typeof container.querySelectorAll !== "function") return null;
+    var buttons = container.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i += 1) {
+      if (
+        buttons[i].getAttribute("role") === "tab" &&
+        buttons[i].getAttribute("data-subtab") === key
+      ) {
+        return buttons[i];
+      }
+    }
+    return null;
+  }
+
   function clearChildren(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
   }
@@ -172,13 +186,13 @@ const CLIENT_JS = `"use strict";
     return h;
   }
 
-  function addSubheading(text) {
+  function addSubheading(text, container) {
     var h = document.createElement("h3");
     h.textContent = text;
-    contentEl.appendChild(h);
+    (container || contentEl).appendChild(h);
   }
 
-  function addItem(title, meta, badgeText) {
+  function addItem(title, meta, badgeText, container) {
     var div = document.createElement("div");
     div.className = "item";
     var head = document.createElement("div");
@@ -201,29 +215,80 @@ const CLIENT_JS = `"use strict";
       p.textContent = meta;
       div.appendChild(p);
     }
-    contentEl.appendChild(div);
+    (container || contentEl).appendChild(div);
   }
 
-  function appendSubtabs(items, activeKey, onSelect) {
+  function appendSubtabs(items, activeKey, onSelect, tablistLabel, idPrefix) {
+    var prefix = idPrefix || "subtab";
+    var panelId = prefix + "-panel";
     var bar = document.createElement("div");
     bar.className = "subtabs";
     bar.setAttribute("role", "tablist");
+    bar.setAttribute("aria-label", tablistLabel || "Views");
+    var tabButtons = [];
+    var activeIdx = 0;
+    var activeTabId = "";
     for (var i = 0; i < items.length; i += 1) {
-      (function (entry) {
+      (function (entry, idx) {
         var btn = document.createElement("button");
         btn.type = "button";
         var isActive = entry.key === activeKey;
+        var tabId = prefix + "-tab-" + entry.key;
+        if (isActive) {
+          activeIdx = idx;
+          activeTabId = tabId;
+        }
+        btn.id = tabId;
         btn.className = isActive ? "active" : "";
         btn.setAttribute("role", "tab");
+        btn.setAttribute("data-subtab", entry.key);
         btn.setAttribute("aria-selected", isActive ? "true" : "false");
+        btn.setAttribute("aria-controls", panelId);
+        btn.setAttribute("tabindex", isActive ? "0" : "-1");
         btn.textContent = entry.label;
         btn.addEventListener("click", function () {
           onSelect(entry.key);
         });
+        tabButtons.push(btn);
         bar.appendChild(btn);
-      })(items[i]);
+      })(items[i], i);
+    }
+    bar.addEventListener("keydown", function (ev) {
+      if (!items.length || !ev) return;
+      var key = ev.key;
+      var curIdx = tabButtons.indexOf(ev.target);
+      if (curIdx < 0) curIdx = activeIdx;
+      var nextIdx = -1;
+      if (key === "ArrowRight") {
+        nextIdx = (curIdx + 1) % items.length;
+      } else if (key === "ArrowLeft") {
+        nextIdx = (curIdx - 1 + items.length) % items.length;
+      } else if (key === "Home") {
+        nextIdx = 0;
+      } else if (key === "End") {
+        nextIdx = items.length - 1;
+      } else {
+        return;
+      }
+      if (typeof ev.preventDefault === "function") {
+        ev.preventDefault();
+      }
+      var nextKey = items[nextIdx].key;
+      if (nextKey === activeKey) {
+        focusElement(tabButtons[nextIdx], false);
+        return;
+      }
+      onSelect(nextKey);
+    });
+    var panel = document.createElement("div");
+    panel.id = panelId;
+    panel.setAttribute("role", "tabpanel");
+    if (activeTabId) {
+      panel.setAttribute("aria-labelledby", activeTabId);
     }
     contentEl.appendChild(bar);
+    contentEl.appendChild(panel);
+    return panel;
   }
 
   function friendlyErrorMessage(err) {
@@ -261,7 +326,7 @@ const CLIENT_JS = `"use strict";
     resetLocalSession(msg);
     clearChildren(contentEl);
     showErr(appError, "");
-    updateView();
+    updateView(true);
     showErr(pairError, msg);
   }
 
@@ -832,12 +897,12 @@ const CLIENT_JS = `"use strict";
     var talksBtn = makeButton("Public talks", "secondary");
     talksBtn.addEventListener("click", function () {
       currentLookupView = "talks";
-      renderTab("lookup");
+      renderTab("lookup", { focusHeading: true });
     });
     var terrBtn = makeButton("My territories", "secondary");
     terrBtn.addEventListener("click", function () {
       currentLookupView = "territories";
-      renderTab("lookup");
+      renderTab("lookup", { focusHeading: true });
     });
     quickRow.appendChild(talksBtn);
     quickRow.appendChild(terrBtn);
@@ -849,25 +914,25 @@ const CLIENT_JS = `"use strict";
   function renderScheduleMineView(schedSubtabs, data) {
     clearChildren(contentEl);
     addHeading("Schedule");
-    appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
+    var panel = appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
       currentScheduleView = nextKey;
-      renderTab("schedule");
-    });
+      renderTab("schedule", { focusSubtabKey: nextKey });
+    }, "Schedule views", "schedule");
     var list = data.assignments || [];
-    if (list.length === 0) addItem("No upcoming parts", "Check back after the next schedule update.");
+    if (list.length === 0) addItem("No upcoming parts", "Check back after the next schedule update.", "", panel);
     for (var j = 0; j < list.length; j += 1) {
       var item = list[j];
       var meta = [item.meetingDate || item.date || "", item.roleLabel || ""].filter(Boolean).join(" • ");
       var partBadge = item.cancelled ? "Cancelled" : (item.circuitVisit ? "CO visit" : (item.rescheduled ? "Rescheduled" : ""));
-      addItem(item.title || "Assignment", meta, partBadge);
+      addItem(item.title || "Assignment", meta, partBadge, panel);
     }
     var myEvents = data.specialEvents || [];
     if (myEvents.length > 0) {
-      addSubheading("Upcoming Special Events");
+      addSubheading("Upcoming Special Events", panel);
       for (var e = 0; e < myEvents.length; e += 1) {
         var ev = myEvents[e];
         var evDates = [ev.startDate || "", ev.endDate && ev.endDate !== ev.startDate ? ev.endDate : ""].filter(Boolean).join(" to ");
-        addItem(ev.label || "Special event", evDates, ev.type || "");
+        addItem(ev.label || "Special event", evDates, ev.type || "", panel);
       }
     }
   }
@@ -875,23 +940,23 @@ const CLIENT_JS = `"use strict";
   function renderScheduleCongregationView(schedSubtabs, sched) {
     clearChildren(contentEl);
     addHeading("Congregation Schedule");
-    appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
+    var panel = appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
       currentScheduleView = nextKey;
-      renderTab("schedule");
-    });
+      renderTab("schedule", { focusSubtabKey: nextKey });
+    }, "Schedule views", "schedule");
     var schedWeeks = sched.weeks || [];
-    if (schedWeeks.length === 0) addItem("No upcoming meetings", "Check back after the next schedule update.");
+    if (schedWeeks.length === 0) addItem("No upcoming meetings", "Check back after the next schedule update.", "", panel);
     for (var sw = 0; sw < schedWeeks.length; sw += 1) {
       var wk = schedWeeks[sw];
       var wkBadge = wk.cancelled ? "Cancelled" : (wk.circuitVisit ? "CO visit" : (wk.rescheduled ? "Rescheduled" : ""));
       var wkHeading = (wk.meetingDate || wk.weekDate || "Meeting week");
-      addSubheading(wk.bibleReading ? (wkHeading + " — " + wk.bibleReading) : wkHeading);
+      addSubheading(wk.bibleReading ? (wkHeading + " — " + wk.bibleReading) : wkHeading, panel);
       if (wkBadge) {
-        addItem("Week status", wkBadge, wkBadge);
+        addItem("Week status", wkBadge, wkBadge, panel);
       }
       var parts = wk.parts || [];
       if (parts.length === 0) {
-        addItem("No parts listed", "");
+        addItem("No parts listed", "", "", panel);
       }
       for (var p = 0; p < parts.length; p += 1) {
         var pt = parts[p];
@@ -903,7 +968,7 @@ const CLIENT_JS = `"use strict";
           }
         }
         var ptMeta = [pt.section || "", assignedNames.join(", ")].filter(Boolean).join(" • ");
-        addItem(pt.title || "Part", ptMeta);
+        addItem(pt.title || "Part", ptMeta, "", panel);
       }
     }
   }
@@ -911,23 +976,23 @@ const CLIENT_JS = `"use strict";
   function renderScheduleRequestsView(schedSubtabs, reqs) {
     clearChildren(contentEl);
     addHeading("Pending Requests");
-    appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
+    var panel = appendSubtabs(schedSubtabs, currentScheduleView, function (nextKey) {
       currentScheduleView = nextKey;
-      renderTab("schedule");
-    });
+      renderTab("schedule", { focusSubtabKey: nextKey });
+    }, "Schedule views", "schedule");
     var openReqs = reqs.publisherNotices || [];
     if (openReqs.length === 0) {
-      addItem("No pending requests", "All swap and assignment notices have been handled.");
+      addItem("No pending requests", "All swap and assignment notices have been handled.", "", panel);
     }
     for (var r = 0; r < openReqs.length; r += 1) {
       var nr = openReqs[r];
       var nrTitle = nr.part || nr.target || "Assignment request";
       var nrMeta = [nr.participantName || "", nr.date || "", nr.role || "", nr.reason || ""].filter(Boolean).join(" • ");
-      addItem(nrTitle, nrMeta, nr.kind || "open");
+      addItem(nrTitle, nrMeta, nr.kind || "open", panel);
     }
     var handledCount = reqs.handledNotices ? reqs.handledNotices.length : 0;
     if (handledCount > 0) {
-      addItem("Recently handled", handledCount + " notice" + (handledCount === 1 ? "" : "s") + " resolved.");
+      addItem("Recently handled", handledCount + " notice" + (handledCount === 1 ? "" : "s") + " resolved.", "", panel);
     }
   }
 
@@ -975,13 +1040,13 @@ const CLIENT_JS = `"use strict";
   function renderLookupTalksView(lookupSubtabs, ptData) {
     clearChildren(contentEl);
     addHeading("Public Talks");
-    appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
+    var panel = appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
       currentLookupView = nextKey;
-      renderTab("lookup");
-    });
+      renderTab("lookup", { focusSubtabKey: nextKey });
+    }, "Lookup views", "lookup");
     var talks = ptData.talks || [];
     if (talks.length === 0) {
-      addItem("No public talks scheduled", "");
+      addItem("No public talks scheduled", "", "", panel);
     }
     for (var t = 0; t < talks.length; t += 1) {
       var tk = talks[t];
@@ -993,15 +1058,15 @@ const CLIENT_JS = `"use strict";
         tk.chairmanName ? ("Chair: " + tk.chairmanName) : "",
         tk.watchtowerReaderName ? ("WT reader: " + tk.watchtowerReaderName) : "",
       ].filter(Boolean).join(" • ");
-      addItem(tkTitle, tkMeta, tk.isDraft ? "Draft" : "");
+      addItem(tkTitle, tkMeta, tk.isDraft ? "Draft" : "", panel);
     }
     var awayTalks = ptData.awayTalks || [];
     if (awayTalks.length > 0) {
-      addSubheading("Away Talks");
+      addSubheading("Away Talks", panel);
       for (var at = 0; at < awayTalks.length; at += 1) {
         var awk = awayTalks[at];
         var awkMeta = [awk.date || "", awk.speakerName || "", awk.hostCongregation || ""].filter(Boolean).join(" • ");
-        addItem(awk.title || "Away talk", awkMeta);
+        addItem(awk.title || "Away talk", awkMeta, "", panel);
       }
     }
   }
@@ -1009,13 +1074,13 @@ const CLIENT_JS = `"use strict";
   function renderLookupTerritoriesView(lookupSubtabs, trData) {
     clearChildren(contentEl);
     addHeading("My Territories");
-    appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
+    var panel = appendSubtabs(lookupSubtabs, currentLookupView, function (nextKey) {
       currentLookupView = nextKey;
-      renderTab("lookup");
-    });
+      renderTab("lookup", { focusSubtabKey: nextKey });
+    }, "Lookup views", "lookup");
     var cards = trData.territories || [];
     if (cards.length === 0) {
-      addItem("No assigned territories", "Cards assigned to you will appear here.");
+      addItem("No assigned territories", "Cards assigned to you will appear here.", "", panel);
     }
     for (var cIdx = 0; cIdx < cards.length; cIdx += 1) {
       var card = cards[cIdx];
@@ -1025,15 +1090,15 @@ const CLIENT_JS = `"use strict";
         card.dueDate ? ("Due: " + card.dueDate) : "",
         card.lastWorkedDate ? ("Worked: " + card.lastWorkedDate) : "",
       ].filter(Boolean).join(" • ");
-      addItem(cardTitle, cardMeta, card.category || "");
+      addItem(cardTitle, cardMeta, card.category || "", panel);
     }
     var trReqs = trData.requests || [];
     if (trReqs.length > 0) {
-      addSubheading("Territory Requests");
+      addSubheading("Territory Requests", panel);
       for (var trIdx = 0; trIdx < trReqs.length; trIdx += 1) {
         var trReq = trReqs[trIdx];
         var trMeta = [trReq.note || "", trReq.decidedAt ? ("Decided: " + trReq.decidedAt) : ""].filter(Boolean).join(" • ");
-        addItem(trReq.territoryId || "Territory request", trMeta, trReq.status || "");
+        addItem(trReq.territoryId || "Territory request", trMeta, trReq.status || "", panel);
       }
     }
   }
@@ -1050,7 +1115,7 @@ const CLIENT_JS = `"use strict";
     return schedSubtabs;
   }
 
-  async function loadCachedEndpoint(routePath, signal, controller, seq, forceRefresh, renderFn) {
+  async function loadCachedEndpoint(routePath, signal, controller, seq, forceRefresh, renderFn, focusLoading) {
     var cached = !forceRefresh ? getCacheEntry(routePath) : null;
     if (cached) {
       renderFn(cached.data);
@@ -1058,7 +1123,16 @@ const CLIENT_JS = `"use strict";
         rememberGet(routePath, signedFetch("GET", routePath, undefined, signal))
           .then(function (freshData) {
             if (seq !== renderSeq) return;
+            var activeSubtabKey =
+              document.activeElement &&
+              typeof document.activeElement.getAttribute === "function" &&
+              document.activeElement.getAttribute("role") === "tab"
+                ? document.activeElement.getAttribute("data-subtab")
+                : null;
             renderFn(freshData);
+            if (activeSubtabKey) {
+              focusElement(findSubtabButton(contentEl, activeSubtabKey), false);
+            }
           })
           .catch(function (err) {
             if (seq !== renderSeq || (err && err.name === "AbortError")) return;
@@ -1076,7 +1150,10 @@ const CLIENT_JS = `"use strict";
       return false;
     }
     clearChildren(contentEl);
-    addHeading("Loading...");
+    var loadingHeading = addHeading("Loading...");
+    if (focusLoading) {
+      focusElement(loadingHeading, true);
+    }
     var data = await rememberGet(routePath, signedFetch("GET", routePath, undefined, signal));
     if (seq !== renderSeq) return false;
     renderFn(data);
@@ -1107,6 +1184,7 @@ const CLIENT_JS = `"use strict";
       }
     }
     showErr(appError, "");
+    var shouldFocusOnLoad = Boolean(opts && (opts.focusHeading || opts.focusSubtabKey));
     var backgroundPending = false;
     try {
       if (tab === "home") {
@@ -1203,7 +1281,10 @@ const CLIENT_JS = `"use strict";
           }
         } else {
           clearChildren(contentEl);
-          addHeading("Loading...");
+          var homeLoading = addHeading("Loading...");
+          if (shouldFocusOnLoad) {
+            focusElement(homeLoading, true);
+          }
           var mePromise = rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal));
           var pushPromise = rememberGet(
             "/clm-mobile/v1/web-push/subscription",
@@ -1227,16 +1308,23 @@ const CLIENT_JS = `"use strict";
           renderHomeView(currentMe, homePushOpts);
         }
       } else if (tab === "schedule") {
+        var coldScheduleRendered = false;
         if (!currentMe) {
           if (currentScheduleView === "requests") {
             clearChildren(contentEl);
-            addHeading("Loading...");
+            var reqLoading = addHeading("Loading...");
+            if (shouldFocusOnLoad) {
+              focusElement(reqLoading, true);
+            }
             var reqMe = await rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal));
             if (seq !== renderSeq) return;
             currentMe = reqMe;
           } else {
             clearChildren(contentEl);
-            addHeading("Loading...");
+            var coldSchedLoading = addHeading("Loading...");
+            if (shouldFocusOnLoad) {
+              focusElement(coldSchedLoading, true);
+            }
             var coldSchedRoute = currentScheduleView === "congregation"
               ? "/clm-mobile/v1/schedule"
               : "/clm-mobile/v1/assignments";
@@ -1252,53 +1340,60 @@ const CLIENT_JS = `"use strict";
             } else {
               renderScheduleMineView(coldSchedSubtabs, schedPair[1]);
             }
-            if (seq === renderSeq && !backgroundPending) activeAbortController = null;
-            return;
+            coldScheduleRendered = true;
           }
         }
-        var isAdmin = Boolean(currentMe && currentMe.isAdministrator === true);
-        if (currentScheduleView === "requests" && !isAdmin) {
-          currentScheduleView = "mine";
-        }
-        var schedSubtabs = getScheduleSubtabs(currentMe);
-        if (currentScheduleView === "mine") {
-          backgroundPending = await loadCachedEndpoint(
-            "/clm-mobile/v1/assignments",
-            signal,
-            controller,
-            seq,
-            forceRefresh,
-            function (data) {
-              renderScheduleMineView(schedSubtabs, data);
-            }
-          );
-        } else if (currentScheduleView === "congregation") {
-          backgroundPending = await loadCachedEndpoint(
-            "/clm-mobile/v1/schedule",
-            signal,
-            controller,
-            seq,
-            forceRefresh,
-            function (sched) {
-              renderScheduleCongregationView(schedSubtabs, sched);
-            }
-          );
-        } else if (currentScheduleView === "requests") {
-          backgroundPending = await loadCachedEndpoint(
-            "/clm-mobile/v1/assignment-notices",
-            signal,
-            controller,
-            seq,
-            forceRefresh,
-            function (reqs) {
-              renderScheduleRequestsView(schedSubtabs, reqs);
-            }
-          );
+        if (!coldScheduleRendered) {
+          var isAdmin = Boolean(currentMe && currentMe.isAdministrator === true);
+          if (currentScheduleView === "requests" && !isAdmin) {
+            currentScheduleView = "mine";
+          }
+          var schedSubtabs = getScheduleSubtabs(currentMe);
+          if (currentScheduleView === "mine") {
+            backgroundPending = await loadCachedEndpoint(
+              "/clm-mobile/v1/assignments",
+              signal,
+              controller,
+              seq,
+              forceRefresh,
+              function (data) {
+                renderScheduleMineView(schedSubtabs, data);
+              },
+              shouldFocusOnLoad
+            );
+          } else if (currentScheduleView === "congregation") {
+            backgroundPending = await loadCachedEndpoint(
+              "/clm-mobile/v1/schedule",
+              signal,
+              controller,
+              seq,
+              forceRefresh,
+              function (sched) {
+                renderScheduleCongregationView(schedSubtabs, sched);
+              },
+              shouldFocusOnLoad
+            );
+          } else if (currentScheduleView === "requests") {
+            backgroundPending = await loadCachedEndpoint(
+              "/clm-mobile/v1/assignment-notices",
+              signal,
+              controller,
+              seq,
+              forceRefresh,
+              function (reqs) {
+                renderScheduleRequestsView(schedSubtabs, reqs);
+              },
+              shouldFocusOnLoad
+            );
+          }
         }
       } else if (tab === "notices") {
         if (!currentMe) {
           clearChildren(contentEl);
-          addHeading("Loading...");
+          var noticeLoading = addHeading("Loading...");
+          if (shouldFocusOnLoad) {
+            focusElement(noticeLoading, true);
+          }
           var noticePair = await Promise.all([
             rememberGet("/clm-mobile/v1/me", signedFetch("GET", "/clm-mobile/v1/me", undefined, signal)),
             rememberGet("/clm-mobile/v1/messages?board=1", signedFetch("GET", "/clm-mobile/v1/messages?board=1", undefined, signal)),
@@ -1315,7 +1410,8 @@ const CLIENT_JS = `"use strict";
             forceRefresh,
             function (msgs) {
               renderNoticesView(msgs, opts);
-            }
+            },
+            shouldFocusOnLoad
           );
         }
       } else if (tab === "reports") {
@@ -1325,7 +1421,8 @@ const CLIENT_JS = `"use strict";
           controller,
           seq,
           forceRefresh,
-          renderReportsView
+          renderReportsView,
+          shouldFocusOnLoad
         );
       } else if (tab === "hall") {
         backgroundPending = await loadCachedEndpoint(
@@ -1334,7 +1431,8 @@ const CLIENT_JS = `"use strict";
           controller,
           seq,
           forceRefresh,
-          renderHallView
+          renderHallView,
+          shouldFocusOnLoad
         );
       } else if (tab === "lookup") {
         var lookupSubtabs = [
@@ -1350,7 +1448,8 @@ const CLIENT_JS = `"use strict";
             forceRefresh,
             function (ptData) {
               renderLookupTalksView(lookupSubtabs, ptData);
-            }
+            },
+            shouldFocusOnLoad
           );
         } else {
           backgroundPending = await loadCachedEndpoint(
@@ -1361,11 +1460,19 @@ const CLIENT_JS = `"use strict";
             forceRefresh,
             function (trData) {
               renderLookupTerritoriesView(lookupSubtabs, trData);
-            }
+            },
+            shouldFocusOnLoad
           );
         }
       }
-      if (opts && opts.focusHeading) {
+      if (opts && opts.focusSubtabKey) {
+        var targetSubtab = findSubtabButton(contentEl, opts.focusSubtabKey);
+        if (targetSubtab) {
+          focusElement(targetSubtab, false);
+        } else {
+          focusElement(findFirstHeading(contentEl, "h2"), true);
+        }
+      } else if (opts && opts.focusHeading) {
         focusElement(findFirstHeading(contentEl, "h2"), true);
       }
       if (seq === renderSeq && !backgroundPending) activeAbortController = null;
@@ -1378,7 +1485,7 @@ const CLIENT_JS = `"use strict";
       }
       clearChildren(contentEl);
       var errHeading = addHeading("Could not load");
-      if (opts && opts.focusHeading) {
+      if (opts && (opts.focusHeading || opts.focusSubtabKey)) {
         focusElement(errHeading, true);
       }
       showErr(appError, friendlyErrorMessage(err));
