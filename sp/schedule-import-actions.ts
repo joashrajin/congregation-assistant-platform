@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mutation } from "spacepress";
-import { HttpError } from "spacepress/server";
+import { HttpError, type SystemDb } from "spacepress/server";
 import {
   parseScheduleImportJson,
   type NormalizedImportWeek,
@@ -91,6 +91,45 @@ function indexExistingScheduleIds(
   return { weekIdByUid, partIdByUid };
 }
 
+async function loadExistingScheduleIds(
+  systemDb: SystemDb,
+  weeks: readonly NormalizedImportWeek[],
+): Promise<ExistingScheduleIds> {
+  const weekUids: string[] = [];
+  const partUids: string[] = [];
+  for (let i = 0; i < weeks.length; i += 1) {
+    const week = weeks[i];
+    if (!week) continue;
+    weekUids.push(week.weekUid);
+    for (let j = 0; j < week.parts.length; j += 1) {
+      const part = week.parts[j];
+      if (part) partUids.push(part.partUid);
+    }
+  }
+
+  const weekChunks = chunkList(weekUids);
+  const partChunks = chunkList(partUids);
+  const weekQueries = weekChunks.map((chunk) =>
+    systemDb.meeting_weeks.list({
+      where: { weekUid: { in: chunk } },
+      limit: chunk.length,
+      columns: { id: true, weekUid: true },
+    }),
+  );
+  const partQueries = partChunks.map((chunk) =>
+    systemDb.meeting_parts.list({
+      where: { partUid: { in: chunk } },
+      limit: chunk.length,
+      columns: { id: true, partUid: true },
+    }),
+  );
+  const [weekRowSets, partRowSets] = await Promise.all([
+    Promise.all(weekQueries),
+    Promise.all(partQueries),
+  ]);
+  return indexExistingScheduleIds(weekRowSets, partRowSets);
+}
+
 export interface PreviewScheduleImportInput {
   scheduleJson: string;
 }
@@ -144,39 +183,7 @@ export const previewScheduleImport = mutation(
     if (!user) throw new HttpError(401, "unauthorized", "Sign in as an administrator.");
     const parsed = parseOrThrow(input.scheduleJson);
 
-    const weekUids: string[] = [];
-    const partUids: string[] = [];
-    for (let i = 0; i < parsed.weeks.length; i += 1) {
-      const week = parsed.weeks[i];
-      if (!week) continue;
-      weekUids.push(week.weekUid);
-      for (let j = 0; j < week.parts.length; j += 1) {
-        const part = week.parts[j];
-        if (part) partUids.push(part.partUid);
-      }
-    }
-
-    const weekChunks = chunkList(weekUids);
-    const partChunks = chunkList(partUids);
-    const weekQueries = weekChunks.map((chunk) =>
-      db.system.meeting_weeks.list({
-        where: { weekUid: { in: chunk } },
-        limit: chunk.length,
-        columns: { id: true, weekUid: true },
-      }),
-    );
-    const partQueries = partChunks.map((chunk) =>
-      db.system.meeting_parts.list({
-        where: { partUid: { in: chunk } },
-        limit: chunk.length,
-        columns: { id: true, partUid: true },
-      }),
-    );
-    const [weekRowSets, partRowSets] = await Promise.all([
-      Promise.all(weekQueries),
-      Promise.all(partQueries),
-    ]);
-    const existing = indexExistingScheduleIds(weekRowSets, partRowSets);
+    const existing = await loadExistingScheduleIds(db.system, parsed.weeks);
     const existingWeekIdByUid = existing.weekIdByUid;
     const existingPartIdByUid = existing.partIdByUid;
 
@@ -255,39 +262,7 @@ export const applyScheduleImport = mutation(
     const parsed = parseOrThrow(input.scheduleJson);
     const nowIso = new Date().toISOString();
 
-    const weekUids: string[] = [];
-    const partUids: string[] = [];
-    for (let i = 0; i < parsed.weeks.length; i += 1) {
-      const week = parsed.weeks[i];
-      if (!week) continue;
-      weekUids.push(week.weekUid);
-      for (let j = 0; j < week.parts.length; j += 1) {
-        const part = week.parts[j];
-        if (part) partUids.push(part.partUid);
-      }
-    }
-
-    const weekChunks = chunkList(weekUids);
-    const partChunks = chunkList(partUids);
-    const weekQueries = weekChunks.map((chunk) =>
-      db.system.meeting_weeks.list({
-        where: { weekUid: { in: chunk } },
-        limit: chunk.length,
-        columns: { id: true, weekUid: true },
-      }),
-    );
-    const partQueries = partChunks.map((chunk) =>
-      db.system.meeting_parts.list({
-        where: { partUid: { in: chunk } },
-        limit: chunk.length,
-        columns: { id: true, partUid: true },
-      }),
-    );
-    const [weekRowSets, partRowSets] = await Promise.all([
-      Promise.all(weekQueries),
-      Promise.all(partQueries),
-    ]);
-    const existing = indexExistingScheduleIds(weekRowSets, partRowSets);
+    const existing = await loadExistingScheduleIds(db.system, parsed.weeks);
     const existingWeekIdByUid = existing.weekIdByUid;
     const existingPartIdByUid = existing.partIdByUid;
 
