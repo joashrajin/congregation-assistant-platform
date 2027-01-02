@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ActionButton } from "../sp/components/ActionButton";
 import { parseMobileDateTimeMs } from "../sp/lib/mobile-auth";
 import {
   indexParticipantsById,
@@ -263,6 +264,7 @@ async function loadHallPage(StatusResultCard: StatusResultCardComponent) {
   const factory = new Function(
     "__h",
     "__Fragment",
+    "ActionButton",
     "AppShell",
     "StatusResultCard",
     "WorkspaceSubnav",
@@ -283,6 +285,7 @@ async function loadHallPage(StatusResultCard: StatusResultCardComponent) {
   return factory(
     h,
     FRAGMENT,
+    ActionButton,
     AppShell,
     StatusResultCard,
     WorkspaceSubnav,

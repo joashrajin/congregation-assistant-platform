@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -177,9 +178,11 @@ export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
                     </div>
                     <form action={deleteWitnessingShift}>
                       <input type="hidden" name="shiftUid" value={shift.shiftUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Delete shift
-                      </button>
+                      <ActionButton
+                        label="Delete shift"
+                        srContext={`${shift.locationLabel} ${shift.shiftDate} ${shift.startTime}`}
+                        className="btn btn-secondary"
+                      />
                     </form>
                   </div>
 
@@ -208,9 +211,11 @@ export default async function WorkspaceWitnessingPage({ db, user }: PageProps) {
                                 name="participantUid"
                                 value={participantUid}
                               />
-                              <button type="submit" className="btn btn-secondary">
-                                Cancel booking
-                              </button>
+                              <ActionButton
+                                label="Cancel booking"
+                                srContext={`for ${label} at ${shift.locationLabel} ${shift.shiftDate} ${shift.startTime}`}
+                                className="btn btn-secondary"
+                              />
                             </form>
                           </div>
                         );

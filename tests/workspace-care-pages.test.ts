@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ActionButton } from "../sp/components/ActionButton";
 import {
   SHEPHERDING_NOTE_PURPOSE,
   decryptProtectedText,
@@ -297,6 +298,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
   const factory = new Function(
     "__h",
     "__Fragment",
+    "ActionButton",
     "AppShell",
     "Link",
     "useFormState",
@@ -325,6 +327,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
   return factory(
     h,
     FRAGMENT,
+    ActionButton,
     (props: Record<string, unknown>) => h(FRAGMENT, null, props.children),
     (props: Record<string, unknown>) => h("a", { href: props.href }, props.children),
     (action: unknown) =>

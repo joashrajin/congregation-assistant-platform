@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -146,9 +147,11 @@ export default async function WorkspaceFieldServicePage({ db, user }: PageProps)
                   </div>
                   <form action={deleteWorkspaceFieldServiceArrangement}>
                     <input type="hidden" name="arrangementUid" value={arr.arrangementUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Delete
-                    </button>
+                    <ActionButton
+                      label="Delete"
+                      srContext={`${weekdayLabel(arr.weekday)} ${arr.startTime} ${arr.groupLabel}`}
+                      className="btn btn-secondary"
+                    />
                   </form>
                 </div>
               </div>
@@ -249,9 +252,11 @@ export default async function WorkspaceFieldServicePage({ db, user }: PageProps)
                   </div>
                   <form action={deleteWorkspaceGroupVisit}>
                     <input type="hidden" name="visitUid" value={visit.visitUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Delete
-                    </button>
+                    <ActionButton
+                      label="Delete"
+                      srContext={`${visit.visitDate} ${visit.groupLabel}`}
+                      className="btn btn-secondary"
+                    />
                   </form>
                 </div>
               </div>

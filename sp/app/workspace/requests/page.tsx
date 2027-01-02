@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -93,9 +94,11 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
                   <form action={decideNoticeProposal}>
                     <input type="hidden" name="proposalUid" value={prop.proposalUid} />
                     <input type="hidden" name="decision" value="approve" />
-                    <button type="submit" className="btn">
-                      Approve &amp; publish
-                    </button>
+                    <ActionButton
+                      label="Approve & publish"
+                      srContext={`${prop.title !== "" ? prop.title : prop.category} by ${prop.authorName}`}
+                      className="btn"
+                    />
                   </form>
                   <form
                     action={decideNoticeProposal}
@@ -109,9 +112,11 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
                       maxLength={300}
                       placeholder="Optional decline note"
                     />
-                    <button type="submit" className="btn btn-secondary">
-                      Decline
-                    </button>
+                    <ActionButton
+                      label="Decline"
+                      srContext={`${prop.title !== "" ? prop.title : prop.category} by ${prop.authorName}`}
+                      className="btn btn-secondary"
+                    />
                   </form>
                 </div>
               </div>
@@ -150,9 +155,15 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
                   </div>
                   <form action={markAssignmentNoticeHandled}>
                     <input type="hidden" name="noticeUid" value={notice.noticeUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Mark handled
-                    </button>
+                    <ActionButton
+                      label="Mark handled"
+                      srContext={
+                        notice.date
+                          ? `${notice.participantName} ${notice.date} ${notice.target}`
+                          : `${notice.participantName} ${notice.target}`
+                      }
+                      className="btn btn-secondary"
+                    />
                   </form>
                 </div>
               </div>
@@ -190,9 +201,11 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
                       <td>
                         <form action={removeAwayDate}>
                           <input type="hidden" name="awayKey" value={away.awayKey} />
-                          <button type="submit" className="btn btn-secondary">
-                            Remove
-                          </button>
+                          <ActionButton
+                            label="Remove"
+                            srContext={`${name} ${away.startDate}`}
+                            className="btn btn-secondary"
+                          />
                         </form>
                       </td>
                     </tr>

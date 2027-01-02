@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -205,9 +206,15 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
                     </div>
                     <form action={deleteShepherdingCall}>
                       <input type="hidden" name="callUid" value={call.callUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Delete
-                      </button>
+                      <ActionButton
+                        label="Delete"
+                        srContext={
+                          call.groupLabel
+                            ? `${call.scheduledDate} ${call.groupLabel}`
+                            : call.scheduledDate
+                        }
+                        className="btn btn-secondary"
+                      />
                     </form>
                   </div>
                   {call.skipReason && (
@@ -258,16 +265,20 @@ export default async function WorkspaceCarePage({ db, user }: PageProps) {
                     <form action={resolveEmergencyDeletionRequest}>
                       <input type="hidden" name="requestUid" value={req.requestUid} />
                       <input type="hidden" name="decision" value="approve" />
-                      <button type="submit" className="btn">
-                        Approve &amp; purge
-                      </button>
+                      <ActionButton
+                        label="Approve & purge"
+                        srContext={`request ${req.requestUid} by ${req.requestedByName}`}
+                        className="btn"
+                      />
                     </form>
                     <form action={resolveEmergencyDeletionRequest}>
                       <input type="hidden" name="requestUid" value={req.requestUid} />
                       <input type="hidden" name="decision" value="decline" />
-                      <button type="submit" className="btn btn-secondary">
-                        Decline (keep)
-                      </button>
+                      <ActionButton
+                        label="Decline (keep)"
+                        srContext={`request ${req.requestUid} by ${req.requestedByName}`}
+                        className="btn btn-secondary"
+                      />
                     </form>
                   </div>
                 </div>

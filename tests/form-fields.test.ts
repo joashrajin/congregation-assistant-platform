@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { submitApplication, verifyApplicationEmail } from "../sp/actions";
+import { ActionButton } from "../sp/components/ActionButton";
 import {
   bindFieldA11y,
   fieldAriaInvalid,
@@ -595,6 +596,7 @@ describe("rendered page accessibility attributes", () => {
       "sp/app/workspace/attendance/page.tsx",
       "WorkspaceAttendancePage",
       {
+        ActionButton,
         scopedFieldId,
         WorkspaceSubnav: (props: Record<string, unknown>) =>
           h("nav", { className: "subnav-pills", "data-active": props.active }),
@@ -688,6 +690,7 @@ describe("rendered page accessibility attributes", () => {
       "sp/app/workspace/reports/page.tsx",
       "WorkspaceReportsPage",
       {
+        ActionButton,
         f: { text: () => ({ optional: () => ({}) }) },
         Link: (props: Record<string, unknown>) => h("a", props, props.children),
         scopedFieldId,

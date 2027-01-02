@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
@@ -259,9 +260,11 @@ export default async function WorkspaceReportsPage({
                       defaultValue={rep && rep.remarks ? rep.remarks : ""}
                     />
                   </div>
-                  <button type="submit" className="btn">
-                    Save report
-                  </button>
+                  <ActionButton
+                    label="Save report"
+                    srContext={`for ${p.displayName}`}
+                    className="btn"
+                  />
                 </form>
               );
             })}

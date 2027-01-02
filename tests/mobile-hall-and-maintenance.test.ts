@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformWithOxc } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ActionButton } from "../sp/components/ActionButton";
 import { encryptEnvelope } from "../sp/lib/crypto";
 import { BRIDGE_SECRET_PURPOSE, verifyBridgeSignature } from "../sp/lib/hall-bridge";
 import { setOutboundDnsResolver } from "../sp/lib/outbound-http";
@@ -731,6 +732,7 @@ describe("mobile hall duties & maintenance parity", () => {
     const factory = new Function(
       "__h",
       "__Fragment",
+      "ActionButton",
       "AppShell",
       "Link",
       "useFormState",
@@ -754,6 +756,7 @@ describe("mobile hall duties & maintenance parity", () => {
     const WorkspaceHallPage = factory(
       h,
       FRAGMENT,
+      ActionButton,
       AppShell,
       Link,
       useFormState,

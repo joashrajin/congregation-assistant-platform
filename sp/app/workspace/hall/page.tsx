@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -403,16 +404,20 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                 {peer.role === "host" && (
                   <form action={syncHallBridgeNow} className="form-stack">
                     <input type="hidden" name="hostPeerId" value={peer.peerId} />
-                    <button type="submit" className="button button-secondary button-full">
-                      Sync now
-                    </button>
+                    <ActionButton
+                      label="Sync now"
+                      srContext={peer.displayName}
+                      className="button button-secondary button-full"
+                    />
                   </form>
                 )}
                 <form action={revokeHallBridgePeer}>
                   <input type="hidden" name="peerId" value={peer.peerId} />
-                  <button type="submit" className="button button-danger button-full">
-                    Disconnect
-                  </button>
+                  <ActionButton
+                    label="Disconnect"
+                    srContext={peer.displayName}
+                    className="button button-danger button-full"
+                  />
                 </form>
               </div>
             ))}
@@ -454,9 +459,11 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                       placeholder="Group 1"
                     />
                   </label>
-                  <button type="submit" className="button button-secondary button-full">
-                    Save local group
-                  </button>
+                  <ActionButton
+                    label="Save local group"
+                    srContext={`for ${duty.weekStart} ${duty.duty}`}
+                    className="button button-secondary button-full"
+                  />
                 </form>
               </div>
             ))}
@@ -495,9 +502,11 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                       placeholder="peer-id"
                     />
                   </label>
-                  <button type="submit" className="button button-secondary button-full">
-                    Reassign default holder
-                  </button>
+                  <ActionButton
+                    label="Reassign default holder"
+                    srContext={`for ${card.code} ${card.title}`}
+                    className="button button-secondary button-full"
+                  />
                 </form>
               </div>
             ))}
@@ -538,9 +547,11 @@ export default async function WorkspaceHallPage({ db, user }: PageProps) {
                       placeholder="peer-id"
                     />
                   </label>
-                  <button type="submit" className="button button-secondary button-full">
-                    Reassign occurrence
-                  </button>
+                  <ActionButton
+                    label="Reassign occurrence"
+                    srContext={`for ${item.code} ${item.scheduledMonth}`}
+                    className="button button-secondary button-full"
+                  />
                 </form>
               </div>
             ))}

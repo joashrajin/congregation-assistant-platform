@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../components/ActionButton";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -95,6 +96,7 @@ export default async function WorkspacePioneersPage({ db, user }: PageProps) {
               const name =
                 lookupParticipantDisplayName(participantsById, app.participantId) ??
                 `Participant #${String(app.participantId)}`;
+              const yearMonth = `${String(app.year)}-${String(app.month).padStart(2, "0")}`;
               return (
                 <div key={app.applicationUid} className="card">
                   <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
@@ -102,7 +104,7 @@ export default async function WorkspacePioneersPage({ db, user }: PageProps) {
                       <strong>{name}</strong>{" "}
                       <span className="status-pill">Open</span>
                       <p className="eyebrow-note">
-                        {String(app.year)}-{String(app.month).padStart(2, "0")}
+                        {yearMonth}
                         {app.continuous ? " · Continuous" : " · Single month"}
                       </p>
                     </div>
@@ -110,16 +112,20 @@ export default async function WorkspacePioneersPage({ db, user }: PageProps) {
                       <form action={decideWorkspaceAuxiliaryApplication}>
                         <input type="hidden" name="applicationUid" value={app.applicationUid} />
                         <input type="hidden" name="decision" value="approved" />
-                        <button type="submit" className="btn">
-                          Approve
-                        </button>
+                        <ActionButton
+                          label="Approve"
+                          srContext={`${name} ${yearMonth}`}
+                          className="btn"
+                        />
                       </form>
                       <form action={decideWorkspaceAuxiliaryApplication}>
                         <input type="hidden" name="applicationUid" value={app.applicationUid} />
                         <input type="hidden" name="decision" value="declined" />
-                        <button type="submit" className="btn btn-secondary">
-                          Decline
-                        </button>
+                        <ActionButton
+                          label="Decline"
+                          srContext={`${name} ${yearMonth}`}
+                          className="btn btn-secondary"
+                        />
                       </form>
                     </div>
                   </div>
