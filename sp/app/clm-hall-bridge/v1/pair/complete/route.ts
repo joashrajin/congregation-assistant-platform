@@ -124,6 +124,15 @@ export async function POST(request: RouteRequest, { db }: RouteCtx): Promise<Rou
     if (typeof raw === "object" && raw !== null) {
       const candidate = raw as { status?: unknown; code?: unknown };
       if (candidate.status === 409 && candidate.code === "unique_violation") {
+        if (!existing) {
+          const tokenMatch = await db.system.hall_bridge_peers.list({
+            where: { pairingTokenId: tokenRow.id },
+            limit: 1,
+          });
+          if (!tokenMatch[0]) {
+            return bridgeError(409, "clm_bridge_peer_conflict", "Peer ID is already in use.");
+          }
+        }
         return bridgeError(
           401,
           "clm_bridge_pairing_invalid",

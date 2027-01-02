@@ -120,11 +120,14 @@ function makeAsyncUniqueBridgeDb(initial: {
           }),
       },
       hall_bridge_peers: {
-        list: (opts?: { where?: { peerId?: string }; limit?: number }) =>
+        list: (opts?: { where?: { peerId?: string; pairingTokenId?: number }; limit?: number }) =>
           deferOp(() => {
             let rows = peers;
             if (opts?.where?.peerId !== undefined) {
               rows = rows.filter((p) => p.peerId === opts.where?.peerId);
+            }
+            if (opts?.where?.pairingTokenId !== undefined) {
+              rows = rows.filter((p) => p.pairingTokenId === opts.where?.pairingTokenId);
             }
             const sliced = opts?.limit !== undefined ? rows.slice(0, opts.limit) : rows;
             return sliced.map((p) => ({ ...p }));
@@ -523,5 +526,52 @@ describe("POST /clm-hall-bridge/v1/pair/complete atomic pairing token enforcemen
     expect(mock.peers).toHaveLength(3);
     expect(mock.peers[2]?.pairingTokenId).toBe(99);
     expect(mock.tokens[0]?.consumedAt).not.toBeNull();
+  });
+
+  it("returns 409 clm_bridge_peer_conflict when concurrent requests use different tokens for the same new peer ID", async () => {
+    const rawTokenA = "bridge-pair-race-same-peer-token-aaa-123";
+    const rawTokenB = "bridge-pair-race-same-peer-token-bbb-456";
+    const mock = makeAsyncUniqueBridgeDb({
+      tokens: [makeTokenRow(101, rawTokenA), makeTokenRow(102, rawTokenB)],
+      peers: [],
+    });
+
+    const [resA, resB] = await Promise.all([
+      POST(
+        makePairCompleteRequest({
+          token: rawTokenA,
+          partnerPeerId: "contested-peer-id",
+          partnerName: "Partner A",
+        }),
+        { db: mock.db, user: null } as unknown as RouteCtx,
+      ),
+      POST(
+        makePairCompleteRequest({
+          token: rawTokenB,
+          partnerPeerId: "contested-peer-id",
+          partnerName: "Partner B",
+        }),
+        { db: mock.db, user: null } as unknown as RouteCtx,
+      ),
+    ]);
+
+    const responses = [resA, resB];
+    const successes = responses.filter((r) => r.status === 200);
+    const conflicts = responses.filter((r) => r.status === 409);
+
+    expect(successes).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+
+    const conflictBody = parseResponseBody(conflicts[0]!);
+    expect(conflictBody).toMatchObject({
+      error: "clm_bridge_peer_conflict",
+      message: "Peer ID is already in use.",
+    });
+    expect(conflictBody).not.toHaveProperty("bridgeSecret");
+
+    expect(mock.peers).toHaveLength(1);
+    expect(mock.peers[0]?.peerId).toBe("contested-peer-id");
+    const consumedTokens = mock.tokens.filter((t) => t.consumedAt !== null);
+    expect(consumedTokens).toHaveLength(1);
   });
 });
