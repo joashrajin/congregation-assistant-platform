@@ -16,6 +16,7 @@ import {
   findShepherdingPerson,
   loadShepherdingPeople,
   loadShepherdingView,
+  optionalCallText,
   planShepherdingNotes,
 } from "../../../../lib/mobile-shepherding";
 import { generateUid, isValidRequestId } from "../../../../lib/mobile-requests";
@@ -92,18 +93,10 @@ export async function PUT(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   const statusRaw = typeof body.status === "string" ? body.status.trim() : "planned";
   const status: "planned" | "completed" | "skipped" =
     statusRaw === "completed" ? "completed" : statusRaw === "skipped" ? "skipped" : "planned";
-  const groupLabel =
-    (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "") !== "" ? (typeof body.groupLabel === "string" ? body.groupLabel.trim() : "").slice(0, 60)
-      : undefined;
-  const elderOneName =
-    (typeof body.elderOneName === "string" ? body.elderOneName.trim() : "") !== "" ? (typeof body.elderOneName === "string" ? body.elderOneName.trim() : "").slice(0, 120)
-      : undefined;
-  const elderTwoName =
-    (typeof body.elderTwoName === "string" ? body.elderTwoName.trim() : "") !== "" ? (typeof body.elderTwoName === "string" ? body.elderTwoName.trim() : "").slice(0, 120)
-      : undefined;
-  const skipReason =
-    (typeof body.skipReason === "string" ? body.skipReason.trim() : "") !== "" ? (typeof body.skipReason === "string" ? body.skipReason.trim() : "").slice(0, 240)
-      : undefined;
+  const groupLabel = optionalCallText(body.groupLabel, 60);
+  const elderOneName = optionalCallText(body.elderOneName, 120);
+  const elderTwoName = optionalCallText(body.elderTwoName, 120);
+  const skipReason = optionalCallText(body.skipReason, 240);
   const visitedRaw = body.householdParticipantId;
   if (visitedRaw !== undefined && visitedRaw !== null && typeof visitedRaw !== "string") {
     return mobileError(400, "invalid_request", "householdParticipantId must be a publisher id.");

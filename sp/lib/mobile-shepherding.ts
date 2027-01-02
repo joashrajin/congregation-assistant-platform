@@ -91,6 +91,14 @@ export function findShepherdingPerson(
   return people[String(participantId)] ?? null;
 }
 
+/** A text field of a call, trimmed and cut to `max`; undefined when it is empty or not text. */
+export function optionalCallText(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  if (text === "") return undefined;
+  return text.slice(0, max);
+}
+
 export interface ShepherdingNotesInput {
   callUid: string;
   /** `notes` as the request sent it; undefined when it was left out. */
