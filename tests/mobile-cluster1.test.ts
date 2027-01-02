@@ -37,6 +37,7 @@ import {
   GET as getPublicTalks,
   POST as postPublicTalk,
 } from "../sp/app/clm-mobile/v1/public-talks/route";
+import { GET as getPublicTalkProgramme } from "../sp/app/clm-mobile/v1/public-talk-programme/route";
 import { POST as postHospitality } from "../sp/app/clm-mobile/v1/public-talks/[id]/hospitality/route";
 import {
   GET as getShepherding,
@@ -117,6 +118,7 @@ function createMockDb(seed?: Partial<Record<string, Row[]>>) {
         if ("isNull" in ops && ops.isNull === true) {
           return row[k] === null || row[k] === undefined;
         }
+        if ("in" in ops && Array.isArray(ops.in) && !ops.in.includes(row[k])) return false;
         if ("gte" in ops && !(String(row[k] ?? "") >= String(ops.gte ?? ""))) return false;
         if ("lte" in ops && !(String(row[k] ?? "") <= String(ops.lte ?? ""))) return false;
         return true;
@@ -911,6 +913,120 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(elderQueriedTables).not.toContain("emergency_deletion_requests");
   });
 
+  it("runs all 7 admin overview queries in a single concurrent wave", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    db.tables.assignment_notices.push({ id: 1, status: "open" });
+    db.tables.notice_proposals.push({ id: 2, status: "waiting" });
+    db.tables.auxiliary_pioneer_applications.push({ id: 3, status: "open" });
+    db.tables.territory_requests.push({ id: 4, status: "open" });
+    db.tables.emergency_deletion_requests.push({ id: 5, status: "open" });
+    db.tables.notices.push({ id: 6, turnedOffAt: null });
+    db.tables.special_events.push({
+      id: 7,
+      eventUid: "ev-wave",
+      eventType: "assembly",
+      label: "Wave Test",
+      startDate: "2099-05-01",
+      endDate: "2099-05-02",
+    });
+
+    const overviewTables = new Set([
+      "assignment_notices",
+      "notice_proposals",
+      "auxiliary_pioneer_applications",
+      "territory_requests",
+      "emergency_deletion_requests",
+      "special_events",
+      "notices",
+    ]);
+
+    let releaseFirstWave!: () => void;
+    const firstWaveGate = new Promise<void>((resolve) => {
+      releaseFirstWave = resolve;
+    });
+    let markFirstWaveStarted!: () => void;
+    const firstWaveStarted = new Promise<void>((resolve) => {
+      markFirstWaveStarted = resolve;
+    });
+
+    const startedBeforeRelease: string[] = [];
+    let released = false;
+    let inFlight = 0;
+    let waves = 0;
+
+    const wrappedDb = {
+      ...db,
+      system: new Proxy(db.system, {
+        get(target, prop: string) {
+          const table = target[prop];
+          if (!overviewTables.has(prop)) return table;
+          return {
+            ...table,
+            count: async (opts?: { where?: Record<string, unknown> }) => {
+              if (inFlight === 0) waves += 1;
+              inFlight += 1;
+              if (!released) startedBeforeRelease.push(prop);
+              try {
+                if (prop === "assignment_notices") {
+                  markFirstWaveStarted();
+                  await firstWaveGate;
+                }
+                return await table.count(opts);
+              } finally {
+                inFlight -= 1;
+              }
+            },
+            list: async (opts?: {
+              where?: Record<string, unknown>;
+              orderBy?: Record<string, "asc" | "desc">;
+              limit?: number;
+              columns?: Record<string, boolean>;
+            }) => {
+              if (inFlight === 0) waves += 1;
+              inFlight += 1;
+              if (!released) startedBeforeRelease.push(prop);
+              try {
+                return await table.list(opts);
+              } finally {
+                inFlight -= 1;
+              }
+            },
+          };
+        },
+      }),
+    };
+
+    const resPromise = getAdminOverview(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/overview/admin", ...coord }) as never,
+      { db: wrappedDb } as never,
+    );
+
+    try {
+      await firstWaveStarted;
+      await Promise.resolve();
+      expect(startedBeforeRelease).toContain("emergency_deletion_requests");
+      expect(startedBeforeRelease).toContain("special_events");
+      expect(startedBeforeRelease).toContain("notices");
+      expect(startedBeforeRelease.length).toBe(7);
+    } finally {
+      released = true;
+      releaseFirstWave();
+    }
+
+    const res = await resPromise;
+    expect(res.status).toBe(200);
+    expect(waves).toBe(1);
+    expect(parseBody(res).counts).toEqual({
+      publisherRequests: 1,
+      noticeProposals: 1,
+      auxiliaryPioneerApplications: 1,
+      territoryRequests: 1,
+      emergencyDeletionRequests: 1,
+      activeNotices: 1,
+      upcomingEvents: 1,
+    });
+  });
+
   it("projects only status on shepherding-calls overview and preserves tally fallback", async () => {
     const { db, coord, pub } = setupEnvAndDevices();
     db.tables.shepherding_calls.push(
@@ -1412,6 +1528,480 @@ describe("Cluster 1 mobile parity modules", () => {
     expect(
       db.tables.public_witnessing_bookings.filter((b) => b.shiftUid === "shift-legacy"),
     ).toHaveLength(0);
+  });
+
+  it("orders, filters, and projects public-talks and public-talk-programme beyond 300 historical talks", async () => {
+    const { db, coord, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // Seed 310 historical published talks + 5 recent published talks + 3 recent drafts
+    const startMs = Date.UTC(2020, 0, 5);
+    for (let i = 0; i < 310; i += 1) {
+      const dateStr = new Date(startMs + i * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      db.tables.public_talks.push({
+        id: i + 1,
+        talkUid: `talk-old-${i + 1}`,
+        talkDate: dateStr,
+        outlineNumber: (i % 190) + 1,
+        title: `Old Talk ${i + 1}`,
+        songNumber: 42,
+        speakerName: `Speaker ${i + 1}`,
+        speakerCongregation: "Central",
+        notes: "Unused historical notes",
+        isDraft: false,
+      });
+    }
+    for (let i = 1; i <= 5; i += 1) {
+      db.tables.public_talks.push({
+        id: 1000 + i,
+        talkUid: `talk-recent-pub-${i}`,
+        talkDate: `2027-05-${String(i * 2).padStart(2, "0")}`,
+        outlineNumber: 100 + i,
+        title: `Recent Published ${i}`,
+        songNumber: 10 + i,
+        speakerName: `Recent Speaker ${i}`,
+        speakerCongregation: "Westside",
+        notes: `Note ${i}`,
+        isDraft: false,
+      });
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      db.tables.public_talks.push({
+        id: 2000 + i,
+        talkUid: `talk-recent-draft-${i}`,
+        talkDate: `2027-06-${String(i * 7).padStart(2, "0")}`,
+        outlineNumber: 150 + i,
+        title: `Recent Draft ${i}`,
+        songNumber: 20 + i,
+        speakerName: `Draft Speaker ${i}`,
+        speakerCongregation: "Eastside",
+        notes: `Draft Note ${i}`,
+        isDraft: true,
+      });
+    }
+
+    // Seed 120 historical away talks + 3 recent away talks
+    for (let i = 0; i < 120; i += 1) {
+      const dateStr = new Date(startMs + i * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      db.tables.away_talks.push({
+        id: i + 1,
+        awayTalkUid: `away-old-${i + 1}`,
+        talkDate: dateStr,
+        speakerName: `Away Speaker ${i + 1}`,
+        hostCongregation: "Southside",
+        outlineNumber: 50,
+        title: `Old Away ${i + 1}`,
+        notes: "Old away note",
+      });
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      db.tables.away_talks.push({
+        id: 500 + i,
+        awayTalkUid: `away-recent-${i}`,
+        talkDate: `2027-06-${String(i * 5).padStart(2, "0")}`,
+        speakerName: `Recent Away Speaker ${i}`,
+        hostCongregation: "Northside",
+        outlineNumber: 88,
+        title: `Recent Away ${i}`,
+        notes: `Away Note ${i}`,
+      });
+    }
+
+    // 1. Non-manager GET /public-talks: filtered at DB layer, chronological ascending, includes newest published, zero drafts
+    db.listCalls.length = 0;
+    const pubTalksRes = parseBody(
+      await getPublicTalks(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...pub }) as never,
+        ctx,
+      ),
+    );
+    expect(pubTalksRes.canManage).toBe(false);
+    expect(pubTalksRes.talks).toHaveLength(200);
+    expect(pubTalksRes.talks.every((t: { isDraft: boolean }) => t.isDraft === false)).toBe(true);
+    expect(pubTalksRes.talks[pubTalksRes.talks.length - 1]?.id).toBe("talk-recent-pub-5");
+    expect(pubTalksRes.talks[0]?.date < pubTalksRes.talks[pubTalksRes.talks.length - 1]?.date).toBe(true);
+    expect(pubTalksRes.awayTalks).toHaveLength(100);
+    expect(pubTalksRes.awayTalks[pubTalksRes.awayTalks.length - 1]?.id).toBe("away-recent-3");
+    expect(pubTalksRes.awayTalks[0]?.date < pubTalksRes.awayTalks[pubTalksRes.awayTalks.length - 1]?.date).toBe(true);
+
+    const pubTalksQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(pubTalksQuery?.opts?.where).toEqual({ isDraft: false });
+    expect(pubTalksQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+    expect(pubTalksQuery?.opts?.columns).toBeDefined();
+
+    // 2. Manager GET /public-talks: no isDraft filter, includes recent drafts in ascending order
+    db.listCalls.length = 0;
+    const mgrTalksRes = parseBody(
+      await getPublicTalks(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talks", ...coord }) as never,
+        ctx,
+      ),
+    );
+    expect(mgrTalksRes.canManage).toBe(true);
+    expect(mgrTalksRes.talks).toHaveLength(200);
+    expect(mgrTalksRes.talks[mgrTalksRes.talks.length - 1]?.id).toBe("talk-recent-draft-3");
+    expect(mgrTalksRes.talks.filter((t: { isDraft: boolean }) => t.isDraft).length).toBe(3);
+
+    const mgrTalksQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(mgrTalksQuery?.opts?.where).toBeUndefined();
+    expect(mgrTalksQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+
+    // 3. Non-manager GET /public-talk-programme: filtered at DB layer, chronological ascending, projects only programme columns
+    db.listCalls.length = 0;
+    const pubProgRes = parseBody(
+      await getPublicTalkProgramme(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talk-programme", ...pub }) as never,
+        ctx,
+      ),
+    );
+    expect(pubProgRes.talks).toHaveLength(200);
+    expect(pubProgRes.talks.every((t: { isDraft: boolean }) => t.isDraft === false)).toBe(true);
+    expect(pubProgRes.talks[pubProgRes.talks.length - 1]?.id).toBe("talk-recent-pub-5");
+    expect(pubProgRes.awayTalks).toHaveLength(100);
+    expect(pubProgRes.awayTalks[pubProgRes.awayTalks.length - 1]?.id).toBe("away-recent-3");
+
+    const pubProgTalkQuery = db.listCalls.find((c) => c.table === "public_talks");
+    expect(pubProgTalkQuery?.opts?.where).toEqual({ isDraft: false });
+    expect(pubProgTalkQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+    expect(pubProgTalkQuery?.opts?.columns).toBeDefined();
+    expect(pubProgTalkQuery?.opts?.columns?.notes).toBeUndefined();
+    expect(pubProgTalkQuery?.opts?.columns?.songNumber).toBeUndefined();
+
+    const pubProgAwayQuery = db.listCalls.find((c) => c.table === "away_talks");
+    expect(pubProgAwayQuery?.opts?.orderBy).toEqual({ talkDate: "desc" });
+    expect(pubProgAwayQuery?.opts?.columns?.notes).toBeUndefined();
+
+    // 4. Manager GET /public-talk-programme: includes recent drafts in ascending order
+    const mgrProgRes = parseBody(
+      await getPublicTalkProgramme(
+        signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-talk-programme", ...coord }) as never,
+        ctx,
+      ),
+    );
+    expect(mgrProgRes.talks).toHaveLength(200);
+    expect(mgrProgRes.talks[mgrProgRes.talks.length - 1]?.id).toBe("talk-recent-draft-3");
+  });
+
+  it("scopes GET /clm-mobile/v1/public-witnessing bookings to active shifts past 2,000 historical rows and skips booking query when empty", async () => {
+    const { db, pub } = setupEnvAndDevices();
+    const ctx = { db } as never;
+
+    // 1. No active shifts -> skips public_witnessing_bookings.list completely
+    db.tables.public_witnessing_shifts.push({
+      id: 1,
+      shiftUid: "shift-inactive-only",
+      shiftDate: "2026-01-10",
+      startTime: "09:00",
+      endTime: "11:00",
+      locationLabel: "Old Spot",
+      capacity: 2,
+      bookedJson: "[]",
+      active: false,
+    });
+    const emptyRes = await getWitnessing(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-witnessing", ...pub }) as never,
+      ctx,
+    );
+    expect(emptyRes.status).toBe(200);
+    expect(parseBody(emptyRes)).toEqual({ contractVersion: 1, shifts: [] });
+    expect(
+      db.listCalls.filter((c) => c.table === "public_witnessing_bookings"),
+    ).toHaveLength(0);
+
+    // 2. Seed >2,000 historical bookings on inactive shifts before active shift bookings
+    let bookingId = 10000;
+    for (let s = 0; s < 210; s += 1) {
+      const oldUid = `shift-hist-${s}`;
+      db.tables.public_witnessing_shifts.push({
+        id: 2000 + s,
+        shiftUid: oldUid,
+        shiftDate: "2026-02-01",
+        startTime: "09:00",
+        endTime: "11:00",
+        locationLabel: `Historical ${s}`,
+        capacity: 10,
+        bookedJson: "[]",
+        active: false,
+      });
+      for (let slot = 0; slot < 10; slot += 1) {
+        db.tables.public_witnessing_bookings.push({
+          id: bookingId++,
+          shiftUid: oldUid,
+          slotIndex: slot,
+          participantUid: `part-hist-${slot}`,
+          bookedAt: "2026-02-01T08:00:00.000Z",
+        });
+      }
+    }
+
+    db.tables.public_witnessing_shifts.push({
+      id: 9001,
+      shiftUid: "shift-active-after-2000",
+      shiftDate: "2027-03-01",
+      startTime: "10:00",
+      endTime: "12:00",
+      locationLabel: "Harbour Gate",
+      capacity: 2,
+      bookedJson: "[]",
+      active: true,
+    });
+    db.tables.public_witnessing_bookings.push(
+      {
+        id: bookingId++,
+        shiftUid: "shift-active-after-2000",
+        slotIndex: 0,
+        participantUid: "part-pub",
+        bookedAt: "2027-02-20T10:00:00.000Z",
+      },
+      {
+        id: bookingId++,
+        shiftUid: "shift-active-after-2000",
+        slotIndex: 1,
+        participantUid: "part-coord",
+        bookedAt: "2027-02-20T10:05:00.000Z",
+      },
+    );
+
+    const activeRes = await getWitnessing(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/public-witnessing", ...pub }) as never,
+      ctx,
+    );
+    expect(activeRes.status).toBe(200);
+    expect(parseBody(activeRes)).toEqual({
+      contractVersion: 1,
+      shifts: [
+        {
+          id: "shift-active-after-2000",
+          date: "2027-03-01",
+          startTime: "10:00",
+          endTime: "12:00",
+          locationLabel: "Harbour Gate",
+          capacity: 2,
+          bookedCount: 2,
+          youBooked: true,
+          full: true,
+        },
+      ],
+    });
+
+    const bookingCalls = db.listCalls.filter((c) => c.table === "public_witnessing_bookings");
+    expect(bookingCalls).toHaveLength(1);
+    expect(bookingCalls[0]!.opts?.where).toEqual({
+      shiftUid: { in: ["shift-active-after-2000"] },
+    });
+    expect(bookingCalls[0]!.opts?.columns).toEqual({
+      shiftUid: true,
+      participantUid: true,
+    });
+    expect(bookingCalls[0]!.returnedCount).toBe(2);
+  });
+
+  it("queries notice_proposals with indexed status and author filters and excludes withdrawn rows", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    const tokenKeyBuf = Buffer.from(process.env.CLM_TOKEN_KEY!, "hex");
+    const elderKeys = makeKeypair();
+    const elderToken = randomBytes(24).toString("base64url");
+    db.tables.participants.push({
+      id: 3,
+      participantUid: "part-elder",
+      displayName: "Jordan Elder",
+      roleKind: "elder",
+      active: true,
+      privacyNoticeRevisionAck: 0,
+    });
+    db.tables.mobile_devices.push({
+      id: 12,
+      deviceUid: "dev-elder",
+      participantId: 3,
+      mode: "participant",
+      platform: "android",
+      scopesJson: JSON.stringify(["schedule:read", "assignments:self"]),
+      publicKeySpkiB64: elderKeys.spkiB64,
+      accessTokenHash: hashMobileSecret("mobile.access", elderToken, tokenKeyBuf),
+      accessExpiresAt: "2099-01-01T00:00:00.000Z",
+      refreshExpiresAt: "2099-01-01T00:00:00.000Z",
+      revokedAt: null,
+    });
+    const elder = { deviceId: "dev-elder", token: elderToken, privateKey: elderKeys.privateKey };
+
+    // Seed 205 withdrawn proposals to ensure they never hide waiting or answered rows
+    for (let i = 0; i < 205; i += 1) {
+      db.tables.notice_proposals.push({
+        id: 2000 + i,
+        proposalUid: `prop-withdrawn-${i}`,
+        authorParticipantId: i % 2 === 0 ? 3 : 1,
+        authorName: i % 2 === 0 ? "Jordan Elder" : "Alex Coordinator",
+        title: `Withdrawn ${i}`,
+        body: "Old withdrawn body",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "withdrawn",
+        createdAt: `2026-06-01T00:00:${String(i % 60).padStart(2, "0")}.000Z`,
+        updatedAt: `2026-06-02T00:00:${String(i % 60).padStart(2, "0")}.000Z`,
+      });
+    }
+    db.tables.notice_proposals.push(
+      {
+        id: 1901,
+        proposalUid: "prop-waiting-elder",
+        authorParticipantId: 3,
+        authorName: "Jordan Elder",
+        title: "Elder Waiting",
+        body: "Waiting body 1",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "waiting",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        id: 1902,
+        proposalUid: "prop-waiting-coord",
+        authorParticipantId: 1,
+        authorName: "Alex Coordinator",
+        title: "Coord Waiting",
+        body: "Waiting body 2",
+        category: "schedules",
+        audienceType: "all",
+        isStanding: false,
+        status: "waiting",
+        createdAt: "2026-01-03T00:00:00.000Z",
+        updatedAt: "2026-01-03T00:00:00.000Z",
+      },
+      {
+        id: 1903,
+        proposalUid: "prop-approved-elder",
+        authorParticipantId: 3,
+        authorName: "Jordan Elder",
+        title: "Elder Approved",
+        body: "Approved body",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "approved",
+        decidedByName: "Alex Coordinator",
+        decidedAt: "2026-01-04T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-04T00:00:00.000Z",
+      },
+      {
+        id: 1904,
+        proposalUid: "prop-declined-coord",
+        authorParticipantId: 1,
+        authorName: "Alex Coordinator",
+        title: "Coord Declined",
+        body: "Declined body",
+        decisionNote: "Already announced",
+        category: "general",
+        audienceType: "all",
+        isStanding: false,
+        status: "declined",
+        decidedByName: "Alex Coordinator",
+        decidedAt: "2026-01-05T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      },
+    );
+
+    const ctx = { db } as never;
+
+    // 1. Coordinator (canApprove) runs two indexed queries without author filter
+    db.listCalls.length = 0;
+    const coordRes = await getProposals(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/messages/proposals", ...coord }) as never,
+      ctx,
+    );
+    expect(coordRes.status).toBe(200);
+    const coordBody = parseBody(coordRes);
+    expect(coordBody.waiting.map((w: { id: string }) => w.id)).toEqual([
+      "prop-waiting-elder",
+      "prop-waiting-coord",
+    ]);
+    expect(coordBody.answered.map((a: { id: string }) => a.id)).toEqual([
+      "prop-declined-coord",
+      "prop-approved-elder",
+    ]);
+    expect(coordBody.answered[0].decisionNote).toBe("Already announced");
+    expect(coordBody.answered[0].body).toBe("Declined body");
+    expect("body" in coordBody.answered[1]).toBe(false);
+
+    const coordQueries = db.listCalls.filter((c) => c.table === "notice_proposals");
+    expect(coordQueries).toHaveLength(2);
+    expect(coordQueries[0]?.opts).toEqual({
+      where: { status: "waiting" },
+      orderBy: { createdAt: "asc" },
+      limit: 200,
+    });
+    expect(coordQueries[1]?.opts).toEqual({
+      where: { status: { in: ["approved", "declined"] } },
+      orderBy: { decidedAt: "desc" },
+      limit: 20,
+    });
+
+    // 2. Non-approver elder scopes both indexed queries to authorParticipantId
+    db.listCalls.length = 0;
+    const elderRes = await getProposals(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/messages/proposals", ...elder }) as never,
+      ctx,
+    );
+    expect(elderRes.status).toBe(200);
+    const elderBody = parseBody(elderRes);
+    expect(elderBody.waiting.map((w: { id: string }) => w.id)).toEqual(["prop-waiting-elder"]);
+    expect(elderBody.answered.map((a: { id: string }) => a.id)).toEqual(["prop-approved-elder"]);
+
+    const elderQueries = db.listCalls.filter((c) => c.table === "notice_proposals");
+    expect(elderQueries).toHaveLength(2);
+    expect(elderQueries[0]?.opts).toEqual({
+      where: { status: "waiting", authorParticipantId: 3 },
+      orderBy: { createdAt: "asc" },
+      limit: 50,
+    });
+    expect(elderQueries[1]?.opts).toEqual({
+      where: { status: { in: ["approved", "declined"] }, authorParticipantId: 3 },
+      orderBy: { decidedAt: "desc" },
+      limit: 20,
+    });
+  });
+
+  it("keeps the longest-waiting and the most recently decided proposals in the list", async () => {
+    const { db, coord } = setupEnvAndDevices();
+    const base = {
+      authorParticipantId: 1,
+      authorName: "Alex Coordinator",
+      body: "Body",
+      category: "general",
+      audienceType: "all",
+      isStanding: false,
+    };
+    for (let i = 0; i < 55; i += 1) {
+      const stamp = `2026-02-01T00:00:${String(i).padStart(2, "0")}.000Z`;
+      db.tables.notice_proposals.push({
+        ...base, id: 3000 + i, proposalUid: `prop-wait-${i}`, title: `Waiting ${i}`,
+        status: "waiting", createdAt: stamp, updatedAt: stamp,
+      });
+    }
+    // Updates never write updatedAt, so it stays at the creation time.
+    for (let i = 0; i < 21; i += 1) {
+      const old = i === 0;
+      db.tables.notice_proposals.push({
+        ...base, id: 4000 + i, proposalUid: `prop-done-${i}`, title: `Answered ${i}`,
+        status: "declined",
+        createdAt: old ? "2026-01-01T00:00:00.000Z" : "2026-03-01T00:00:00.000Z",
+        updatedAt: old ? "2026-01-01T00:00:00.000Z" : "2026-03-01T00:00:00.000Z",
+        decidedAt: old ? "2026-04-01T00:00:00.000Z" : "2026-03-02T00:00:00.000Z",
+      });
+    }
+    const res = await getProposals(
+      signRequest({ method: "GET", routePath: "/clm-mobile/v1/messages/proposals", ...coord }) as never,
+      { db } as never,
+    );
+    const body = parseBody(res);
+    expect(body.waiting).toHaveLength(55);
+    expect(body.waiting[0].id).toBe("prop-wait-0");
+    expect(body.answered).toHaveLength(20);
+    expect(body.answered[0].id).toBe("prop-done-0");
   });
 
   it("handles mobile notice proposal updates and 409 conflict responses without audit_events or decisionNote", async () => {

@@ -205,10 +205,14 @@ function createMockDb(data: {
   parts: MockPart[];
   participants: MockParticipant[];
 }) {
+  const weeksListCalls: unknown[] = [];
   const partsListCalls: unknown[] = [];
   const db = {
     meeting_weeks: {
-      list: vi.fn(async () => data.weeks),
+      list: vi.fn(async (opts?: unknown) => {
+        weeksListCalls.push(opts);
+        return data.weeks;
+      }),
     },
     meeting_parts: {
       list: vi.fn(
@@ -230,7 +234,7 @@ function createMockDb(data: {
       list: vi.fn(async () => data.participants.filter((p) => p.active)),
     },
   };
-  return { db, partsListCalls };
+  return { db, weeksListCalls, partsListCalls };
 }
 
 describe("WorkspaceSchedulePage SSR", () => {
@@ -253,11 +257,12 @@ describe("WorkspaceSchedulePage SSR", () => {
     vi.useRealTimers();
   });
 
-  it("exports optional week search query schema", () => {
+  it("exports optional week and part search query schema", () => {
     expect(scheduleSearch).toHaveProperty("week");
+    expect(scheduleSearch).toHaveProperty("part");
   });
 
-  it("defaults to the first week on or after today and queries only its parts", async () => {
+  it("defaults to the first week on or after today, filters archived weeks, and queries only its parts", async () => {
     const weeks: MockWeek[] = [
       { id: 1, weekUid: "w1", weekDate: "JUNE 1", bibleReading: "Genesis 1", meetingDate: "2026-06-03", weekendDate: "2026-06-07" },
       { id: 2, weekUid: "w2", weekDate: "JUNE 15", bibleReading: "Genesis 2", meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
@@ -269,12 +274,15 @@ describe("WorkspaceSchedulePage SSR", () => {
       { id: 30, partUid: "p30", weekId: 3, section: "treasures", partNumber: 1, title: "Future Part", duration: 10, partType: "talk", requiresAssistant: false, assignedParticipantId: null, assistantParticipantId: null },
     ];
     const participants: MockParticipant[] = [{ id: 1, displayName: "Alex Rivera", active: true }];
-    const { db, partsListCalls } = createMockDb({ weeks, parts, participants });
+    const { db, weeksListCalls, partsListCalls } = createMockDb({ weeks, parts, participants });
 
     const html = renderToHtml(
       await WorkspaceSchedulePage({ db, search: {}, params: {}, user: null }),
     );
 
+    expect(weeksListCalls).toEqual([
+      { where: { archived: false }, orderBy: { meetingDate: "asc" }, limit: 30 },
+    ]);
     expect(partsListCalls).toEqual([
       { where: { weekId: 2 }, orderBy: { partNumber: "asc" }, limit: 100 },
     ]);
@@ -368,11 +376,11 @@ describe("WorkspaceSchedulePage SSR", () => {
     expect(partsListCalls).toHaveLength(0);
   });
 
-  it("conditionally renders assistantParticipantId only when required or already assigned", async () => {
+  it("renders the assistantParticipantId select only when the selected part requires or has an assistant", async () => {
     const weeks: MockWeek[] = [
       { id: 1, weekUid: "w1", weekDate: "JUNE 15", bibleReading: null, meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
     ];
-    const parts: MockPart[] = [
+    const soloParts: MockPart[] = [
       {
         id: 101,
         partUid: "p101",
@@ -386,6 +394,9 @@ describe("WorkspaceSchedulePage SSR", () => {
         assignedParticipantId: 1,
         assistantParticipantId: null,
       },
+    ];
+    const pairedParts: MockPart[] = [
+      ...soloParts,
       {
         id: 102,
         partUid: "p102",
@@ -417,19 +428,140 @@ describe("WorkspaceSchedulePage SSR", () => {
       { id: 1, displayName: "Alex Rivera", active: true },
       { id: 2, displayName: "Sam Chen", active: true },
     ];
-    const { db } = createMockDb({ weeks, parts, participants });
 
-    const html = renderToHtml(
-      await WorkspaceSchedulePage({ db, search: { week: "1" }, params: {}, user: null }),
+    const soloMock = createMockDb({ weeks, parts: soloParts, participants });
+    const soloHtml = renderToHtml(
+      await WorkspaceSchedulePage({ db: soloMock.db, search: { week: "1", part: String(soloParts[0]!.id) }, params: {}, user: null }),
     );
+    expect(soloHtml).toContain('action="assignMeetingPart"');
+    expect(soloHtml).not.toContain('name="assistantParticipantId"');
 
-    expect(html).not.toContain('id="asst-101"');
-    expect(html).toContain('id="asst-102"');
-    expect(html).toContain('id="asst-103"');
-    expect(html).toContain("— Assigned");
+    for (const part of pairedParts) {
+      const pairedMock = createMockDb({ weeks, parts: pairedParts, participants });
+      const pairedHtml = renderToHtml(
+        await WorkspaceSchedulePage({
+          db: pairedMock.db,
+          search: { week: "1", part: String(part.id) },
+          params: {},
+          user: null,
+        }),
+      );
+      const takesAssistant = part.requiresAssistant || part.assistantParticipantId !== null;
+      expect((pairedHtml.match(/name="assistantParticipantId"/g) ?? []).length).toBe(
+        takesAssistant ? 1 : 0,
+      );
+      expect(pairedHtml).toContain("— Assigned · Assistant: Sam Chen");
+    }
   });
 
-  it("keeps rendered <option> elements under 2,900 on a 30-week, 210-part, 200-participant dataset", async () => {
+  it("fixes the form to the part in ?part=<id> and shows no form for invalid or cross-week values", async () => {
+    const weeks: MockWeek[] = [
+      { id: 1, weekUid: "w1", weekDate: "JUNE 15", bibleReading: null, meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
+      { id: 2, weekUid: "w2", weekDate: "JUNE 22", bibleReading: null, meetingDate: "2026-06-22", weekendDate: "2026-06-28" },
+    ];
+    const parts: MockPart[] = [
+      {
+        id: 101,
+        partUid: "p101",
+        weekId: 1,
+        section: "living",
+        partNumber: 1,
+        title: "Congregation Bible Study",
+        duration: 30,
+        partType: "bibleStudy",
+        requiresAssistant: true,
+        assignedParticipantId: 1,
+        assistantParticipantId: 2,
+      },
+      {
+        id: 202,
+        partUid: "p202",
+        weekId: 2,
+        section: "treasures",
+        partNumber: 1,
+        title: "Other Week Part",
+        duration: 10,
+        partType: "talk",
+        requiresAssistant: false,
+        assignedParticipantId: 2,
+        assistantParticipantId: null,
+      },
+    ];
+    const participants: MockParticipant[] = [
+      { id: 1, displayName: "Alex Rivera", active: true },
+      { id: 2, displayName: "Sam Chen", active: true },
+    ];
+
+    const validMock = createMockDb({ weeks, parts, participants });
+    const htmlSelected = renderToHtml(
+      await WorkspaceSchedulePage({
+        db: validMock.db,
+        search: { week: "1", part: "101" },
+        params: {},
+        user: null,
+      }),
+    );
+    expect(htmlSelected).toContain('type="hidden" name="partId" value="101"');
+    // The part cannot be changed in the form: the people fields belong to this part only.
+    expect(htmlSelected).not.toMatch(/<select[^>]*name="partId"/);
+    expect(htmlSelected).toContain('id="assign-assignee-1" name="assignedParticipantId" value="1"');
+    expect(htmlSelected).toContain('id="assign-assistant-1" name="assistantParticipantId" value="2"');
+    expect(htmlSelected).toContain('href="/workspace/schedule?week=1&amp;part=101"');
+
+    for (const invalidPart of ["abc", "-5", "0", "999", "202"]) {
+      const mock = createMockDb({ weeks, parts, participants });
+      const htmlFallback = renderToHtml(
+        await WorkspaceSchedulePage({
+          db: mock.db,
+          search: { week: "1", part: invalidPart },
+          params: {},
+          user: null,
+        }),
+      );
+      expect(htmlFallback).not.toContain('action="assignMeetingPart"');
+      expect(htmlFallback).toContain("Choose Edit on a part below to assign it.");
+    }
+  });
+
+  it("shows inline empty-state notes when weekParts or participants is empty", async () => {
+    const weeks: MockWeek[] = [
+      { id: 1, weekUid: "w1", weekDate: "JUNE 15", bibleReading: null, meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
+    ];
+    const parts: MockPart[] = [
+      {
+        id: 101,
+        partUid: "p101",
+        weekId: 1,
+        section: "treasures",
+        partNumber: 1,
+        title: "Chairman",
+        duration: null,
+        partType: "chairman",
+        requiresAssistant: false,
+        assignedParticipantId: null,
+        assistantParticipantId: null,
+      },
+    ];
+    const participants: MockParticipant[] = [{ id: 1, displayName: "Alex Rivera", active: true }];
+
+    const noPartsMock = createMockDb({ weeks, parts: [], participants });
+    const noPartsHtml = renderToHtml(
+      await WorkspaceSchedulePage({ db: noPartsMock.db, search: {}, params: {}, user: null }),
+    );
+    expect(noPartsHtml).toContain("<h4>Assign a part</h4>");
+    expect(noPartsHtml).toContain("No parts in this week yet. Add a custom part below to assign it.");
+    expect(noPartsHtml).not.toContain('action="assignMeetingPart"');
+
+    const noParticipantsMock = createMockDb({ weeks, parts, participants: [] });
+    const noParticipantsHtml = renderToHtml(
+      await WorkspaceSchedulePage({ db: noParticipantsMock.db, search: {}, params: {}, user: null }),
+    );
+    expect(noParticipantsHtml).toContain("<h4>Assign a part</h4>");
+    expect(noParticipantsHtml).toContain("No active participants available to assign parts.");
+    expect(noParticipantsHtml).not.toContain('action="assignMeetingPart"');
+  });
+
+  it("reduces rendered <option> elements from 2,014 to 406 on a 30-week, 7-part/week, 200-participant dataset", async () => {
     const weeks: MockWeek[] = [];
     const parts: MockPart[] = [];
     const participants: MockParticipant[] = [];
@@ -475,22 +607,62 @@ describe("WorkspaceSchedulePage SSR", () => {
 
     const { db, partsListCalls } = createMockDb({ weeks, parts, participants });
     const html = renderToHtml(
-      await WorkspaceSchedulePage({ db, search: {}, params: {}, user: null }),
+      await WorkspaceSchedulePage({ db, search: { week: "1", part: "1" }, params: {}, user: null }),
     );
 
     const optionCount = (html.match(/<option\b/g) ?? []).length;
+    const partSelectCount = (html.match(/name="partId"/g) ?? []).length;
     const assistantSelectCount = (html.match(/name="assistantParticipantId"/g) ?? []).length;
     const assigneeSelectCount = (html.match(/name="assignedParticipantId"/g) ?? []).length;
 
     expect(partsListCalls).toHaveLength(1);
-    expect(assigneeSelectCount).toBe(7);
-    expect(assistantSelectCount).toBe(3);
-    // 7 assignee selects * 201 + 3 assistant selects * 201 + 4 section options = 2,014
-    expect(optionCount).toBe(2014);
-    expect(optionCount).toBeLessThan(2900);
+    expect(partSelectCount).toBe(1);
+    expect(assigneeSelectCount).toBe(1);
+    expect(assistantSelectCount).toBe(1);
+    // 1 assignee select (201) + 1 assistant select (201) + 4 section options = 406
+    expect(optionCount).toBe(406);
   });
 
-  it("renders Add custom part as h4 under the selected week h3 heading with no skipped heading levels", async () => {
+  it("caps rendered <option> elements at 406 at query limits (100 parts, 200 participants)", async () => {
+    const weeks: MockWeek[] = [
+      { id: 1, weekUid: "w1", weekDate: "JUNE 15", bibleReading: "Psalm 1", meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
+    ];
+    const participants: MockParticipant[] = [];
+    for (let i = 1; i <= 200; i += 1) {
+      participants.push({
+        id: i,
+        displayName: `Participant ${String(i).padStart(3, "0")}`,
+        active: true,
+      });
+    }
+    const parts: MockPart[] = [];
+    for (let p = 1; p <= 100; p += 1) {
+      parts.push({
+        id: p,
+        partUid: `part-${p}`,
+        weekId: 1,
+        section: "ministry",
+        partNumber: p,
+        title: `Part ${p}`,
+        duration: 5,
+        partType: "standard",
+        requiresAssistant: true,
+        assignedParticipantId: null,
+        assistantParticipantId: null,
+      });
+    }
+
+    const { db } = createMockDb({ weeks, parts, participants });
+    const html = renderToHtml(
+      await WorkspaceSchedulePage({ db, search: { week: "1", part: "1" }, params: {}, user: null }),
+    );
+
+    const optionCount = (html.match(/<option\b/g) ?? []).length;
+    // 1 assignee select (201) + 1 assistant select (201) + 4 section options = 406
+    expect(optionCount).toBe(406);
+  });
+
+  it("renders Assign a part and Add custom part as h4 under the selected week h3 heading with no skipped heading levels", async () => {
     const weeks: MockWeek[] = [
       { id: 1, weekUid: "w1", weekDate: "JUNE 15", bibleReading: "Genesis 1", meetingDate: "2026-06-15", weekendDate: "2026-06-21" },
     ];
@@ -501,10 +673,11 @@ describe("WorkspaceSchedulePage SSR", () => {
     );
 
     expect(html).toContain("<h3>JUNE 15</h3>");
+    expect(html).toContain("<h4>Assign a part</h4>");
     expect(html).toContain("<h4>Add custom part</h4>");
     expect(html).not.toContain("<h3>Add custom part</h3>");
 
     const headingLevels = Array.from(html.matchAll(/<h([1-6])\b/g)).map((m) => Number(m[1]));
-    expect(headingLevels).toEqual([1, 2, 2, 3, 4]);
+    expect(headingLevels).toEqual([1, 2, 2, 3, 4, 4]);
   });
 });

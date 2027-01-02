@@ -14,6 +14,13 @@ export interface VapidConfig {
   subject: string;
 }
 
+export interface WebPushDeliveryContext {
+  vapid: VapidConfig;
+  payloadJson: string;
+  authHeaderByOrigin: Record<string, string>;
+  signSigningInput: (signingInput: string) => Buffer;
+}
+
 export interface PushSubscriptionTarget {
   endpoint: string;
   p256dh: string;
@@ -26,6 +33,9 @@ export interface PushSendResult {
   gone: boolean;
   error: string | null;
 }
+
+// Pre-encoded base64url({"typ":"JWT","alg":"ES256"})
+const VAPID_JWT_HEADER_B64 = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9";
 
 function base64UrlEncode(buf: Buffer): string {
   return buf.toString("base64url") as string;
@@ -42,6 +52,37 @@ export function readVapidConfig(): VapidConfig | null {
   const rawSubject = (process.env.CLM_VAPID_SUBJECT ?? "").trim();
   const subject = rawSubject !== "" ? rawSubject : "mailto:admin@example.invalid";
   return { publicKeyB64u: pub, privateKeyRawB64u: priv, subject };
+}
+
+/**
+ * Creates a per-fan-out delivery context that caches serialized payload JSON,
+ * lazily imports the VAPID private key once, and reuses signed RFC 8292
+ * Authorization headers per distinct push origin.
+ */
+export function createWebPushDeliveryContext(
+  vapid: VapidConfig,
+  payload: Record<string, unknown>,
+): WebPushDeliveryContext {
+  let signWithCachedKey: ((signingInput: string) => Buffer) | null = null;
+  return {
+    vapid,
+    payloadJson: JSON.stringify(payload) ?? "{}",
+    authHeaderByOrigin: {},
+    signSigningInput: (signingInput: string): Buffer => {
+      if (signWithCachedKey !== null) {
+        return signWithCachedKey(signingInput);
+      }
+      const keyObj = importVapidPrivateKey(vapid);
+      const signFn = (input: string): Buffer => {
+        const signer = createSign("SHA256");
+        signer.update(input);
+        signer.end();
+        return signer.sign({ key: keyObj, dsaEncoding: "ieee-p1363" });
+      };
+      signWithCachedKey = signFn;
+      return signFn(signingInput);
+    },
+  };
 }
 
 /**
@@ -120,6 +161,59 @@ function buildP256Pkcs8FromRaw(rawPrivate: Buffer, rawPublic: Buffer): Buffer {
   return Buffer.concat([header, rawPrivate, pubPrefix, rawPublic]);
 }
 
+function importVapidPrivateKey(vapid: VapidConfig) {
+  const rawPriv = base64UrlDecode(vapid.privateKeyRawB64u);
+  const rawPub = base64UrlDecode(vapid.publicKeyB64u);
+  const pkcs8 =
+    rawPriv.length === 32 && rawPub.length === 65
+      ? buildP256Pkcs8FromRaw(rawPriv, rawPub)
+      : rawPriv;
+  return createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
+}
+
+function buildVapidSigningInput(
+  aud: string,
+  subject: string,
+  nowEpochSec?: number,
+): string {
+  const exp = (nowEpochSec ?? Math.floor(Date.now() / 1000)) + 12 * 3600;
+  const claimsB64 = base64UrlEncode(
+    Buffer.from(JSON.stringify({ aud, exp, sub: subject }) ?? "{}"),
+  );
+  return `${VAPID_JWT_HEADER_B64}.${claimsB64}`;
+}
+
+function getOrBuildVapidAuthHeader(
+  endpoint: string,
+  vapid: VapidConfig,
+  deliveryContext?: WebPushDeliveryContext,
+  nowEpochSec?: number,
+): string {
+  const url = new URL(endpoint);
+  const aud = `${url.protocol}//${url.host}`;
+  if (deliveryContext !== undefined) {
+    const cacheKey = `o:${aud}`;
+    const cached = Object.hasOwn(deliveryContext.authHeaderByOrigin, cacheKey)
+      ? deliveryContext.authHeaderByOrigin[cacheKey]
+      : undefined;
+    if (cached !== undefined) {
+      return cached;
+    }
+    const signingInput = buildVapidSigningInput(aud, vapid.subject, nowEpochSec);
+    const sig = deliveryContext.signSigningInput(signingInput);
+    const header = `vapid t=${signingInput}.${base64UrlEncode(sig)}, k=${vapid.publicKeyB64u}`;
+    deliveryContext.authHeaderByOrigin[cacheKey] = header;
+    return header;
+  }
+  const signingInput = buildVapidSigningInput(aud, vapid.subject, nowEpochSec);
+  const keyObj = importVapidPrivateKey(vapid);
+  const signer = createSign("SHA256");
+  signer.update(signingInput);
+  signer.end();
+  const sig = signer.sign({ key: keyObj, dsaEncoding: "ieee-p1363" });
+  return `vapid t=${signingInput}.${base64UrlEncode(sig)}, k=${vapid.publicKeyB64u}`;
+}
+
 /**
  * Signs an RFC 8292 VAPID ES256 JWT Authorization header for the target push origin.
  */
@@ -128,31 +222,7 @@ export function buildVapidAuthHeader(
   vapid: VapidConfig,
   nowEpochSec?: number,
 ): string {
-  const url = new URL(endpoint);
-  const aud = `${url.protocol}//${url.host}`;
-  const exp = (nowEpochSec ?? Math.floor(Date.now() / 1000)) + 12 * 3600;
-  const headerB64 = base64UrlEncode(
-    Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" }) ?? "{}"),
-  );
-  const claimsB64 = base64UrlEncode(
-    Buffer.from(JSON.stringify({ aud, exp, sub: vapid.subject }) ?? "{}"),
-  );
-  const signingInput = `${headerB64}.${claimsB64}`;
-
-  const rawPriv = base64UrlDecode(vapid.privateKeyRawB64u);
-  const rawPub = base64UrlDecode(vapid.publicKeyB64u);
-  const pkcs8 =
-    rawPriv.length === 32 && rawPub.length === 65
-      ? buildP256Pkcs8FromRaw(rawPriv, rawPub)
-      : rawPriv;
-
-  const keyObj = createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
-  const signer = createSign("SHA256");
-  signer.update(signingInput);
-  signer.end();
-  const sig = signer.sign({ key: keyObj, dsaEncoding: "ieee-p1363" });
-  const jwt = `${signingInput}.${base64UrlEncode(sig)}`;
-  return `vapid t=${jwt}, k=${vapid.publicKeyB64u}`;
+  return getOrBuildVapidAuthHeader(endpoint, vapid, undefined, nowEpochSec);
 }
 
 /**
@@ -163,8 +233,9 @@ export async function sendWebPushNotification(
   target: PushSubscriptionTarget,
   payload: Record<string, unknown>,
   vapidOverride?: VapidConfig,
+  deliveryContext?: WebPushDeliveryContext,
 ): Promise<PushSendResult> {
-  const vapid = vapidOverride ?? readVapidConfig();
+  const vapid = vapidOverride ?? deliveryContext?.vapid ?? readVapidConfig();
   if (!vapid) {
     return { ok: false, status: 503, gone: false, error: "push_not_configured" };
   }
@@ -173,13 +244,21 @@ export async function sendWebPushNotification(
     return { ok: false, status: 400, gone: false, error: "invalid_endpoint" };
   }
 
+  const activeContext =
+    deliveryContext !== undefined &&
+    (vapidOverride === undefined || vapidOverride === deliveryContext.vapid)
+      ? deliveryContext
+      : undefined;
+
   try {
+    const payloadJson =
+      deliveryContext !== undefined ? deliveryContext.payloadJson : (JSON.stringify(payload) ?? "{}");
     const body = await encryptWebPushPayload(
-      JSON.stringify(payload) ?? "{}",
+      payloadJson,
       target.p256dh,
       target.authSecret,
     );
-    const authorization = buildVapidAuthHeader(endpoint, vapid);
+    const authorization = getOrBuildVapidAuthHeader(endpoint, vapid, activeContext);
     const response = await safeOutboundFetch(endpoint, {
       method: "POST",
       headers: {

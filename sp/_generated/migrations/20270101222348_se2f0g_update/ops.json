@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "20270101222348_se2f0g_update",
+  "ops": [
+    {
+      "op": "updateTableMeta",
+      "table": "meeting_weeks",
+      "meta": {
+        "addQueried": [
+          "scheduleMonth"
+        ]
+      }
+    }
+  ]
+}

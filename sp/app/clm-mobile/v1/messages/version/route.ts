@@ -6,6 +6,7 @@ export const access = "anyone";
 
 export async function GET(_request: RouteRequest, { db }: RouteCtx): Promise<RouteResponse> {
   const rows = await db.system.notices.list({
+    where: { turnedOffAt: { isNull: true } },
     orderBy: { createdAt: "desc" },
     limit: 150,
     columns: { noticeUid: true, revision: true, turnedOffAt: true },

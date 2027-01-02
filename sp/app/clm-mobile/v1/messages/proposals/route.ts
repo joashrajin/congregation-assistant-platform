@@ -38,47 +38,76 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
     return mobileError(403, "forbidden", "Notice proposals are not enabled for this account.");
   }
 
-  const allProposals = await db.system.notice_proposals.list({ limit: 200 });
-  const waiting: unknown[] = [];
-  const answered: unknown[] = [];
+  const [waitingRows, answeredRows] = await Promise.all([
+    canApprove
+      ? db.system.notice_proposals.list({
+          // Oldest first. Only each author's own number is limited, so all of them together can
+          // be more than PROPOSAL_LIMIT_WAITING.
+          where: { status: "waiting" },
+          orderBy: { createdAt: "asc" },
+          limit: 200,
+        })
+      : db.system.notice_proposals.list({
+          where: { status: "waiting", authorParticipantId: device.participantRowId },
+          orderBy: { createdAt: "asc" },
+          limit: PROPOSAL_LIMIT_WAITING,
+        }),
+    canApprove
+      ? db.system.notice_proposals.list({
+          where: { status: { in: ["approved", "declined"] } },
+          orderBy: { decidedAt: "desc" },
+          limit: PROPOSAL_ANSWERED_LIMIT,
+        })
+      : db.system.notice_proposals.list({
+          where: {
+            status: { in: ["approved", "declined"] },
+            authorParticipantId: device.participantRowId,
+          },
+          orderBy: { decidedAt: "desc" },
+          limit: PROPOSAL_ANSWERED_LIMIT,
+        }),
+  ]);
 
-  for (let i = 0; i < allProposals.length; i += 1) {
-    const p = allProposals[i];
+  const waiting: unknown[] = [];
+  for (let i = 0; i < waitingRows.length; i += 1) {
+    const p = waitingRows[i];
     if (!p) continue;
-    if (!canApprove && p.authorParticipantId !== device.participantRowId) continue;
-    if (p.status === "waiting") {
-      waiting.push({
-        id: p.proposalUid,
-        authorName: p.authorName,
-        noticeId: p.noticeUid ?? null,
-        baseRevision: p.baseRevision ?? null,
-        revises: p.revisesProposalUid ?? null,
-        title: p.title,
-        body: p.body,
-        category: p.category,
-        audienceType: p.audienceType,
-        audienceGroupLabel: p.audienceGroupLabel ?? null,
-        isStanding: p.isStanding,
-        expiryDays: p.expiryDays ?? null,
-        status: p.status,
-      });
-    } else if ((p.status === "approved" || p.status === "declined") && answered.length < PROPOSAL_ANSWERED_LIMIT) {
-      const answeredItem: Record<string, unknown> = {
-        id: p.proposalUid,
-        authorName: p.authorName,
-        noticeId: p.noticeUid ?? null,
-        revises: p.revisesProposalUid ?? null,
-        title: p.title,
-        status: p.status,
-        decidedByName: p.decidedByName ?? null,
-        decidedAt: p.decidedAt ?? null,
-      };
-      if (p.status === "declined") {
-        answeredItem.body = p.body;
-        answeredItem.decisionNote = p.decisionNote ?? null;
-      }
-      answered.push(answeredItem);
+    waiting.push({
+      id: p.proposalUid,
+      authorName: p.authorName,
+      noticeId: p.noticeUid ?? null,
+      baseRevision: p.baseRevision ?? null,
+      revises: p.revisesProposalUid ?? null,
+      title: p.title,
+      body: p.body,
+      category: p.category,
+      audienceType: p.audienceType,
+      audienceGroupLabel: p.audienceGroupLabel ?? null,
+      isStanding: p.isStanding,
+      expiryDays: p.expiryDays ?? null,
+      status: p.status,
+    });
+  }
+
+  const answered: unknown[] = [];
+  for (let i = 0; i < answeredRows.length && answered.length < PROPOSAL_ANSWERED_LIMIT; i += 1) {
+    const p = answeredRows[i];
+    if (!p) continue;
+    const answeredItem: Record<string, unknown> = {
+      id: p.proposalUid,
+      authorName: p.authorName,
+      noticeId: p.noticeUid ?? null,
+      revises: p.revisesProposalUid ?? null,
+      title: p.title,
+      status: p.status,
+      decidedByName: p.decidedByName ?? null,
+      decidedAt: p.decidedAt ?? null,
+    };
+    if (p.status === "declined") {
+      answeredItem.body = p.body;
+      answeredItem.decisionNote = p.decisionNote ?? null;
     }
+    answered.push(answeredItem);
   }
 
   return mobileJson(200, {

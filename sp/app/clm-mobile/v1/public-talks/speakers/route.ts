@@ -11,8 +11,23 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   });
   if (!auth.ok) return auth.response!;
   const [participants, talks] = await Promise.all([
-    db.system.participants.list({ where: { active: true }, limit: 500 }),
-    db.system.public_talks.list({ limit: 300 }),
+    db.system.participants.list({
+      where: { active: true },
+      limit: 500,
+      columns: {
+        participantUid: true,
+        displayName: true,
+        roleKind: true,
+      },
+    }),
+    db.system.public_talks.list({
+      orderBy: { talkDate: "desc" },
+      limit: 300,
+      columns: {
+        speakerName: true,
+        speakerCongregation: true,
+      },
+    }),
   ]);
 
   const localSpeakers = participants
