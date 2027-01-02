@@ -1,3 +1,4 @@
+import { ActionNotice } from "../../../components/ActionNotice";
 import { AppShell } from "../../../components/AppShell";
 import { StatusResultCard } from "../../../components/StatusResultCard";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -96,19 +97,19 @@ export default async function WorkspaceDevicesPage({ db, user }: PageProps) {
         </StatusResultCard>
       )}
       {pairState.error && (
-        <div className="notice notice-error" role="alert">
-          <p>{pairState.error.message}</p>
-        </div>
+        <ActionNotice variant="error" message={pairState.error.message} />
+      )}
+      {revokeGrantState.result && (
+        <ActionNotice variant="ok" message="Pairing code revoked." />
       )}
       {revokeGrantState.error && (
-        <div className="notice notice-error" role="alert">
-          <p>{revokeGrantState.error.message}</p>
-        </div>
+        <ActionNotice variant="error" message={revokeGrantState.error.message} />
+      )}
+      {revokeDeviceState.result && (
+        <ActionNotice variant="ok" message="Device disconnected." />
       )}
       {revokeDeviceState.error && (
-        <div className="notice notice-error" role="alert">
-          <p>{revokeDeviceState.error.message}</p>
-        </div>
+        <ActionNotice variant="error" message={revokeDeviceState.error.message} />
       )}
 
       <section className="section">

@@ -1,4 +1,5 @@
 import { AppShell } from "../../../../components/AppShell";
+import { StatusResultCard } from "../../../../components/StatusResultCard";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../../components/WorkspaceSubnav";
 import {
@@ -84,11 +85,11 @@ export default function WorkspaceScheduleImportPage({ user }: PageProps) {
       ) : null}
 
       {previewResult ? (
-        <section className="card card-highlight" role="status">
-          <h3>Dry-run preview</h3>
-          <p className="eyebrow-note">
-            No database changes were made. Review the counts below, then apply the import.
-          </p>
+        <StatusResultCard
+          headingId="schedule-import-preview-heading"
+          title="Dry-run preview"
+          statusSummary={`Dry-run preview ready: ${previewResult.weeksToCreate} week(s) to create, ${previewResult.weeksToUpdate} to update; ${previewResult.partsToCreate} part(s) to create, ${previewResult.partsToUpdate} to update. No database changes were made.`}
+        >
           <div className="stat-grid">
             <div className="stat-card">
               <span className="stat-label">Weeks to create</span>
@@ -142,7 +143,7 @@ export default function WorkspaceScheduleImportPage({ user }: PageProps) {
               </tbody>
             </table>
           </div>
-        </section>
+        </StatusResultCard>
       ) : null}
 
       {applyState.error ? (

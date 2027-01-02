@@ -1,3 +1,4 @@
+import { ActionNotice } from "../../../components/ActionNotice";
 import { AppShell } from "../../../components/AppShell";
 import { DataTable } from "../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -36,6 +37,12 @@ export default async function WorkspaceNoticesPage({ db, user }: PageProps) {
   ]);
 
   const activeNotices = notices.filter((n) => !n.turnedOffAt);
+  const errorMessage =
+    noticeState.error?.message ??
+    pinState.error?.message ??
+    offState.error?.message ??
+    eventState.error?.message ??
+    deleteEventState.error?.message;
 
   return (
     <AppShell currentPath="/workspace/notices" user={user}>
@@ -47,27 +54,25 @@ export default async function WorkspaceNoticesPage({ db, user }: PageProps) {
 
       <WorkspaceSubnav active="notices" />
 
-      {(noticeState.error || pinState.error || offState.error || eventState.error || deleteEventState.error) && (
-        <div className="notice notice-error" role="alert">
-          <p>
-            {noticeState.error?.message ??
-              pinState.error?.message ??
-              offState.error?.message ??
-              eventState.error?.message ??
-              deleteEventState.error?.message}
-          </p>
-        </div>
-      )}
+      {errorMessage && <ActionNotice variant="error" message={errorMessage} />}
 
       {noticeState.result && (
-        <div className="notice notice-ok" role="status">
-          <p>Notice published to the board.</p>
-        </div>
+        <ActionNotice variant="ok" message="Notice published to the board." />
+      )}
+      {pinState.result && (
+        <ActionNotice
+          variant="ok"
+          message={pinState.result.isPinned ? "Notice pinned." : "Notice unpinned."}
+        />
+      )}
+      {offState.result && (
+        <ActionNotice variant="ok" message="Notice turned off." />
       )}
       {eventState.result && (
-        <div className="notice notice-ok" role="status">
-          <p>Special event saved.</p>
-        </div>
+        <ActionNotice variant="ok" message="Special event saved." />
+      )}
+      {deleteEventState.result && (
+        <ActionNotice variant="ok" message="Special event deleted." />
       )}
 
       <section className="section">

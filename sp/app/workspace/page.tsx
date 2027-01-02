@@ -1,3 +1,4 @@
+import { ActionNotice } from "../../components/ActionNotice";
 import { AppShell } from "../../components/AppShell";
 import { WorkspaceSubnav } from "../../components/WorkspaceSubnav";
 import { Link, useFormState, type PageProps } from "spacepress/app";
@@ -264,10 +265,14 @@ export default async function WorkspacePage({ db, user }: PageProps) {
 
       <section className="section">
         <h2>People ({participants.length})</h2>
+        {toggleState.result && (
+          <ActionNotice
+            variant="ok"
+            message={toggleState.result.active ? "Person activated." : "Person paused."}
+          />
+        )}
         {toggleState.error && (
-          <div className="notice notice-error" role="alert">
-            <p>{toggleState.error.message}</p>
-          </div>
+          <ActionNotice variant="error" message={toggleState.error.message} />
         )}
         {participants.length === 0 ? (
           <p>No people added yet. Add your first publisher or appointed brother above.</p>

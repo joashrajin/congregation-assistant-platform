@@ -1,3 +1,4 @@
+import { ActionNotice } from "../../../components/ActionNotice";
 import { AppShell } from "../../../components/AppShell";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { f } from "spacepress";
@@ -161,10 +162,11 @@ export default async function WorkspaceSchedulePage({
           <p>{assignState.error.message}</p>
         </div>
       )}
+      {partState.result && (
+        <ActionNotice variant="ok" message="Meeting part added." />
+      )}
       {partState.error && (
-        <div className="notice notice-error" role="alert">
-          <p>{partState.error.message}</p>
-        </div>
+        <ActionNotice variant="error" message={partState.error.message} />
       )}
 
       <section className="section">

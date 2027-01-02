@@ -1,3 +1,4 @@
+import { ActionNotice } from "../../../components/ActionNotice";
 import { AppShell } from "../../../components/AppShell";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -54,21 +55,19 @@ export default async function WorkspaceFieldServicePage({ db, user }: PageProps)
 
       <WorkspaceSubnav active="field-service" />
 
-      {errorMessage && (
-        <div className="notice notice-error" role="alert">
-          <p>{errorMessage}</p>
-        </div>
-      )}
+      {errorMessage && <ActionNotice variant="error" message={errorMessage} />}
 
       {createArrState.result && (
-        <div className="notice notice-ok" role="status">
-          <p>Field service arrangement added.</p>
-        </div>
+        <ActionNotice variant="ok" message="Field service arrangement added." />
+      )}
+      {deleteArrState.result && (
+        <ActionNotice variant="ok" message="Field service arrangement deleted." />
       )}
       {createVisitState.result && (
-        <div className="notice notice-ok" role="status">
-          <p>Group visit saved.</p>
-        </div>
+        <ActionNotice variant="ok" message="Group visit saved." />
+      )}
+      {deleteVisitState.result && (
+        <ActionNotice variant="ok" message="Group visit deleted." />
       )}
 
       <section className="section">

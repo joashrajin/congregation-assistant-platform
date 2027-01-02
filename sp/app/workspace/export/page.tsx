@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { StatusResultCard } from "../../../components/StatusResultCard";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { exportMigrationBundle } from "../../../workspace-actions";
@@ -49,45 +50,39 @@ export default function WorkspaceExportPage({ user }: PageProps) {
       </section>
 
       {exportState.result && (
-        <section className="section">
-          <div className="card">
-            <h2>Backup ready ({exportState.result.exportedAt})</h2>
-            <p>
-              Exported <strong>{exportState.result.counts.participants}</strong> participants,{" "}
-              <strong>{exportState.result.counts.meetingWeeks}</strong> weeks,{" "}
-              <strong>{exportState.result.counts.meetingParts}</strong> parts, and{" "}
-              <strong>{exportState.result.counts.mobileDevices}</strong> active paired devices
-              (skipped {exportState.result.counts.skippedRevokedDevices} revoked).
-            </p>
-            <div className="field">
-              <label htmlFor="exportKeyOut">
-                Transfer key {exportState.result.generatedKey ? "(freshly generated — save separately)" : ""}
-              </label>
-              <input id="exportKeyOut" type="text" readOnly value={exportState.result.transferKey} />
-            </div>
-            <div className="field">
-              <label htmlFor="exportEnvelopeOut">Encrypted clm-migration-v1 JSON envelope</label>
-              <textarea
-                id="exportEnvelopeOut"
-                rows={10}
-                readOnly
-                value={exportState.result.envelopeJson}
-              />
-            </div>
-            {exportState.result.deferredModules.length > 0 && (
-              <div>
-                <h3>Additional module counts recorded in manifest</h3>
-                <ul>
-                  {exportState.result.deferredModules.map((item) => (
-                    <li key={item.module}>
-                      <code>{item.module}</code>: {item.count}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+        <StatusResultCard
+          headingId="export-backup-result-heading"
+          title={`Backup ready (${exportState.result.exportedAt})`}
+          statusSummary={`Backup ready (${exportState.result.exportedAt}). Exported ${exportState.result.counts.participants} participants, ${exportState.result.counts.meetingWeeks} weeks, ${exportState.result.counts.meetingParts} parts, and ${exportState.result.counts.mobileDevices} active paired devices (skipped ${exportState.result.counts.skippedRevokedDevices} revoked).`}
+        >
+          <div className="field">
+            <label htmlFor="exportKeyOut">
+              Transfer key {exportState.result.generatedKey ? "(freshly generated — save separately)" : ""}
+            </label>
+            <input id="exportKeyOut" type="text" readOnly value={exportState.result.transferKey} />
           </div>
-        </section>
+          <div className="field">
+            <label htmlFor="exportEnvelopeOut">Encrypted clm-migration-v1 JSON envelope</label>
+            <textarea
+              id="exportEnvelopeOut"
+              rows={10}
+              readOnly
+              value={exportState.result.envelopeJson}
+            />
+          </div>
+          {exportState.result.deferredModules.length > 0 && (
+            <div>
+              <h3>Additional module counts recorded in manifest</h3>
+              <ul>
+                {exportState.result.deferredModules.map((item) => (
+                  <li key={item.module}>
+                    <code>{item.module}</code>: {item.count}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </StatusResultCard>
       )}
     </AppShell>
   );
