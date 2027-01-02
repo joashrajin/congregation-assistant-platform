@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "id": "20270102153801_hbtkn1_update",
+  "ops": [
+    {
+      "op": "addColumn",
+      "table": "hall_bridge_peers",
+      "column": "pairingTokenId",
+      "def": {
+        "type": "integer",
+        "notNull": false,
+        "primaryKey": false,
+        "autoIncrement": false,
+        "unique": false,
+        "max": null,
+        "enum": null,
+        "default": null,
+        "references": {
+          "table": "hall_bridge_pairing_tokens",
+          "column": "id",
+          "onDelete": "set null",
+          "onUpdate": null,
+          "unsigned": true
+        }
+      }
+    },
+    {
+      "op": "addIndex",
+      "table": "hall_bridge_peers",
+      "index": {
+        "name": "idx_pairingTokenId",
+        "unique": true,
+        "columns": [
+          "pairingTokenId",
+          "_live"
+        ]
+      }
+    },
+    {
+      "op": "addForeignKey",
+      "table": "hall_bridge_peers",
+      "column": "pairingTokenId",
+      "name": "sp_hall_bridge_peers_pairingTokenId_fk"
+    },
+    {
+      "op": "updateTableMeta",
+      "table": "hall_bridge_peers",
+      "meta": {
+        "addIndexes": [
+          {
+            "columns": [
+              "pairingTokenId"
+            ],
+            "unique": true
+          }
+        ]
+      }
+    }
+  ]
+}

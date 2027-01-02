@@ -240,26 +240,6 @@ export const mobile_notifications = table(
 
 // Forward-only shared Kingdom Hall bridge tables (clm-hall-bridge/v1)
 
-export const hall_bridge_peers = table(
-  {
-    peerId: f.text().min(2).max(64).unique(),
-    hallUid: f.text().min(4).max(64),
-    hallName: f.text().min(2).max(120),
-    displayName: f.text().min(2).max(120),
-    role: f.select(["host", "partner"]),
-    platform: f.select(["wordpress", "spacefast"]).default("wordpress"),
-    baseUrl: f.text().max(255).optional(),
-    secretEncrypted: f.text({ multiline: true }).max(600),
-    lastWatermark: f.text().max(40).optional(),
-    lastSyncAt: f.timestamp().optional(),
-    revokedAt: f.timestamp().optional(),
-    createdAt: f.timestamp().defaultNow(),
-  },
-  {
-    access: { read: "admin", create: false, update: false, delete: false },
-  },
-).index(["hallUid"]);
-
 export const hall_bridge_pairing_tokens = table(
   {
     tokenHash: f.text().min(32).max(128).unique(),
@@ -276,6 +256,29 @@ export const hall_bridge_pairing_tokens = table(
     access: { read: "admin", create: false, update: false, delete: false },
   },
 ).index(["expiresAt"]);
+
+export const hall_bridge_peers = table(
+  {
+    peerId: f.text().min(2).max(64).unique(),
+    hallUid: f.text().min(4).max(64),
+    hallName: f.text().min(2).max(120),
+    displayName: f.text().min(2).max(120),
+    role: f.select(["host", "partner"]),
+    platform: f.select(["wordpress", "spacefast"]).default("wordpress"),
+    baseUrl: f.text().max(255).optional(),
+    secretEncrypted: f.text({ multiline: true }).max(600),
+    pairingTokenId: f.ref(hall_bridge_pairing_tokens).optional(),
+    lastWatermark: f.text().max(40).optional(),
+    lastSyncAt: f.timestamp().optional(),
+    revokedAt: f.timestamp().optional(),
+    createdAt: f.timestamp().defaultNow(),
+  },
+  {
+    access: { read: "admin", create: false, update: false, delete: false },
+  },
+)
+  .index(["hallUid"])
+  .index(["pairingTokenId"], { unique: true });
 
 export const hall_bridge_nonces = table(
   {
