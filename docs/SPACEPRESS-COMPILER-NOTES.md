@@ -117,3 +117,12 @@ Explicitly cast encoded buffer outputs so SpacePress narrows them reliably as `s
 const b64 = buf.toString("base64url") as string;
 const hex = buf.toString("hex") as string;
 ```
+
+## 12. Keep `PUT /clm-mobile/v1/shepherding-calls` in its current shape
+
+The hosted compiler crashes at 4096 MB on small, type-correct changes to how this route handles `notes`, and the same source crashes every time. Hosted builds gave these results:
+
+- Crashed: reassigning a `let` with the decrypted notes inside `if (!notesSent && ...)`, typing `notesEncrypted` as `string | null`, and moving the decision into a helper that returns a result object.
+- Built: always calling `decryptProtectedText` (with `""` when there is nothing to keep), then choosing with a ternary in the reply; and leaving `notesEncrypted` as `string | undefined`, with `""` to clear.
+
+Check "Spacefast Builds" after changing it. Vitest and `tsc` do not show this crash.

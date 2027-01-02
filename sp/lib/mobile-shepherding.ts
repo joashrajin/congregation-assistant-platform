@@ -1,9 +1,4 @@
 import type { Db } from "spacepress/server";
-import {
-  SHEPHERDING_NOTE_PURPOSE,
-  decryptProtectedText,
-  encryptProtectedText,
-} from "./mobile-care-and-witnessing";
 import { parseStringListJson } from "./mobile-requests";
 
 export interface ShepherdingReader {
@@ -97,80 +92,4 @@ export function optionalCallText(value: unknown, max: number): string | undefine
   const text = value.trim();
   if (text === "") return undefined;
   return text.slice(0, max);
-}
-
-export interface ShepherdingNotesInput {
-  callUid: string;
-  /** `notes` as the request sent it; undefined when it was left out. */
-  sent: unknown;
-  /** The stored ciphertext, or "" when there is none. */
-  stored: string;
-  previousUid: string;
-  visitedUid: string;
-}
-
-export interface ShepherdingNotesPlan {
-  /** Whether to write `encrypted`; false leaves what is stored. */
-  write: boolean;
-  /** What to store: "" clears the notes. */
-  encrypted: string;
-  plaintext: string;
-  /** "" when the notes can be saved. */
-  errorCode: string;
-  errorStatus: number;
-  errorMessage: string;
-}
-
-function refuseNotes(status: number, code: string, message: string): ShepherdingNotesPlan {
-  return {
-    write: false,
-    encrypted: "",
-    plaintext: "",
-    errorCode: code,
-    errorStatus: status,
-    errorMessage: message,
-  };
-}
-
-function acceptNotes(write: boolean, encrypted: string, plaintext: string): ShepherdingNotesPlan {
-  return { write, encrypted, plaintext, errorCode: "", errorStatus: 200, errorMessage: "" };
-}
-
-/** What a saved call does with its notes: left out keeps them, empty text clears them. */
-export function planShepherdingNotes(input: ShepherdingNotesInput): ShepherdingNotesPlan {
-  const sent = input.sent;
-  if (typeof sent === "string") {
-    const plaintext = sent.trim().slice(0, 2000);
-    if (plaintext === "") return acceptNotes(true, "", "");
-    const enc = encryptProtectedText(SHEPHERDING_NOTE_PURPOSE, input.callUid, plaintext);
-    if (!enc.ok) {
-      return refuseNotes(
-        503,
-        "encryption_unavailable",
-        "Encryption keys must be configured to store shepherding notes.",
-      );
-    }
-    return acceptNotes(true, enc.ciphertext, plaintext);
-  }
-  if (sent !== undefined) {
-    return refuseNotes(400, "invalid_request", "notes must be a string.");
-  }
-  if (input.stored === "") return acceptNotes(false, "", "");
-  // The stored notes are about the person visited until now, who may see the call afterwards.
-  if (input.previousUid !== "" && input.previousUid !== input.visitedUid) {
-    return refuseNotes(
-      409,
-      "shepherding_notes_required",
-      "Send the notes again, or empty notes, when the publisher to visit changes.",
-    );
-  }
-  const stored = decryptProtectedText(SHEPHERDING_NOTE_PURPOSE, input.callUid, input.stored);
-  if (!stored.ok) {
-    return refuseNotes(
-      503,
-      "encryption_unavailable",
-      "Encryption keys must be configured to read shepherding notes.",
-    );
-  }
-  return acceptNotes(false, "", stored.plaintext);
 }
