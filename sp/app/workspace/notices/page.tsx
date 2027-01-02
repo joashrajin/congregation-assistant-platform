@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { DataTable } from "../../../components/DataTable";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { useFormState, type PageProps } from "spacepress/app";
@@ -136,33 +137,38 @@ export default async function WorkspaceNoticesPage({ db, user }: PageProps) {
         ) : (
           <div className="card-stack">
             {activeNotices.map((n) => (
-              <div key={n.noticeUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <div>
-                    <strong>{n.title !== "" ? n.title : n.category}</strong>{" "}
-                    {n.isPinned && <span className="status-pill status-ok">Pinned</span>}{" "}
-                    <span className="status-pill">{n.audienceType}</span>
-                  </div>
-                  <div style={{ display: "flex", gap: "0.5rem" }}>
-                    <form action={toggleWorkspaceNoticePin}>
-                      <input type="hidden" name="noticeUid" value={n.noticeUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        {n.isPinned ? "Unpin" : "Pin"}
-                      </button>
-                    </form>
-                    <form action={turnOffWorkspaceNotice}>
-                      <input type="hidden" name="noticeUid" value={n.noticeUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Turn off
-                      </button>
-                    </form>
-                  </div>
-                </div>
+              <article key={n.noticeUid} className="card">
+                <CardHeader
+                  title={n.title !== "" ? n.title : n.category}
+                  headingLevel={3}
+                  badges={
+                    <>
+                      {n.isPinned && <span className="status-pill status-ok">Pinned</span>}
+                      <span className="status-pill">{n.audienceType}</span>
+                    </>
+                  }
+                  actions={
+                    <>
+                      <form action={toggleWorkspaceNoticePin}>
+                        <input type="hidden" name="noticeUid" value={n.noticeUid} />
+                        <button type="submit" className="btn btn-secondary">
+                          {n.isPinned ? "Unpin" : "Pin"}
+                        </button>
+                      </form>
+                      <form action={turnOffWorkspaceNotice}>
+                        <input type="hidden" name="noticeUid" value={n.noticeUid} />
+                        <button type="submit" className="btn btn-secondary">
+                          Turn off
+                        </button>
+                      </form>
+                    </>
+                  }
+                />
                 <p style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>{n.body}</p>
                 <p className="eyebrow-note">
                   By {n.authorName} · expires {n.isStanding ? "never (standing)" : n.expiresAt.slice(0, 10)}
                 </p>
-              </div>
+              </article>
             ))}
           </div>
         )}

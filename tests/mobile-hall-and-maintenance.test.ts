@@ -732,6 +732,7 @@ describe("mobile hall duties & maintenance parity", () => {
       "__h",
       "__Fragment",
       "AppShell",
+      "CardHeader",
       "Link",
       "useFormState",
       "assignHallDutyLocalGroup",
@@ -747,6 +748,29 @@ describe("mobile hall duties & maintenance parity", () => {
       `${body}\nreturn WorkspaceHallPage;`,
     );
     const AppShell = (props: Record<string, unknown>) => h(FRAGMENT, null, props.children);
+    const CardHeader = (props: Record<string, unknown>) =>
+      h(
+        "div",
+        { className: "card-header" },
+        h(
+          "div",
+          { className: "card-header-main" },
+          h(
+            "div",
+            { className: "card-header-title-row" },
+            h(
+              props.headingLevel === 2 ? "h2" : props.headingLevel === 4 ? "h4" : "h3",
+              null,
+              props.title,
+            ),
+            props.badges ? h("div", { className: "card-header-badges" }, props.badges) : null,
+          ),
+          props.subtitle
+            ? h("p", { className: "eyebrow-note card-header-subtitle" }, props.subtitle)
+            : null,
+        ),
+        props.actions ? h("div", { className: "card-header-actions" }, props.actions) : null,
+      );
     const Link = (props: Record<string, unknown>) => h("a", props, props.children);
     const WorkspaceSubnav = (props: Record<string, unknown>) =>
       h("nav", { className: "subnav-pills", "data-active": props.active });
@@ -755,6 +779,7 @@ describe("mobile hall duties & maintenance parity", () => {
       h,
       FRAGMENT,
       AppShell,
+      CardHeader,
       Link,
       useFormState,
       { __action: "assignHallDutyLocalGroup" },

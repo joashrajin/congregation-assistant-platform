@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -74,34 +75,33 @@ export default async function WorkspaceTerritoriesPage({ db, user }: PageProps) 
         ) : (
           <div className="card-stack">
             {openRequests.map((req) => (
-              <div key={req.requestUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <div>
-                    <strong>{req.participantName}</strong>{" "}
-                    <span className="status-pill">Open</span>
-                    {req.territoryUid && (
-                      <p className="eyebrow-note">Requested card: {req.territoryUid}</p>
-                    )}
-                    {req.note !== "" && <p style={{ marginTop: "0.35rem" }}>{req.note}</p>}
-                  </div>
-                  <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
-                    <form action={decideWorkspaceTerritoryRequest}>
-                      <input type="hidden" name="requestUid" value={req.requestUid} />
-                      <input type="hidden" name="decision" value="approved" />
-                      <button type="submit" className="btn">
-                        Approve
-                      </button>
-                    </form>
-                    <form action={decideWorkspaceTerritoryRequest}>
-                      <input type="hidden" name="requestUid" value={req.requestUid} />
-                      <input type="hidden" name="decision" value="declined" />
-                      <button type="submit" className="btn btn-secondary">
-                        Decline
-                      </button>
-                    </form>
-                  </div>
-                </div>
-              </div>
+              <article key={req.requestUid} className="card">
+                <CardHeader
+                  title={req.participantName}
+                  headingLevel={3}
+                  badges={<span className="status-pill">Open</span>}
+                  subtitle={req.territoryUid ? `Requested card: ${req.territoryUid}` : undefined}
+                  actions={
+                    <>
+                      <form action={decideWorkspaceTerritoryRequest}>
+                        <input type="hidden" name="requestUid" value={req.requestUid} />
+                        <input type="hidden" name="decision" value="approved" />
+                        <button type="submit" className="btn">
+                          Approve
+                        </button>
+                      </form>
+                      <form action={decideWorkspaceTerritoryRequest}>
+                        <input type="hidden" name="requestUid" value={req.requestUid} />
+                        <input type="hidden" name="decision" value="declined" />
+                        <button type="submit" className="btn btn-secondary">
+                          Decline
+                        </button>
+                      </form>
+                    </>
+                  }
+                />
+                {req.note !== "" && <p style={{ marginTop: "0.35rem" }}>{req.note}</p>}
+              </article>
             ))}
           </div>
         )}
@@ -159,36 +159,34 @@ export default async function WorkspaceTerritoriesPage({ db, user }: PageProps) 
         ) : (
           <div className="card-stack">
             {territories.map((t) => (
-              <div key={t.territoryUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <div>
-                    <strong>
-                      {t.code} &mdash; {t.label}
-                    </strong>{" "}
-                    {t.assigneeName ? (
+              <article key={t.territoryUid} className="card">
+                <CardHeader
+                  title={`${t.code} — ${t.label}`}
+                  headingLevel={3}
+                  badges={
+                    t.assigneeName ? (
                       <span className="status-pill">Issued</span>
                     ) : (
                       <span className="status-pill status-ok">Available</span>
-                    )}
-                    <p className="eyebrow-note">
-                      Category: {t.category}
-                      {t.assigneeName ? ` · Holder: ${t.assigneeName}` : ""}
-                      {t.checkedOutDate ? ` · Out: ${t.checkedOutDate}` : ""}
-                      {t.dueDate ? ` · Due: ${t.dueDate}` : ""}
-                      {t.lastWorkedDate ? ` · Last worked: ${t.lastWorkedDate}` : ""}
-                    </p>
-                  </div>
-                  {t.assigneeName ? (
-                    <form action={returnWorkspaceTerritory} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-                      <input type="hidden" name="territoryUid" value={t.territoryUid} />
-                      <input name="workedDate" type="date" aria-label="Worked date" />
-                      <button type="submit" className="btn btn-secondary">
-                        Return
-                      </button>
-                    </form>
-                  ) : null}
-                </div>
-              </div>
+                    )
+                  }
+                  subtitle={`Category: ${t.category}${t.assigneeName ? ` · Holder: ${t.assigneeName}` : ""}${t.checkedOutDate ? ` · Out: ${t.checkedOutDate}` : ""}${t.dueDate ? ` · Due: ${t.dueDate}` : ""}${t.lastWorkedDate ? ` · Last worked: ${t.lastWorkedDate}` : ""}`}
+                  actions={
+                    t.assigneeName ? (
+                      <form
+                        action={returnWorkspaceTerritory}
+                        style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+                      >
+                        <input type="hidden" name="territoryUid" value={t.territoryUid} />
+                        <input name="workedDate" type="date" aria-label="Worked date" />
+                        <button type="submit" className="btn btn-secondary">
+                          Return
+                        </button>
+                      </form>
+                    ) : undefined
+                  }
+                />
+              </article>
             ))}
           </div>
         )}

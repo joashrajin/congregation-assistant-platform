@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -74,12 +75,13 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
         ) : (
           <div className="card-stack">
             {proposals.map((prop) => (
-              <div key={prop.proposalUid} className="card">
-                <div>
-                  <strong>{prop.title !== "" ? prop.title : prop.category}</strong>{" "}
-                  <span className="status-pill">{prop.audienceType}</span>
-                  <p className="eyebrow-note">Proposed by {prop.authorName}</p>
-                </div>
+              <article key={prop.proposalUid} className="card">
+                <CardHeader
+                  title={prop.title !== "" ? prop.title : prop.category}
+                  headingLevel={3}
+                  badges={<span className="status-pill">{prop.audienceType}</span>}
+                  subtitle={`Proposed by ${prop.authorName}`}
+                />
                 <p style={{ marginTop: "0.5rem", whiteSpace: "pre-wrap" }}>{prop.body}</p>
                 <div
                   style={{
@@ -114,7 +116,7 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
                     </button>
                   </form>
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         )}
@@ -127,35 +129,25 @@ export default async function WorkspaceRequestsPage({ db, user }: PageProps) {
         ) : (
           <div className="card-stack">
             {assignmentNotices.map((notice) => (
-              <div key={notice.noticeUid} className="card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: "0.75rem",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div>
-                    <strong>{notice.participantName}</strong>{" "}
-                    <span className="status-pill">{notice.kind}</span>
-                    <p className="eyebrow-note">
-                      {notice.date ? `${notice.date} · ` : ""}
-                      {notice.target}
-                      {notice.part !== "" ? ` · ${notice.part}` : ""}
-                    </p>
-                    {notice.reason !== "" && (
-                      <p style={{ marginTop: "0.35rem" }}>{notice.reason}</p>
-                    )}
-                  </div>
-                  <form action={markAssignmentNoticeHandled}>
-                    <input type="hidden" name="noticeUid" value={notice.noticeUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Mark handled
-                    </button>
-                  </form>
-                </div>
-              </div>
+              <article key={notice.noticeUid} className="card">
+                <CardHeader
+                  title={notice.participantName}
+                  headingLevel={3}
+                  badges={<span className="status-pill">{notice.kind}</span>}
+                  subtitle={`${notice.date ? `${notice.date} · ` : ""}${notice.target}${notice.part !== "" ? ` · ${notice.part}` : ""}`}
+                  actions={
+                    <form action={markAssignmentNoticeHandled}>
+                      <input type="hidden" name="noticeUid" value={notice.noticeUid} />
+                      <button type="submit" className="btn btn-secondary">
+                        Mark handled
+                      </button>
+                    </form>
+                  }
+                />
+                {notice.reason !== "" && (
+                  <p style={{ marginTop: "0.35rem" }}>{notice.reason}</p>
+                )}
+              </article>
             ))}
           </div>
         )}

@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import { scopedFieldId } from "../../../lib/form-fields";
 import { f } from "spacepress";
@@ -147,28 +148,37 @@ export default async function WorkspaceAttendancePage({
         <div className="card-stack" style={{ marginTop: "1rem" }}>
           {slots.map((slot) => {
             const slotScope = `${slot.weekStart}:${slot.kind}`;
+            const hasBadges = Boolean(
+              slot.circuitVisit ||
+                slot.automaticSkip ||
+                slot.manualSkip ||
+                (!slot.skipped && slot.attendance !== null),
+            );
             return (
               <form key={slotScope} className="card" action={saveWorkspaceAttendance}>
                 <input type="hidden" name="weekStart" value={slot.weekStart} />
                 <input type="hidden" name="kind" value={slot.kind} />
                 <input type="hidden" name="meetingDate" value={slot.date} />
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-                  <strong>
-                    {slot.date} · {slot.kind === "midweek" ? "Midweek" : "Weekend"}
-                  </strong>
-                  <div>
-                    {slot.circuitVisit && <span className="status-pill status-ok">CO visit</span>}{" "}
-                    {slot.automaticSkip && (
-                      <span className="status-pill">Auto skip: {slot.automaticReason}</span>
-                    )}
-                    {slot.manualSkip && (
-                      <span className="status-pill">Skipped: {slot.skipReason ?? "manual"}</span>
-                    )}
-                    {!slot.skipped && slot.attendance !== null && (
-                      <span className="status-pill status-ok">Total: {slot.attendance}</span>
-                    )}
-                  </div>
-                </div>
+                <CardHeader
+                  title={`${slot.date} · ${slot.kind === "midweek" ? "Midweek" : "Weekend"}`}
+                  headingLevel={3}
+                  badges={
+                    hasBadges ? (
+                      <>
+                        {slot.circuitVisit && <span className="status-pill status-ok">CO visit</span>}
+                        {slot.automaticSkip && (
+                          <span className="status-pill">Auto skip: {slot.automaticReason}</span>
+                        )}
+                        {slot.manualSkip && (
+                          <span className="status-pill">Skipped: {slot.skipReason ?? "manual"}</span>
+                        )}
+                        {!slot.skipped && slot.attendance !== null && (
+                          <span className="status-pill status-ok">Total: {slot.attendance}</span>
+                        )}
+                      </>
+                    ) : undefined
+                  }
+                />
                 <div className="field-grid">
                   <div className="field">
                     <label htmlFor={scopedFieldId(slotScope, "inPersonAttendance")}>In person</label>

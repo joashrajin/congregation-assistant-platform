@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -96,34 +97,32 @@ export default async function WorkspacePioneersPage({ db, user }: PageProps) {
                 lookupParticipantDisplayName(participantsById, app.participantId) ??
                 `Participant #${String(app.participantId)}`;
               return (
-                <div key={app.applicationUid} className="card">
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                    <div>
-                      <strong>{name}</strong>{" "}
-                      <span className="status-pill">Open</span>
-                      <p className="eyebrow-note">
-                        {String(app.year)}-{String(app.month).padStart(2, "0")}
-                        {app.continuous ? " · Continuous" : " · Single month"}
-                      </p>
-                    </div>
-                    <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
-                      <form action={decideWorkspaceAuxiliaryApplication}>
-                        <input type="hidden" name="applicationUid" value={app.applicationUid} />
-                        <input type="hidden" name="decision" value="approved" />
-                        <button type="submit" className="btn">
-                          Approve
-                        </button>
-                      </form>
-                      <form action={decideWorkspaceAuxiliaryApplication}>
-                        <input type="hidden" name="applicationUid" value={app.applicationUid} />
-                        <input type="hidden" name="decision" value="declined" />
-                        <button type="submit" className="btn btn-secondary">
-                          Decline
-                        </button>
-                      </form>
-                    </div>
-                  </div>
-                </div>
+                <article key={app.applicationUid} className="card">
+                  <CardHeader
+                    title={name}
+                    headingLevel={3}
+                    badges={<span className="status-pill">Open</span>}
+                    subtitle={`${String(app.year)}-${String(app.month).padStart(2, "0")}${app.continuous ? " · Continuous" : " · Single month"}`}
+                    actions={
+                      <>
+                        <form action={decideWorkspaceAuxiliaryApplication}>
+                          <input type="hidden" name="applicationUid" value={app.applicationUid} />
+                          <input type="hidden" name="decision" value="approved" />
+                          <button type="submit" className="btn">
+                            Approve
+                          </button>
+                        </form>
+                        <form action={decideWorkspaceAuxiliaryApplication}>
+                          <input type="hidden" name="applicationUid" value={app.applicationUid} />
+                          <input type="hidden" name="decision" value="declined" />
+                          <button type="submit" className="btn btn-secondary">
+                            Decline
+                          </button>
+                        </form>
+                      </>
+                    }
+                  />
+                </article>
               );
             })}
           </div>
@@ -183,14 +182,16 @@ export default async function WorkspacePioneersPage({ db, user }: PageProps) {
                 ? goalByParticipant[key]
                 : null;
               return (
-                <div key={key} className="card">
-                  <strong>{name}</strong>{" "}
-                  <span className="status-pill status-ok">{statusLabel(profile.status)}</span>
-                  <p className="eyebrow-note">
-                    {hoursLabel}
-                    {goalLabel ? ` · Goal: ${goalLabel}` : ""}
-                  </p>
-                </div>
+                <article key={key} className="card">
+                  <CardHeader
+                    title={name}
+                    headingLevel={3}
+                    badges={
+                      <span className="status-pill status-ok">{statusLabel(profile.status)}</span>
+                    }
+                    subtitle={`${hoursLabel}${goalLabel ? ` · Goal: ${goalLabel}` : ""}`}
+                  />
+                </article>
               );
             })}
           </div>

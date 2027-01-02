@@ -298,6 +298,7 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     "__h",
     "__Fragment",
     "AppShell",
+    "CardHeader",
     "Link",
     "useFormState",
     "WorkspaceSubnav",
@@ -326,6 +327,29 @@ async function loadPageFn(relPath: string): Promise<(props: { db: MockDb }) => P
     h,
     FRAGMENT,
     (props: Record<string, unknown>) => h(FRAGMENT, null, props.children),
+    (props: Record<string, unknown>) =>
+      h(
+        "div",
+        { className: "card-header" },
+        h(
+          "div",
+          { className: "card-header-main" },
+          h(
+            "div",
+            { className: "card-header-title-row" },
+            h(
+              props.headingLevel === 2 ? "h2" : props.headingLevel === 4 ? "h4" : "h3",
+              null,
+              props.title,
+            ),
+            props.badges ? h("div", { className: "card-header-badges" }, props.badges) : null,
+          ),
+          props.subtitle
+            ? h("p", { className: "eyebrow-note card-header-subtitle" }, props.subtitle)
+            : null,
+        ),
+        props.actions ? h("div", { className: "card-header-actions" }, props.actions) : null,
+      ),
     (props: Record<string, unknown>) => h("a", { href: props.href }, props.children),
     (action: unknown) =>
       formStates.get(action) ?? { pending: false, error: null, result: null, values: {} },

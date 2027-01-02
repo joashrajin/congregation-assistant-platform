@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { f } from "spacepress";
 import { Link, useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
@@ -183,15 +184,15 @@ export default async function WorkspaceReportsPage({
                   <input type="hidden" name="participantUid" value={p.participantUid} />
                   <input type="hidden" name="month" value={String(month)} />
                   <input type="hidden" name="year" value={String(year)} />
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.5rem" }}>
-                    <strong>
-                      {p.displayName}
-                      {p.groupLabel ? ` · ${p.groupLabel}` : ""}
-                    </strong>
-                    <span className={rep ? "status-pill status-ok" : "status-pill"}>
-                      {rep ? `Saved (${rep.submittedBy})` : "Missing"}
-                    </span>
-                  </div>
+                  <CardHeader
+                    title={`${p.displayName}${p.groupLabel ? ` · ${p.groupLabel}` : ""}`}
+                    headingLevel={3}
+                    badges={
+                      <span className={rep ? "status-pill status-ok" : "status-pill"}>
+                        {rep ? `Saved (${rep.submittedBy})` : "Missing"}
+                      </span>
+                    }
+                  />
                   <div className="field-grid">
                     <div className="field">
                       <label>

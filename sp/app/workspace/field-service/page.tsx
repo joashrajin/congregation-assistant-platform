@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -133,25 +134,28 @@ export default async function WorkspaceFieldServicePage({ db, user }: PageProps)
         ) : (
           <div className="card-stack">
             {arrangements.map((arr) => (
-              <div key={arr.arrangementUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <div>
-                    <strong>
-                      {weekdayLabel(arr.weekday)} {arr.startTime}
-                    </strong>{" "}
-                    <span className="status-pill">{arr.meetingType}</span>{" "}
-                    <span className="status-pill status-ok">{arr.groupLabel}</span>
-                    <p style={{ marginTop: "0.35rem" }}>{arr.locationLabel}</p>
-                    {arr.locationNotes && <p className="eyebrow-note">{arr.locationNotes}</p>}
-                  </div>
-                  <form action={deleteWorkspaceFieldServiceArrangement}>
-                    <input type="hidden" name="arrangementUid" value={arr.arrangementUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Delete
-                    </button>
-                  </form>
-                </div>
-              </div>
+              <article key={arr.arrangementUid} className="card">
+                <CardHeader
+                  title={`${weekdayLabel(arr.weekday)} ${arr.startTime}`}
+                  headingLevel={3}
+                  badges={
+                    <>
+                      <span className="status-pill">{arr.meetingType}</span>
+                      <span className="status-pill status-ok">{arr.groupLabel}</span>
+                    </>
+                  }
+                  actions={
+                    <form action={deleteWorkspaceFieldServiceArrangement}>
+                      <input type="hidden" name="arrangementUid" value={arr.arrangementUid} />
+                      <button type="submit" className="btn btn-secondary">
+                        Delete
+                      </button>
+                    </form>
+                  }
+                />
+                <p style={{ marginTop: "0.35rem" }}>{arr.locationLabel}</p>
+                {arr.locationNotes && <p className="eyebrow-note">{arr.locationNotes}</p>}
+              </article>
             ))}
           </div>
         )}
@@ -233,28 +237,28 @@ export default async function WorkspaceFieldServicePage({ db, user }: PageProps)
         ) : (
           <div className="card-stack">
             {visits.map((visit) => (
-              <div key={visit.visitUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <div>
-                    <strong>
-                      {visit.visitDate}
-                      {visit.endDate && visit.endDate !== visit.visitDate ? ` – ${visit.endDate}` : ""}
-                    </strong>{" "}
-                    <span className="status-pill status-ok">{visit.groupLabel}</span>{" "}
-                    <span className="status-pill">{visit.status}</span>
-                    {visit.overseerName && (
-                      <p className="eyebrow-note">Overseer: {visit.overseerName}</p>
-                    )}
-                    {visit.notes && <p style={{ marginTop: "0.35rem" }}>{visit.notes}</p>}
-                  </div>
-                  <form action={deleteWorkspaceGroupVisit}>
-                    <input type="hidden" name="visitUid" value={visit.visitUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Delete
-                    </button>
-                  </form>
-                </div>
-              </div>
+              <article key={visit.visitUid} className="card">
+                <CardHeader
+                  title={`${visit.visitDate}${visit.endDate && visit.endDate !== visit.visitDate ? ` – ${visit.endDate}` : ""}`}
+                  headingLevel={3}
+                  badges={
+                    <>
+                      <span className="status-pill status-ok">{visit.groupLabel}</span>
+                      <span className="status-pill">{visit.status}</span>
+                    </>
+                  }
+                  subtitle={visit.overseerName ? `Overseer: ${visit.overseerName}` : undefined}
+                  actions={
+                    <form action={deleteWorkspaceGroupVisit}>
+                      <input type="hidden" name="visitUid" value={visit.visitUid} />
+                      <button type="submit" className="btn btn-secondary">
+                        Delete
+                      </button>
+                    </form>
+                  }
+                />
+                {visit.notes && <p style={{ marginTop: "0.35rem" }}>{visit.notes}</p>}
+              </article>
             ))}
           </div>
         )}

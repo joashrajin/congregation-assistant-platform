@@ -595,6 +595,29 @@ describe("rendered page accessibility attributes", () => {
       "sp/app/workspace/attendance/page.tsx",
       "WorkspaceAttendancePage",
       {
+        CardHeader: (props: Record<string, unknown>) =>
+          h(
+            "div",
+            { className: "card-header" },
+            h(
+              "div",
+              { className: "card-header-main" },
+              h(
+                "div",
+                { className: "card-header-title-row" },
+                h(
+                  props.headingLevel === 2 ? "h2" : props.headingLevel === 4 ? "h4" : "h3",
+                  null,
+                  props.title,
+                ),
+                props.badges ? h("div", { className: "card-header-badges" }, props.badges) : null,
+              ),
+              props.subtitle
+                ? h("p", { className: "eyebrow-note card-header-subtitle" }, props.subtitle)
+                : null,
+            ),
+            props.actions ? h("div", { className: "card-header-actions" }, props.actions) : null,
+          ),
         scopedFieldId,
         WorkspaceSubnav: (props: Record<string, unknown>) =>
           h("nav", { className: "subnav-pills", "data-active": props.active }),
@@ -688,6 +711,29 @@ describe("rendered page accessibility attributes", () => {
       "sp/app/workspace/reports/page.tsx",
       "WorkspaceReportsPage",
       {
+        CardHeader: (props: Record<string, unknown>) =>
+          h(
+            "div",
+            { className: "card-header" },
+            h(
+              "div",
+              { className: "card-header-main" },
+              h(
+                "div",
+                { className: "card-header-title-row" },
+                h(
+                  props.headingLevel === 2 ? "h2" : props.headingLevel === 4 ? "h4" : "h3",
+                  null,
+                  props.title,
+                ),
+                props.badges ? h("div", { className: "card-header-badges" }, props.badges) : null,
+              ),
+              props.subtitle
+                ? h("p", { className: "eyebrow-note card-header-subtitle" }, props.subtitle)
+                : null,
+            ),
+            props.actions ? h("div", { className: "card-header-actions" }, props.actions) : null,
+          ),
         f: { text: () => ({ optional: () => ({}) }) },
         Link: (props: Record<string, unknown>) => h("a", props, props.children),
         scopedFieldId,

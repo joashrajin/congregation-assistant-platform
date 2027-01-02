@@ -519,8 +519,45 @@ p {
   margin-bottom: 0.5rem;
 }
 
-.card-header h3 {
+.card-header-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.card-header-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+.card-header-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+.card-header-badges .eyebrow-note {
   margin: 0;
+}
+
+.card-header-subtitle {
+  margin: 0.25rem 0 0;
+}
+
+.card-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.card-header h2,
+.card-header h3,
+.card-header h4 {
+  margin: 0;
+  font-size: 1.05rem;
 }
 
 .stat-grid {
@@ -585,6 +622,12 @@ p {
   border: 1px solid var(--border);
   border-radius: 0.65rem;
   padding: 1rem;
+}
+
+.spec-item h2 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 0;
 }
 
 .spec-item p {

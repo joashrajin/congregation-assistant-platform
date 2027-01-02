@@ -1,4 +1,5 @@
 import { AppShell } from "../../../components/AppShell";
+import { CardHeader } from "../../../components/CardHeader";
 import { useFormState, type PageProps } from "spacepress/app";
 import { WorkspaceSubnav } from "../../../components/WorkspaceSubnav";
 import {
@@ -130,48 +131,51 @@ export default async function WorkspaceTalksPage({ db, user }: PageProps) {
         ) : (
           <div className="card-stack">
             {publicTalks.map((talk) => (
-              <div key={talk.talkUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <div>
-                    <strong>{talk.talkDate}</strong>{" "}
-                    {talk.isDraft ? (
+              <article key={talk.talkUid} className="card">
+                <CardHeader
+                  title={talk.talkDate}
+                  headingLevel={3}
+                  badges={
+                    talk.isDraft ? (
                       <span className="status-pill">Draft</span>
                     ) : (
                       <span className="status-pill status-ok">Published</span>
-                    )}
-                    <p style={{ marginTop: "0.35rem" }}>
-                      {talk.outlineNumber ? `#${String(talk.outlineNumber)} ` : ""}
-                      {talk.title !== "" ? talk.title : "Untitled talk"}
-                    </p>
-                    <p className="eyebrow-note">
-                      {talk.speakerName !== "" ? talk.speakerName : "Speaker TBA"}
-                      {talk.speakerCongregation !== "" ? ` · ${talk.speakerCongregation}` : ""}
-                      {talk.songNumber ? ` · Song ${String(talk.songNumber)}` : ""}
-                    </p>
-                    {(talk.chairmanName || talk.watchtowerReaderName || talk.hospitalityGroup) && (
-                      <p className="eyebrow-note">
-                        {talk.chairmanName ? `Chairman: ${talk.chairmanName} ` : ""}
-                        {talk.watchtowerReaderName ? `· Reader: ${talk.watchtowerReaderName} ` : ""}
-                        {talk.hospitalityGroup ? `· Hospitality: ${talk.hospitalityGroup}` : ""}
-                      </p>
-                    )}
-                  </div>
-                  <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
-                    <form action={toggleWorkspacePublicTalkDraft}>
-                      <input type="hidden" name="talkUid" value={talk.talkUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        {talk.isDraft ? "Publish" : "Set draft"}
-                      </button>
-                    </form>
-                    <form action={deleteWorkspacePublicTalk}>
-                      <input type="hidden" name="talkUid" value={talk.talkUid} />
-                      <button type="submit" className="btn btn-secondary">
-                        Delete
-                      </button>
-                    </form>
-                  </div>
-                </div>
-              </div>
+                    )
+                  }
+                  actions={
+                    <>
+                      <form action={toggleWorkspacePublicTalkDraft}>
+                        <input type="hidden" name="talkUid" value={talk.talkUid} />
+                        <button type="submit" className="btn btn-secondary">
+                          {talk.isDraft ? "Publish" : "Set draft"}
+                        </button>
+                      </form>
+                      <form action={deleteWorkspacePublicTalk}>
+                        <input type="hidden" name="talkUid" value={talk.talkUid} />
+                        <button type="submit" className="btn btn-secondary">
+                          Delete
+                        </button>
+                      </form>
+                    </>
+                  }
+                />
+                <p style={{ marginTop: "0.35rem" }}>
+                  {talk.outlineNumber ? `#${String(talk.outlineNumber)} ` : ""}
+                  {talk.title !== "" ? talk.title : "Untitled talk"}
+                </p>
+                <p className="eyebrow-note">
+                  {talk.speakerName !== "" ? talk.speakerName : "Speaker TBA"}
+                  {talk.speakerCongregation !== "" ? ` · ${talk.speakerCongregation}` : ""}
+                  {talk.songNumber ? ` · Song ${String(talk.songNumber)}` : ""}
+                </p>
+                {(talk.chairmanName || talk.watchtowerReaderName || talk.hospitalityGroup) && (
+                  <p className="eyebrow-note">
+                    {talk.chairmanName ? `Chairman: ${talk.chairmanName} ` : ""}
+                    {talk.watchtowerReaderName ? `· Reader: ${talk.watchtowerReaderName} ` : ""}
+                    {talk.hospitalityGroup ? `· Hospitality: ${talk.hospitalityGroup}` : ""}
+                  </p>
+                )}
+              </article>
             ))}
           </div>
         )}
@@ -221,24 +225,21 @@ export default async function WorkspaceTalksPage({ db, user }: PageProps) {
         ) : (
           <div className="card-stack">
             {awayTalks.map((away) => (
-              <div key={away.awayTalkUid} className="card">
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <div>
-                    <strong>{away.talkDate}</strong> · {away.speakerName}
-                    <p className="eyebrow-note">
-                      Host: {away.hostCongregation}
-                      {away.outlineNumber ? ` · #${String(away.outlineNumber)}` : ""}
-                      {away.title !== "" ? ` · ${away.title}` : ""}
-                    </p>
-                  </div>
-                  <form action={deleteWorkspaceAwayTalk}>
-                    <input type="hidden" name="awayTalkUid" value={away.awayTalkUid} />
-                    <button type="submit" className="btn btn-secondary">
-                      Delete
-                    </button>
-                  </form>
-                </div>
-              </div>
+              <article key={away.awayTalkUid} className="card">
+                <CardHeader
+                  title={`${away.talkDate} · ${away.speakerName}`}
+                  headingLevel={3}
+                  subtitle={`Host: ${away.hostCongregation}${away.outlineNumber ? ` · #${String(away.outlineNumber)}` : ""}${away.title !== "" ? ` · ${away.title}` : ""}`}
+                  actions={
+                    <form action={deleteWorkspaceAwayTalk}>
+                      <input type="hidden" name="awayTalkUid" value={away.awayTalkUid} />
+                      <button type="submit" className="btn btn-secondary">
+                        Delete
+                      </button>
+                    </form>
+                  }
+                />
+              </article>
             ))}
           </div>
         )}
